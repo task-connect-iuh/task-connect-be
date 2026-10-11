@@ -1,7 +1,9 @@
 package vn.taskconnect.task.dto.response;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
 
@@ -21,7 +23,13 @@ import vn.taskconnect.task.api.TaskApplicationStatus;
  * them cho man "Ung vien & chot gia" (yeu cau nguoi dung) - chi khac null khi pendingProposalAmount
  * khac null, cho biet Tasker hay Poster la nguoi tao de xuat dang cho de FE doi nhan/thong bao
  * cho dung chieu. CHI de hien thi - Dong y/Tu choi de xuat van chi lam duoc trong khung chat
- * (PriceProposalCard.tsx), khong phai tren man hinh nay.
+ * (PriceProposalCard.tsx), khong phai tren man hinh nay. bookingStatus them (2026-10-05, vong
+ * doi hoan tat) - null khi hasBooking=false, nguoc lai la trang thai THAT cua booking
+ * (CONFIRMED/AWAITING_CONFIRMATION/COMPLETED) de FE biet dang o buoc nao ma khong can tu quan
+ * ly state cuc bo (xem PostAssignmentFlow.tsx). events them (2026-10-06, yeu cau nguoi dung) -
+ * lich su cac moc dang chu y cua don nay (CREATED/WITHDRAWN/TIME_RECONFIRMED/
+ * PRICE_PROPOSAL_ACCEPTED, xem TaskApplicationEventResponse), theo thu tu thoi gian tang dan, FE
+ * tu suy ra banner thong bao nao dang hien tren the ung vien tu danh sach nay.
  */
 public record TaskApplicationResponse(
         UUID id,
@@ -38,6 +46,8 @@ public record TaskApplicationResponse(
         Long agreedPriceAmount,
         Long pendingProposalAmount,
         TaskApplicationInitiator pendingProposalProposedBy,
-        boolean hasBooking
+        boolean hasBooking,
+        BookingStatus bookingStatus,
+        List<TaskApplicationEventResponse> events
 ) {
 }

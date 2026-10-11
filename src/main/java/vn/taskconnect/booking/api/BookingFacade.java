@@ -1,5 +1,6 @@
 package vn.taskconnect.booking.api;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -64,4 +65,54 @@ public interface BookingFacade {
      * de Chat dung trong SYSTEM message.
      */
     BookingSummary acceptReschedule(UUID applicationId, Instant proposedTime);
+
+    /**
+     * Tasker bam "Bat dau di chuyen" (2026-10-07, quyet dinh nguoi dung) - CONFIRMED -> MOVING.
+     * Nem BOOKING_NOT_FOUND neu application chua tung duoc chon o UC11, FORBIDDEN neu
+     * actingTaskerId khong phai tasker cua booking nay, INVALID_TRAVEL_STAGE neu booking khong
+     * con dang CONFIRMED.
+     */
+    BookingSummary startMoving(UUID applicationId, UUID actingTaskerId);
+
+    /**
+     * Tasker bam "Toi da den noi" (2026-10-07) - MOVING -> ARRIVED. Cung bo gate voi
+     * startMoving(), nem INVALID_TRAVEL_STAGE neu booking khong con dang MOVING.
+     */
+    BookingSummary markArrived(UUID applicationId, UUID actingTaskerId);
+
+    /**
+     * Tasker bam "Bat dau lam" (2026-10-07) - ARRIVED -> WORKING. Cung bo gate voi startMoving(),
+     * nem INVALID_TRAVEL_STAGE neu booking khong con dang ARRIVED.
+     */
+    BookingSummary startWorking(UUID applicationId, UUID actingTaskerId);
+
+    /**
+     * Tasker gui vi tri hien tai (2026-10-07) - dung de Poster thay marker di chuyen qua
+     * WebSocket (/topic/booking/{applicationId}/location, xem BookingLocationPublisher). Khong
+     * rang buoc sub-stage cu the (Booking.updateLocation() chi chan khi da qua buoc nghiem thu).
+     * Nem BOOKING_NOT_FOUND/FORBIDDEN cung quy tac voi cac method tren.
+     */
+    BookingSummary updateTaskerLocation(UUID applicationId, UUID actingTaskerId, BigDecimal lat, BigDecimal lng);
+
+    /**
+     * Tasker bam "Bao da xong" (2026-10-05, quyet dinh nguoi dung - vong doi hoan tat 2 buoc,
+     * khong timeout; doi guard 2026-10-07) - WORKING -> AWAITING_CONFIRMATION. Nem
+     * BOOKING_NOT_FOUND neu application chua tung duoc chon o UC11, FORBIDDEN neu actingTaskerId
+     * khong phai tasker cua booking nay, BOOKING_NOT_CONFIRMED neu booking khong con dang WORKING
+     * (chua di du 3 buoc di chuyen/lam, hoac da bao roi/da COMPLETED).
+     */
+    BookingSummary reportCompleted(UUID applicationId, UUID actingTaskerId);
+
+    /**
+     * Poster bam "Xac nhan hoan tat" (2026-10-05, quyet dinh nguoi dung) - AWAITING_CONFIRMATION
+     * -> COMPLETED, dong thoi dong bo Task sang COMPLETED qua TaskFacade.completeTask() trong
+     * cung transaction (khong de trang thai nua voi - GUARDRAIL 2 CLAUDE.md). Tu 2026-10-07
+     * (quyet dinh nguoi dung) giai ngan THAT ngay trong cung transaction qua PaymentFacade.
+     * release() - ket qua (platformFee/taskerNetAmount) nam trong BookingSummary tra ve, null
+     * tren moi method khac. Nem BOOKING_NOT_FOUND neu application chua tung duoc chon o UC11,
+     * FORBIDDEN neu actingPosterId khong phai poster cua booking nay,
+     * BOOKING_NOT_AWAITING_CONFIRMATION neu Tasker chua bao hoan tat. Danh gia hai chieu van
+     * ngoai pham vi - xem PostAssignmentFlow.tsx.
+     */
+    BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId);
 }

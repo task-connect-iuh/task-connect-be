@@ -17,18 +17,30 @@ import vn.taskconnect.task.api.TaskFacade;
 import vn.taskconnect.task.api.dto.TaskApplicationParties;
 
 /**
- * Xac thuc JWT tai buoc CONNECT cua STOMP, va kiem tra quyen tai buoc SUBSCRIBE cho topic
- * chat theo tung applicationId - tai su dung JwtTokenProvider giong JwtAuthenticationFilter
+ * Xac thuc JWT tai buoc CONNECT cua STOMP, va kiem tra quyen tai buoc SUBSCRIBE cho cac topic
+ * khoa theo applicationId - tai su dung JwtTokenProvider giong JwtAuthenticationFilter
  * (REST), khong dung co che rieng. Client phai gui access token qua STOMP native header
  * "Authorization: Bearer <token>" trong frame CONNECT (khong dung query param de tranh lo
  * token vao access log). Thieu/sai token, hoac subscribe topic cua application khong phai cua
  * minh: nem MessagingException, Spring gui lai STOMP ERROR frame va dong ket noi/tu choi
  * subscribe - khong co GlobalExceptionHandler kieu REST o day.
+ *
+ * <p>Tu 2026-10-07 them "/topic/booking/{applicationId}/location" (vi tri Tasker live),
+ * "/topic/booking/{applicationId}/status" (thay doi trang thai booking) VA
+ * "/topic/booking/{applicationId}/reviews" (danh gia vua doi - module Review, dat chung prefix
+ * "booking" de tai su dung dung 1 gate da co, xem ReviewRealtimePublisher) - tat ca them cung
+ * ly do: ben khong hanh dong khong phai tai lai trang - ben canh "/topic/chat/{applicationId}"
+ * da co - dung chung 1 gate Poster/Tasker cua application qua TaskFacade.getApplicationParties(),
+ * vi ca 4 kenh deu khoa theo dung applicationId. Dat chung trong class nay (khong tach rieng
+ * theo tung module) vi day la ha tang WebSocket DUY NHAT cua toan he thong, khong phai nghiep
+ * vu cua rieng Chat.
  */
 @Component
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
     private static final String CHAT_TOPIC_PREFIX = "/topic/chat/";
+    private static final String BOOKING_TOPIC_PREFIX = "/topic/booking/";
+    private static final String[] BOOKING_TOPIC_SUFFIXES = { "/location", "/status", "/reviews" };
 
     private final JwtTokenProvider tokenProvider;
     private final TaskFacade taskFacade;
@@ -66,13 +78,14 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     }
 
     /**
-     * Chi topic dang "/topic/chat/{applicationId}" moi can kiem tra rieng - phai la dung
-     * Poster/Tasker cua application do (dac ta muc 11). Topic khac (vd "/user/.../queue/inbox")
-     * da tu gioi han dung 1 tai khoan boi co che convertAndSendToUser cua Spring, khong can
-     * kiem tra them o day.
+     * Chi topic dang "/topic/chat/{applicationId}" hoac "/topic/booking/{applicationId}/..."
+     * (location/status/reviews) moi can kiem tra rieng - phai la dung Poster/Tasker cua
+     * application do (dac ta muc 11, mo rong 2026-10-07 cho vi tri live + thay doi trang thai +
+     * danh gia). Topic khac (vd "/user/.../queue/inbox") da tu gioi han dung 1 tai khoan boi co
+     * che convertAndSendToUser cua Spring, khong can kiem tra them o day.
      */
     private void authorizeSubscribe(StompHeaderAccessor accessor) {
-        UUID applicationId = extractChatApplicationId(accessor.getDestination());
+        UUID applicationId = extractScopedApplicationId(accessor.getDestination());
         if (applicationId == null) {
             return;
         }
@@ -98,13 +111,34 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         return user instanceof StompPrincipal stompPrincipal ? stompPrincipal.accountId() : null;
     }
 
-    /** Tach applicationId tu destination dang "/topic/chat/{uuid}" - null neu khong dung dinh dang nay. */
-    private UUID extractChatApplicationId(String destination) {
-        if (destination == null || !destination.startsWith(CHAT_TOPIC_PREFIX)) {
+    /**
+     * Tach applicationId tu destination dang "/topic/chat/{uuid}" hoac
+     * "/topic/booking/{uuid}/<suffix>" voi suffix la 1 trong BOOKING_TOPIC_SUFFIXES - null neu
+     * khong khop dinh dang nao ca.
+     */
+    private UUID extractScopedApplicationId(String destination) {
+        if (destination == null) {
             return null;
         }
+        if (destination.startsWith(CHAT_TOPIC_PREFIX)) {
+            return parseUuid(destination.substring(CHAT_TOPIC_PREFIX.length()));
+        }
+        if (destination.startsWith(BOOKING_TOPIC_PREFIX)) {
+            for (String suffix : BOOKING_TOPIC_SUFFIXES) {
+                if (destination.endsWith(suffix)) {
+                    String middle = destination.substring(BOOKING_TOPIC_PREFIX.length(),
+                            destination.length() - suffix.length());
+                    return parseUuid(middle);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Parse an toan 1 UUID tu chuoi - null neu khong dung dinh dang (khong nem exception ra ngoai). */
+    private UUID parseUuid(String raw) {
         try {
-            return UUID.fromString(destination.substring(CHAT_TOPIC_PREFIX.length()));
+            return UUID.fromString(raw);
         } catch (IllegalArgumentException e) {
             return null;
         }

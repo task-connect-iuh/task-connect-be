@@ -6,12 +6,14 @@ import java.util.UUID;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.common.response.ApiResponse;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 import vn.taskconnect.task.dto.request.ApplyToTaskRequest;
@@ -20,6 +22,7 @@ import vn.taskconnect.task.dto.request.ExtraCostImageUploadUrlRequest;
 import vn.taskconnect.task.dto.request.InquireRequest;
 import vn.taskconnect.task.dto.request.InviteTaskerRequest;
 import vn.taskconnect.task.dto.request.SubmitExtraCostBatchRequest;
+import vn.taskconnect.task.dto.request.UpdateBookingLocationRequest;
 import vn.taskconnect.task.dto.response.ConfirmApplicationResponse;
 import vn.taskconnect.task.dto.response.ExtraCostImageUploadUrlResponse;
 import vn.taskconnect.task.dto.response.ExtraCostMoneySummaryResponse;
@@ -152,6 +155,20 @@ public class TaskApplicationController {
     }
 
     /**
+     * Poster vua roi trang "Chi tiet cong viec" (2026-10-06, yeu cau nguoi dung) - doi moc da xem
+     * danh sach ung vien sang bay gio, lam cac banner thong bao "moi" (ung vien moi/da rut) het
+     * hien o lan xem tiep theo. Goi fire-and-forget tu FE khi unmount, xem Javadoc
+     * TaskApplicationService.markApplicantsViewed().
+     */
+    @PostMapping("/{taskId}/applications/mark-viewed")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<Void> markApplicantsViewed(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID taskId) {
+        applicationService.markApplicantsViewed(principal.accountId(), taskId);
+        return ApiResponse.ok(null);
+    }
+
+    /**
      * UC11 "Chon nguoi nay" - tao booking-lite that VA giu tien thuc te (gia lap) theo
      * paymentMethod Poster chon, cac ung vien con lai cua task chuyen REJECTED_AUTO kem dong
      * kenh chat. Xem Javadoc TaskApplicationService.confirm().
@@ -264,6 +281,78 @@ public class TaskApplicationController {
     public ApiResponse<ExtraCostMoneySummaryResponse> topUpExtraCost(
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
         return ApiResponse.ok(extraCostService.topUp(principal.accountId(), applicationId), "Đã nạp thêm.");
+    }
+
+    /**
+     * Tasker bam "Bat dau di chuyen" (2026-10-07) - Booking chuyen CONFIRMED -> MOVING, Poster
+     * nhan 1 SYSTEM message qua Chat va thay vi tri Tasker live qua WebSocket tu day. Khong
+     * @PreAuthorize rieng quyen so huu booking (kiem tra o BookingFacade qua actingTaskerId) -
+     * chi can dung role TASKER, cung pattern voi report-done/confirm-complete da co.
+     */
+    @PostMapping("/applications/{applicationId}/booking/start-moving")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<BookingSummary> startBookingMoving(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.startBookingMoving(applicationId, principal.accountId()),
+                "Đã bắt đầu di chuyển.");
+    }
+
+    /** Tasker bam "Toi da den noi" (2026-10-07) - Booking chuyen MOVING -> ARRIVED. */
+    @PostMapping("/applications/{applicationId}/booking/arrived")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<BookingSummary> markBookingArrived(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.markBookingArrived(applicationId, principal.accountId()),
+                "Đã báo đã đến nơi.");
+    }
+
+    /** Tasker bam "Bat dau lam" (2026-10-07) - Booking chuyen ARRIVED -> WORKING. */
+    @PostMapping("/applications/{applicationId}/booking/start-working")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<BookingSummary> startBookingWorking(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.startBookingWorking(applicationId, principal.accountId()),
+                "Đã bắt đầu làm.");
+    }
+
+    /**
+     * Tasker gui vi tri hien tai (2026-10-07) - goi dinh ky tu luc MOVING, dung de Poster thay
+     * marker di chuyen live qua WebSocket (xem BookingLocationPublisher).
+     */
+    @PatchMapping("/applications/{applicationId}/booking/location")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<BookingSummary> updateBookingTaskerLocation(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId,
+            @Valid @RequestBody UpdateBookingLocationRequest request) {
+        return ApiResponse.ok(applicationService.updateBookingTaskerLocation(applicationId, principal.accountId(),
+                request.lat(), request.lng()));
+    }
+
+    /**
+     * Tasker bao da lam xong viec (2026-10-05) - Booking chuyen AWAITING_CONFIRMATION, cho
+     * Poster kiem tra va xac nhan. Khong @PreAuthorize rieng quyen so huu booking (kiem tra o
+     * BookingFacade qua actingTaskerId) - chi can dung role TASKER.
+     */
+    @PostMapping("/applications/{applicationId}/booking/report-done")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<BookingSummary> reportBookingDone(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.reportBookingDone(applicationId, principal.accountId()),
+                "Đã báo công việc hoàn tất, chờ người đăng xác nhận.");
+    }
+
+    /**
+     * Poster xac nhan cong viec da hoan tat (2026-10-05) - Booking VA Task cung chuyen
+     * COMPLETED, dong thoi giai ngan THAT cho Tasker (2026-10-07, xem Javadoc
+     * BookingFacade.confirmCompletion()). Danh gia hai chieu van ngoai pham vi - xem
+     * PostAssignmentFlow.tsx.
+     */
+    @PostMapping("/applications/{applicationId}/booking/confirm-complete")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingSummary> confirmBookingCompletion(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.confirmBookingCompletion(applicationId, principal.accountId()),
+                "Đã xác nhận hoàn tất công việc.");
     }
 
     /** Xin presigned URL de Tasker tu tai 1 anh minh chung chi phi phat sinh len S3. */

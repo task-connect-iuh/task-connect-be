@@ -190,6 +190,53 @@ public final class ChatSystemMessages {
         return taskerName + " đã thu hồi khoản chi phí phát sinh.";
     }
 
+    /**
+     * SYSTEM message khi Tasker bam "Bat dau di chuyen" (2026-10-07, vong doi di chuyen/lam viec
+     * that - MO RONG ngoai dac ta Chat goc, xem docs/PROGRESS-BOOKING-MODULE.md). Poster thay
+     * duoc vi tri Tasker live qua WebSocket tu thoi diem nay.
+     */
+    public static String taskerStartedMoving(String taskerName) {
+        return taskerName + " đã bắt đầu di chuyển đến nơi làm việc.";
+    }
+
+    /** SYSTEM message khi Tasker bam "Toi da den noi" (2026-10-07). */
+    public static String taskerArrived(String taskerName) {
+        return taskerName + " đã đến nơi làm việc.";
+    }
+
+    /** SYSTEM message khi Tasker bam "Bat dau lam" (2026-10-07). */
+    public static String taskerStartedWorking(String taskerName) {
+        return taskerName + " đã bắt đầu làm việc.";
+    }
+
+    /**
+     * SYSTEM message khi Tasker bam "Bao da xong" (2026-10-07) - truoc dot nay reportBookingDone()
+     * khong gui thong bao gi ca, day la lo hong duoc va o dot nay.
+     */
+    public static String taskerReportedDone(String taskerName) {
+        return taskerName + " đã báo công việc hoàn tất, đang chờ bạn kiểm tra và xác nhận.";
+    }
+
+    /**
+     * SYSTEM message khi Poster bam "Xac nhan hoan tat" va giai ngan THAT thanh cong (2026-10-07,
+     * quyet dinh nguoi dung) - gui cho Tasker, bao so tien THUC SU da vao vi (da tru phi nen tang).
+     */
+    public static String paymentReleased(long taskerNetAmount) {
+        return "Người đăng đã xác nhận hoàn tất. " + formatVnd(taskerNetAmount) + " đã vào ví của bạn.";
+    }
+
+    /**
+     * SYSTEM message khi 1 ben gui danh gia TRUOC (danh gia con HIDDEN, cho ben kia gui) -
+     * module Review, dot toi gian 2026-10-07. KHONG lo diem so/noi dung - chi bao "co danh gia
+     * moi", dung tinh than "cong khai cung luc" cua ReviewVisibilityStatus.
+     */
+    public static String reviewSubmittedAwaitingCounterpart(String reviewerName) {
+        return reviewerName + " đã gửi đánh giá. Đánh giá sẽ hiện ra khi cả hai cùng gửi.";
+    }
+
+    /** SYSTEM message khi BEN THU HAI gui danh gia - ca hai danh gia cung cong khai ngay luc nay. */
+    public static final String REVIEWS_PUBLISHED = "Cả hai đã gửi đánh giá - xem ngay trong phần Đánh giá.";
+
     /** Dinh dang tien theo .claude/rules/22-vietnamese-copy.md: dau cham ngan nghin, ky hieu ₫ sau co khoang trang. */
     private static String formatVnd(long amount) {
         return String.format("%,d", amount).replace(',', '.') + " ₫";

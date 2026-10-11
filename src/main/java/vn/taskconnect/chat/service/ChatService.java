@@ -35,10 +35,12 @@ import vn.taskconnect.chat.dto.response.ChatReactionResponse;
 import vn.taskconnect.chat.dto.response.InboxPingEvent;
 import vn.taskconnect.chat.dto.response.TaskEditDiffResponse;
 import vn.taskconnect.chat.entity.ChatChannel;
+import vn.taskconnect.chat.entity.ChatChannelReadState;
 import vn.taskconnect.chat.entity.ChatMessage;
 import vn.taskconnect.chat.entity.ChatMessageAttachment;
 import vn.taskconnect.chat.entity.ChatMessageReaction;
 import vn.taskconnect.chat.entity.ChatPinnedMessage;
+import vn.taskconnect.chat.repository.ChatChannelReadStateRepository;
 import vn.taskconnect.chat.repository.ChatChannelRepository;
 import vn.taskconnect.chat.repository.ChatMessageAttachmentRepository;
 import vn.taskconnect.chat.repository.ChatMessageReactionRepository;
@@ -80,6 +82,7 @@ public class ChatService {
     private final ChatMessageAttachmentRepository attachmentRepository;
     private final ChatMessageReactionRepository reactionRepository;
     private final ChatPinnedMessageRepository pinnedMessageRepository;
+    private final ChatChannelReadStateRepository readStateRepository;
     private final ChatAttachmentUploadService attachmentUploadService;
     private final S3PresignedUploadService s3Service;
     private final AdminFacade adminFacade;
@@ -90,7 +93,8 @@ public class ChatService {
 
     public ChatService(ChatChannelRepository channelRepository, ChatMessageRepository messageRepository,
             ChatMessageAttachmentRepository attachmentRepository, ChatMessageReactionRepository reactionRepository,
-            ChatPinnedMessageRepository pinnedMessageRepository, ChatAttachmentUploadService attachmentUploadService,
+            ChatPinnedMessageRepository pinnedMessageRepository, ChatChannelReadStateRepository readStateRepository,
+            ChatAttachmentUploadService attachmentUploadService,
             S3PresignedUploadService s3Service, AdminFacade adminFacade, TaskFacade taskFacade,
             BookingFacade bookingFacade, SimpMessagingTemplate messagingTemplate, Clock clock) {
         this.channelRepository = channelRepository;
@@ -98,6 +102,7 @@ public class ChatService {
         this.attachmentRepository = attachmentRepository;
         this.reactionRepository = reactionRepository;
         this.pinnedMessageRepository = pinnedMessageRepository;
+        this.readStateRepository = readStateRepository;
         this.attachmentUploadService = attachmentUploadService;
         this.s3Service = s3Service;
         this.adminFacade = adminFacade;
@@ -353,7 +358,8 @@ public class ChatService {
                         .findTopByChannelIdOrderByCreatedAtDesc(channel.getId()).orElse(null);
                 boolean needsResponse = computeNeedsResponse(channel, lastMessage, accountId);
                 if (matchesTab(tab, channel.getStatus(), needsResponse, channel.getBookingId() != null)) {
-                    items.add(toInboxItem(channel, parties, lastMessage, accountId, needsResponse));
+                    long unreadCount = countUnread(channel, accountId);
+                    items.add(toInboxItem(channel, parties, lastMessage, accountId, needsResponse, unreadCount));
                 }
             });
         }
@@ -1004,7 +1010,7 @@ public class ChatService {
      * cho phep san) khi channel.bookingId != null - tranh goi thua cho cac dong chua co booking.
      */
     private ChatInboxItemResponse toInboxItem(ChatChannel channel, TaskApplicationParties parties,
-            ChatMessage lastMessage, UUID viewerAccountId, boolean needsResponse) {
+            ChatMessage lastMessage, UUID viewerAccountId, boolean needsResponse, long unreadCount) {
         boolean viewerIsPoster = viewerAccountId.equals(parties.posterId());
         boolean hasBooking = channel.getBookingId() != null;
         return new ChatInboxItemResponse(
@@ -1021,7 +1027,46 @@ public class ChatService {
                 hasBooking,
                 parties.taskStatus(),
                 hasBooking ? bookingFacade.findByApplicationId(parties.applicationId())
-                        .map(BookingSummary::paymentMethod).orElse(null) : null);
+                        .map(BookingSummary::paymentMethod).orElse(null) : null,
+                unreadCount);
+    }
+
+    /**
+     * So tin nhan chua doc cua 1 kenh doi voi 1 tai khoan - chua tung mark-as-read (khong co dong
+     * chat_channel_read_states) thi coi moc la Instant.EPOCH, nghia la toan bo tin khong phai do
+     * accountId gui deu tinh la chua doc (dac ta muc 10, them 2026-10-04).
+     */
+    private long countUnread(ChatChannel channel, UUID accountId) {
+        Instant after = readStateRepository.findByChannelIdAndAccountId(channel.getId(), accountId)
+                .map(ChatChannelReadState::getLastReadAt)
+                .orElse(Instant.EPOCH);
+        return messageRepository.countUnread(channel.getId(), after, accountId);
+    }
+
+    /**
+     * Danh dau 1 kenh da duoc accountId doc toi thoi diem hien tai - FE goi khi mo khung chat cua
+     * 1 hoi thoai (va moi lan nhan tin nhan moi trong luc khung chat dang mo), de badge "chua doc"
+     * o Inbox mat ngay (them 2026-10-04). No-op neu kenh chua ton tai (chua ai gui gi). Khoa
+     * PESSIMISTIC_WRITE tren ChatChannel (cung mau voi pinMessage()) TRUOC khi find-or-create
+     * ChatChannelReadState - phat hien 2026-10-06: khong khoa thi 2 request mark-as-read toi gan
+     * nhau cho CUNG 1 (channel, account) luc dong chua ton tai (vd 2 tin nhan moi den gan nhau,
+     * FE goi mark-as-read cho ca 2) co the cung SELECT thay trong roi cung INSERT, dong thua vi
+     * pham unique constraint uq_chat_channel_read_states_channel_account. Khoa kenh buoc request
+     * den sau phai doi request truoc commit xong, luc do SELECT cua no se thay dong vua duoc tao.
+     */
+    @Transactional
+    public void markChannelRead(UUID applicationId, UUID accountId) {
+        TaskApplicationParties parties = requireParties(applicationId);
+        requireParty(parties, accountId);
+        channelRepository.findByApplicationId(applicationId).ifPresent(channel -> {
+            channelRepository.findByIdForUpdate(channel.getId());
+            ChatChannelReadState state = readStateRepository
+                    .findByChannelIdAndAccountId(channel.getId(), accountId)
+                    .orElseGet(() -> ChatChannelReadState.of(UUID.randomUUID(), channel.getId(), accountId,
+                            clock.instant()));
+            state.markReadAt(clock.instant());
+            readStateRepository.save(state);
+        });
     }
 
     /**

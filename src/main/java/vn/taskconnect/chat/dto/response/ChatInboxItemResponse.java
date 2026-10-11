@@ -21,7 +21,10 @@ import vn.taskconnect.task.api.TaskStatus;
  * do dong khac von chi suy tu applicationStatus - xem Javadoc TaskApplicationParties.taskStatus.
  * paymentMethod them 2026-10-02 (doc qua BookingFacade khi hasBooking = true, null neu chua co
  * booking) de FE quyet dinh hien nut "Chi phi phat sinh" thay "De xuat gia" (chi khi ASSIGNED +
- * FULL_ESCROW, xem Javadoc TaskExtraCostService).
+ * FULL_ESCROW, xem Javadoc TaskExtraCostService). unreadCount them 2026-10-04 - so tin nhan
+ * (ke ca SYSTEM, quyet dinh nguoi dung) co created_at sau moc chat_channel_read_states cua chinh
+ * accountId dang xem, khong tinh tin do chinh accountId gui - xem ChatService.markChannelRead()
+ * va ChatMessageRepository.countUnread(). FE tu an badge/goi mark-as-read khi kenh dang mo san.
  */
 public record ChatInboxItemResponse(
         UUID applicationId,
@@ -39,6 +42,7 @@ public record ChatInboxItemResponse(
         TaskApplicationStatus applicationStatus,
         boolean hasBooking,
         TaskStatus taskStatus,
-        PaymentMethod paymentMethod
+        PaymentMethod paymentMethod,
+        long unreadCount
 ) {
 }

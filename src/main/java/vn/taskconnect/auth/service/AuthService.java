@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -94,6 +95,13 @@ public class AuthService {
     private static final int MAX_OTP_ATTEMPTS = 5;
     private static final int OTP_BOUND = 1_000_000;
 
+    /**
+     * Dang so dien thoai dia phuong Viet Nam (0xxxxxxxxx, 10 so) - khop dung PHONE_PATTERN o
+     * PhoneVerificationFlow.tsx ben FE. Dung de nhan dien dinh danh dang nhap la email hay
+     * SDT truoc khi chon tim theo findByEmail hay findByPhone, xem login().
+     */
+    private static final Pattern LOCAL_PHONE_PATTERN = Pattern.compile("^0\\d{9}$");
+
     private final AuthAccountRepository accountRepository;
     private final AuthAccountRoleRepository accountRoleRepository;
     private final AuthRefreshTokenRepository refreshTokenRepository;
@@ -165,9 +173,9 @@ public class AuthService {
         }
 
         Instant now = clock.instant();
-        // phone khong con thu thap luc dang ky (quyet dinh da chot) - nguoi dung xac minh so
-        // dien thoai qua Firebase Phone Auth sau lan dang nhap dau tien, xem
-        // PhoneVerificationGatePage.tsx ben FE va issueTokens()/TokenResponse.firstLogin duoi day.
+        // phone khong con thu thap luc dang ky (quyet dinh da chot) - nguoi dung bat buoc xac
+        // minh so dien thoai qua Firebase Phone Auth truoc khi vao duoc he thong, xem
+        // PhoneVerificationGatePage.tsx ben FE va issueTokens()/TokenResponse.needsPhoneVerification duoi day.
         AuthAccount account = new AuthAccount(UUID.randomUUID(), email, null,
                 passwordEncoder.encode(request.password()), AccountStatus.UNVERIFIED, now);
         try {
@@ -251,11 +259,10 @@ public class AuthService {
             throw new BusinessException(ErrorCode.ACCOUNT_LOCKED);
         }
 
-        boolean firstLogin = account.getLastLoginAt() == null;
         account.recordSuccessfulLogin(now);
         accountRepository.save(account);
 
-        return issueTokens(account, rolesOf(account.getId()), firstLogin);
+        return issueTokens(account, rolesOf(account.getId()));
     }
 
     /**
@@ -268,12 +275,11 @@ public class AuthService {
      * tra ve; fallback ve email khi claim nay null/rong (token phat voi scope thu hep) - nguoi
      * dung van sua lai ten tren trang Ho so duoc sau do.
      *
-     * <p>Goi recordSuccessfulLogin() ngay tai day (khac ban truoc khi co TokenResponse.firstLogin
-     * - luc do lastLoginAt bi bo trong cho toi lan dang nhap Google ke tiep): tai khoan Google
-     * moi tao duoc cap token ngay, tuc la phien dang nhap DAU TIEN cua no dien ra ngay trong
-     * cung request nay - neu khong ghi lastLoginAt tai day, lan dang nhap Google KE TIEP se lai
-     * doc duoc lastLoginAt == null va bi tinh nham la "lan dau tien" lan thu 2, khien man xac
-     * minh so dien thoai hien lai sai quy tac "chi 1 lan duy nhat".
+     * <p>Goi recordSuccessfulLogin() ngay tai day de ghi nhan lastLoginAt/reset
+     * failedLoginCount giong moi duong cap token khac, dam bao nhat quan cho lan dang nhap
+     * Google KE TIEP. needsPhoneVerification cua TokenResponse khong phu thuoc gia tri nay -
+     * tai khoan moi tao luon co phone null nen issueTokens() tu tra ve true, bat buoc di qua
+     * cong xac minh SDT ngay sau khi tao tai khoan.
      */
     private TokenResponse createGoogleAccount(String email, String googleId, String name) {
         Instant now = clock.instant();
@@ -293,7 +299,7 @@ public class AuthService {
         account.recordSuccessfulLogin(now);
         accountRepository.save(account);
 
-        return issueTokens(account, rolesOf(account.getId()), true);
+        return issueTokens(account, rolesOf(account.getId()));
     }
 
     /**
@@ -312,10 +318,19 @@ public class AuthService {
      * <p>{@code noRollbackFor}: nhanh sai mat khau luu failed_login_count roi nem
      * BusinessException ngay sau - mac dinh Spring se rollback ca thay doi do, khien
      * so lan sai khong bao gio duoc ghi nhan that va tai khoan khong bao gio bi khoa.
+     *
+     * <p>Dinh danh dang nhap (request.email()) nhan ca email hoac so dien thoai da xac minh -
+     * nhan dien qua looksLikePhone() roi tim bang repository tuong ung, xem LoginRequest
+     * javadoc. Khong phan biet 2 nhanh nay trong thong bao loi: ca hai cung chi tra
+     * AUTH-401-INVALID_CREDENTIALS khi khong tim thay, giong tinh than "khong lo tai khoan
+     * nao ton tai" da ap dung cho email.
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public TokenResponse login(LoginRequest request) {
-        AuthAccount account = accountRepository.findByEmail(normalizeEmail(request.email()))
+        String identifier = request.email().trim();
+        AuthAccount account = (looksLikePhone(identifier)
+                ? accountRepository.findByPhone(identifier)
+                : accountRepository.findByEmail(normalizeEmail(identifier)))
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_CREDENTIALS));
 
         Instant now = clock.instant();
@@ -342,14 +357,10 @@ public class AuthService {
             throw new BusinessException(ErrorCode.EMAIL_NOT_VERIFIED);
         }
 
-        // lastLoginAt con null tuc day la lan dang nhap thanh cong DAU TIEN cua tai khoan -
-        // phai doc TRUOC khi recordSuccessfulLogin() ghi de, dung lam tin hieu dieu huong FE
-        // sang man xac minh so dien thoai (chi hien dung 1 lan, xem TokenResponse.firstLogin).
-        boolean firstLogin = account.getLastLoginAt() == null;
         account.recordSuccessfulLogin(now);
         accountRepository.save(account);
 
-        return issueTokens(account, rolesOf(account.getId()), firstLogin);
+        return issueTokens(account, rolesOf(account.getId()));
     }
 
     /**
@@ -403,9 +414,11 @@ public class AuthService {
 
         stored.revoke(now);
 
-        // firstLogin luon false o day - refresh() khong bao gio tinh la lan dang nhap dau
-        // tien, du la lan goi issueTokens() dau tien cho refresh token nay.
-        return issueTokens(account, rolesOf(account.getId()), false);
+        // needsPhoneVerification duoc issueTokens() tinh lai TU DAU theo account vua doc tu DB
+        // (khong hardcode false nhu firstLogin truoc day) - bat buoc de RoleGuard ben FE tiep
+        // tuc chan nguoi dung chua xac minh SDT ngay ca qua vong xoay refresh token ngam (vd F5,
+        // access token het han giua luc dang dung app), khong chi dung mot lan luc login.
+        return issueTokens(account, rolesOf(account.getId()));
     }
 
     /**
@@ -930,7 +943,13 @@ public class AuthService {
         return String.format(Locale.ROOT, "%06d", secureRandom.nextInt(OTP_BOUND));
     }
 
-    private TokenResponse issueTokens(AuthAccount account, Set<AccountRole> roles, boolean firstLogin) {
+    /**
+     * Phat access token + refresh token moi cho mot tai khoan, dung chung cho moi duong cap
+     * token (login, Google, refresh). needsPhoneVerification tinh TU DAU tu
+     * account.getPhoneVerifiedAt() ngay tai day - mot nguon su that duy nhat, khong nhan tham
+     * so rieng tu caller, nen khong bao gio lech giua cac duong goi.
+     */
+    private TokenResponse issueTokens(AuthAccount account, Set<AccountRole> roles) {
         Set<String> roleNames = roles.stream().map(Enum::name).collect(Collectors.toSet());
         String accessToken = tokenProvider.generateAccessToken(account.getId(), roleNames);
 
@@ -940,8 +959,9 @@ public class AuthService {
                 hash(rawRefreshToken), now.plus(refreshTokenTtl), now);
         refreshTokenRepository.save(refreshToken);
 
+        boolean needsPhoneVerification = account.getPhoneVerifiedAt() == null;
         return new TokenResponse(accessToken, rawRefreshToken, "Bearer", tokenProvider.accessTokenTtlSeconds(),
-                account.getId(), account.getStatus(), roles, firstLogin);
+                account.getId(), account.getStatus(), roles, needsPhoneVerification);
     }
 
     private Set<AccountRole> rolesOf(UUID accountId) {
@@ -952,6 +972,11 @@ public class AuthService {
 
     private String normalizeEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** True neu dinh danh dang nhap khop dang so dien thoai dia phuong (0xxxxxxxxx) - xem login(). */
+    private boolean looksLikePhone(String identifier) {
+        return LOCAL_PHONE_PATTERN.matcher(identifier).matches();
     }
 
     private String normalizePhone(String phone) {

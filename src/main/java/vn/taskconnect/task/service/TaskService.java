@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,38 +24,51 @@ import vn.taskconnect.ai.api.dto.ImageTaskSuggestionRequest;
 import vn.taskconnect.ai.api.dto.ImageTaskSuggestionResult;
 import vn.taskconnect.ai.api.dto.RefineDescriptionRequest;
 import vn.taskconnect.booking.api.BookingFacade;
+import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.task.api.ExtraCostBatchStatus;
 import vn.taskconnect.task.api.TaskApplicationStatus;
 import vn.taskconnect.task.api.TaskAiFlagReason;
 import vn.taskconnect.task.api.TaskEditableField;
 import vn.taskconnect.task.api.TaskStatus;
 import vn.taskconnect.task.dto.request.AnalyzeTaskImageRequest;
+import vn.taskconnect.task.dto.request.CancelTaskRequest;
 import vn.taskconnect.task.dto.request.CreateTaskRequest;
 import vn.taskconnect.task.dto.request.RefineClarifyingAnswersRequest;
 import vn.taskconnect.task.dto.request.RejectTaskRequest;
 import vn.taskconnect.task.dto.request.UpdateTaskRequest;
 import vn.taskconnect.task.dto.response.ClarifyingQuestionResponse;
 import vn.taskconnect.task.dto.response.RefineClarifyingAnswersResponse;
+import vn.taskconnect.task.api.TaskApplicationEventType;
 import vn.taskconnect.task.dto.response.TaskImageSuggestionResponse;
 import vn.taskconnect.task.dto.response.TaskResponse;
 import vn.taskconnect.task.dto.response.TaskReviewSummaryResponse;
+import vn.taskconnect.task.dto.response.TimeChangeSummaryResponse;
 import vn.taskconnect.task.entity.Task;
 import vn.taskconnect.task.entity.TaskApplication;
+import vn.taskconnect.task.entity.TaskApplicationEvent;
 import vn.taskconnect.task.entity.TaskEditChange;
 import vn.taskconnect.task.entity.TaskEditEvent;
+import vn.taskconnect.task.entity.TaskExtraCostBatch;
 import vn.taskconnect.task.entity.TaskImage;
+import vn.taskconnect.task.entity.TaskPosterViewState;
 import vn.taskconnect.task.infrastructure.TaskImageFetcher;
+import vn.taskconnect.task.repository.TaskApplicantReadStateRepository;
+import vn.taskconnect.task.repository.TaskApplicationEventRepository;
 import vn.taskconnect.task.repository.TaskApplicationRepository;
 import vn.taskconnect.task.repository.TaskEditChangeRepository;
 import vn.taskconnect.task.repository.TaskEditEventRepository;
+import vn.taskconnect.task.repository.TaskExtraCostBatchRepository;
 import vn.taskconnect.task.repository.TaskImageRepository;
+import vn.taskconnect.task.repository.TaskPosterViewStateRepository;
 import vn.taskconnect.task.repository.TaskRepository;
 import vn.taskconnect.user.api.UserFacade;
 import vn.taskconnect.user.api.dto.ServiceCategorySummary;
+import vn.taskconnect.user.api.dto.UserProfileSummary;
 
 /**
  * Nghiep vu dang viec (UC06 toi gian, dot 1): tao, xem danh sach cong viec cua chinh minh, xem
@@ -143,28 +157,55 @@ public class TaskService {
     private final TaskApplicationRepository applicationRepository;
     private final TaskEditEventRepository editEventRepository;
     private final TaskEditChangeRepository editChangeRepository;
+    private final TaskApplicationEventRepository applicationEventRepository;
     private final UserFacade userFacade;
     private final AiFacade aiFacade;
     private final TaskImageFetcher imageFetcher;
     private final ChatFacade chatFacade;
     private final BookingFacade bookingFacade;
+    private final TaskExtraCostBatchRepository extraCostBatchRepository;
+    private final TaskApplicantReadStateRepository applicantReadStateRepository;
+    private final TaskPosterViewStateRepository posterViewStateRepository;
     private final Clock clock;
 
     public TaskService(TaskRepository taskRepository, TaskImageRepository imageRepository,
             TaskApplicationRepository applicationRepository, TaskEditEventRepository editEventRepository,
-            TaskEditChangeRepository editChangeRepository, UserFacade userFacade, AiFacade aiFacade,
-            TaskImageFetcher imageFetcher, ChatFacade chatFacade, BookingFacade bookingFacade, Clock clock) {
+            TaskEditChangeRepository editChangeRepository, TaskApplicationEventRepository applicationEventRepository,
+            UserFacade userFacade, AiFacade aiFacade, TaskImageFetcher imageFetcher, ChatFacade chatFacade,
+            BookingFacade bookingFacade, TaskExtraCostBatchRepository extraCostBatchRepository,
+            TaskApplicantReadStateRepository applicantReadStateRepository,
+            TaskPosterViewStateRepository posterViewStateRepository, Clock clock) {
         this.taskRepository = taskRepository;
         this.imageRepository = imageRepository;
         this.applicationRepository = applicationRepository;
         this.editEventRepository = editEventRepository;
         this.editChangeRepository = editChangeRepository;
+        this.applicationEventRepository = applicationEventRepository;
         this.userFacade = userFacade;
         this.aiFacade = aiFacade;
         this.imageFetcher = imageFetcher;
         this.chatFacade = chatFacade;
         this.bookingFacade = bookingFacade;
+        this.extraCostBatchRepository = extraCostBatchRepository;
+        this.applicantReadStateRepository = applicantReadStateRepository;
+        this.posterViewStateRepository = posterViewStateRepository;
         this.clock = clock;
+    }
+
+    /**
+     * So don ung tuyen "moi" cua 1 task - createdAt SAU lastReadAt (xem Javadoc
+     * TaskResponse.newApplicantCount). lastReadAt null (Poster chua tung mo trang chi tiet task
+     * nay) coi TAT CA don trong applications la moi. Dung application.getCreatedAt() (KHONG query
+     * rieng task_application_events) vi event CREATED luon duoc tao voi occurredAt = application.
+     * getCreatedAt() (xem TaskApplicationService.apply()), nen 2 gia tri nay luon khop nhau.
+     */
+    private static int countNewApplicants(List<TaskApplication> applications, Instant lastReadAt) {
+        if (applications.isEmpty()) {
+            return 0;
+        }
+        return (int) applications.stream()
+                .filter(application -> lastReadAt == null || application.getCreatedAt().isAfter(lastReadAt))
+                .count();
     }
 
     /**
@@ -202,8 +243,12 @@ public class TaskService {
         taskRepository.save(task);
 
         List<TaskImage> savedImages = saveImages(task.getId(), imageUrls);
+        // Task vua tao luon OPEN - khong co booking, needsPosterAction luon false, finalAmount/
+        // taskerName/timeChangeSummary null (chua tung bi sua), newApplicantCount luon 0 (chua ai
+        // ung tuyen), posterHasViewed luon false (chua tung mo lai trang chi tiet sau khi dang).
         return TaskResponse.from(task, category.name(),
-                savedImages.stream().map(TaskImage::getImageUrl).toList(), 0, false, false, null);
+                savedImages.stream().map(TaskImage::getImageUrl).toList(), 0, 0, false, false, null, false, null, null,
+                null, 0, false);
     }
 
     /**
@@ -288,6 +333,11 @@ public class TaskService {
         Map<UUID, Long> pendingCountByTaskId = applicationRepository
                 .findByTaskIdInAndStatus(taskIds, TaskApplicationStatus.PENDING).stream()
                 .collect(Collectors.groupingBy(TaskApplication::getTaskId, Collectors.counting()));
+        // So don INQUIRING hang loat - dung o the "Viec cua toi" khi task con OPEN (xem Javadoc
+        // TaskResponse.inquiringApplicantCount).
+        Map<UUID, Long> inquiringCountByTaskId = applicationRepository
+                .findByTaskIdInAndStatus(taskIds, TaskApplicationStatus.INQUIRING).stream()
+                .collect(Collectors.groupingBy(TaskApplication::getTaskId, Collectors.counting()));
         // budgetLocked hang loat - taskId nao co it nhat 1 don thuoc ACTIVE_STATUSES_ON_TASK_CANCEL
         // (RONG hon pendingCountByTaskId o tren, tinh ca INQUIRING/INVITED/TIME_CHANGED_NEEDS_RECONFIRM).
         Set<UUID> budgetLockedTaskIds = applicationRepository
@@ -300,12 +350,42 @@ public class TaskService {
                 .findByTaskIdInAndStatusIn(taskIds, PENDING_LIKE_STATUSES).stream()
                 .map(TaskApplication::getTaskId)
                 .collect(Collectors.toSet());
+        // newApplicantCount hang loat (2026-10-10, yeu cau nguoi dung) - moc da xem cua tung task
+        // (khong co dong nao coi nhu chua tung xem, xem Javadoc countNewApplicants) va TOAN BO don
+        // (moi trang thai, loai dong "vo chua" external invite) gom theo taskId de dem so don
+        // createdAt sau moc do.
+        Map<UUID, Instant> lastReadAtByTaskId = applicantReadStateRepository.findByTaskIdIn(taskIds).stream()
+                .collect(Collectors.toMap(state -> state.getTaskId(), state -> state.getLastReadAt()));
+        Map<UUID, List<TaskApplication>> applicationsByTaskId = applicationRepository
+                .findByTaskIdInAndExternalInviteRefIsNull(taskIds).stream()
+                .collect(Collectors.groupingBy(TaskApplication::getTaskId));
+        // posterHasViewed hang loat (2026-10-10, yeu cau nguoi dung) - taskId nao da co dong
+        // task_poster_view_states la da tung duoc Poster mo chi tiet (xem Javadoc
+        // TaskResponse.posterHasViewed).
+        Set<UUID> viewedTaskIds = posterViewStateRepository.findByTaskIdIn(taskIds).stream()
+                .map(state -> state.getTaskId())
+                .collect(Collectors.toSet());
         return tasks.stream()
-                .map(task -> TaskResponse.from(task, categoryNameById.get(task.getCategoryId()),
-                        imageUrlsByTaskId.getOrDefault(task.getId(), List.of()),
-                        pendingCountByTaskId.getOrDefault(task.getId(), 0L).intValue(),
-                        budgetLockedTaskIds.contains(task.getId()),
-                        suppliesLockedTaskIds.contains(task.getId()), resolveWinningApplicationId(task)))
+                .map(task -> {
+                    Optional<BookingSummary> booking = resolveBooking(task);
+                    // timeChangeSummary luon null trong danh sach "Viec cua toi" - chi tinh toan
+                    // (tranh N+1 query) cho man chi tiet 1 task (buildTaskResponse), xem Javadoc
+                    // TimeChangeSummaryResponse.
+                    return TaskResponse.from(task, categoryNameById.get(task.getCategoryId()),
+                            imageUrlsByTaskId.getOrDefault(task.getId(), List.of()),
+                            pendingCountByTaskId.getOrDefault(task.getId(), 0L).intValue(),
+                            inquiringCountByTaskId.getOrDefault(task.getId(), 0L).intValue(),
+                            budgetLockedTaskIds.contains(task.getId()),
+                            suppliesLockedTaskIds.contains(task.getId()),
+                            booking.map(BookingSummary::applicationId).orElse(null),
+                            resolveNeedsPosterAction(booking),
+                            resolveFinalAmount(booking),
+                            resolveTaskerName(booking),
+                            null,
+                            countNewApplicants(applicationsByTaskId.getOrDefault(task.getId(), List.of()),
+                                    lastReadAtByTaskId.get(task.getId())),
+                            viewedTaskIds.contains(task.getId()));
+                })
                 .toList();
     }
 
@@ -322,6 +402,24 @@ public class TaskService {
     }
 
     /**
+     * Poster vua mo trang "Chi tiet cong viec" cua task nay (2026-10-10, yeu cau nguoi dung) - doi
+     * moc posterHasViewed sang true vinh vien (khac markApplicantsViewed, khong "het moi" lai).
+     * Upsert (tao dong dau tien neu chua co, xem Javadoc TaskPosterViewState).
+     */
+    @Transactional
+    public void markTaskViewedByPoster(UUID posterId, UUID taskId) {
+        requireOwnedTask(posterId, taskId);
+        Instant now = clock.instant();
+        TaskPosterViewState state = posterViewStateRepository.findByTaskIdAndAccountId(taskId, posterId)
+                .orElse(null);
+        if (state == null) {
+            posterViewStateRepository.save(TaskPosterViewState.of(UUID.randomUUID(), taskId, posterId, now));
+        } else {
+            state.markViewedAt(now);
+        }
+    }
+
+    /**
      * Poster tu huy cong viec cua chinh minh (UC07) - tu do hoan toan khi con OPEN/PENDING_REVIEW,
      * khong phan biet co ung vien hay khong, khong phan biet PENDING/INQUIRING/INVITED. Tu
      * ASSIGNED tro di 409 CANNOT_CANCEL_ASSIGNED (huy phai qua UC14, dong thuan hai ben, ngoai
@@ -331,13 +429,13 @@ public class TaskService {
      * kenh - khong can loc truoc theo status).
      */
     @Transactional
-    public void cancelTask(UUID posterId, UUID taskId) {
+    public void cancelTask(UUID posterId, UUID taskId, CancelTaskRequest request) {
         Task task = requireOwnedTask(posterId, taskId);
         if (!POSTER_EDITABLE_STATUSES.contains(task.getStatus())) {
             throw new BusinessException(ErrorCode.CANNOT_CANCEL_ASSIGNED);
         }
         Instant now = clock.instant();
-        task.cancelByPoster(now);
+        task.cancelByPoster(request.cancelReason(), now);
         for (TaskApplication application : applicationRepository.findByTaskId(taskId)) {
             if (ACTIVE_STATUSES_ON_TASK_CANCEL.contains(application.getStatus())) {
                 application.cancelBecauseTaskCancelled(now);
@@ -445,24 +543,131 @@ public class TaskService {
                 .map(TaskImage::getImageUrl).toList();
         int pendingApplicantCount = (int) applicationRepository.countByTaskIdAndStatus(task.getId(),
                 TaskApplicationStatus.PENDING);
+        int inquiringApplicantCount = (int) applicationRepository.countByTaskIdAndStatus(task.getId(),
+                TaskApplicationStatus.INQUIRING);
         boolean budgetLocked = applicationRepository.countByTaskIdAndStatusIn(task.getId(),
                 ACTIVE_STATUSES_ON_TASK_CANCEL) > 0;
         boolean suppliesLocked = applicationRepository.countByTaskIdAndStatusIn(task.getId(),
                 PENDING_LIKE_STATUSES) > 0;
-        return TaskResponse.from(task, categoryName, imageUrls, pendingApplicantCount, budgetLocked, suppliesLocked,
-                resolveWinningApplicationId(task));
+        Optional<BookingSummary> booking = resolveBooking(task);
+        Instant lastReadAt = applicantReadStateRepository.findByTaskId(task.getId())
+                .map(state -> state.getLastReadAt()).orElse(null);
+        int newApplicantCount = countNewApplicants(
+                applicationRepository.findByTaskIdAndExternalInviteRefIsNull(task.getId()), lastReadAt);
+        boolean posterHasViewed = posterViewStateRepository
+                .findByTaskIdAndAccountId(task.getId(), task.getPosterId()).isPresent();
+        return TaskResponse.from(task, categoryName, imageUrls, pendingApplicantCount, inquiringApplicantCount,
+                budgetLocked, suppliesLocked, booking.map(BookingSummary::applicationId).orElse(null),
+                resolveNeedsPosterAction(booking), resolveFinalAmount(booking), resolveTaskerName(booking),
+                resolveTimeChangeSummary(task), newApplicantCount, posterHasViewed);
     }
 
     /**
-     * Id application da duoc chon o UC11 cho task nay (2026-10-02) - CHI goi BookingFacade khi
-     * task dang ASSIGNED (truong hop OPEN pho bien hon nhieu khong co booking nao, tranh goi
-     * thua). Null neu task chua ASSIGNED hoac (khong nen xay ra) ASSIGNED ma chua co booking.
+     * Tom tat anh huong cua lan Poster doi SCHEDULED_AT gan nhat con hieu luc cho task nay
+     * (2026-10-06, yeu cau nguoi dung - banner header khoi "Ung vien"). Tra ve null neu task
+     * chua tung bi doi gio, HOAC khong con don nao dang TIME_CHANGED_NEEDS_RECONFIRM nua (da
+     * giao viec/het hieu luc/ca 2 lan doi gio da duoc xu ly het) - dung yeu cau "chi hien sau khi
+     * da co pending, chua co thi chua can hien". reconfirmedCount/withdrawnCount dem qua
+     * task_application_events.ref_task_edit_event_id trung voi lan doi gio nay (xem
+     * TaskApplicationService - noi cac event nay duoc ghi).
      */
-    private UUID resolveWinningApplicationId(Task task) {
-        if (task.getStatus() != TaskStatus.ASSIGNED) {
+    private TimeChangeSummaryResponse resolveTimeChangeSummary(Task task) {
+        int waitingCount = (int) applicationRepository.countByTaskIdAndStatus(task.getId(),
+                TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM);
+        if (waitingCount == 0) {
             return null;
         }
-        return bookingFacade.findByTaskId(task.getId()).map(BookingSummary::applicationId).orElse(null);
+        List<TaskEditEvent> latest = editEventRepository
+                .findWithScheduledAtChangeOrderByCreatedAtDesc(task.getId(), PageRequest.of(0, 1));
+        if (latest.isEmpty()) {
+            return null;
+        }
+        TaskEditEvent editEvent = latest.get(0);
+        TaskEditChange scheduledAtChange = editChangeRepository.findByEventIdOrderBySortOrderAsc(editEvent.getId())
+                .stream()
+                .filter(change -> change.getField() == TaskEditableField.SCHEDULED_AT)
+                .findFirst()
+                .orElse(null);
+        if (scheduledAtChange == null) {
+            return null;
+        }
+        Instant fromScheduledAt = scheduledAtChange.getOldValue() != null
+                ? Instant.parse(scheduledAtChange.getOldValue()) : null;
+        Instant toScheduledAt = scheduledAtChange.getNewValue() != null
+                ? Instant.parse(scheduledAtChange.getNewValue()) : null;
+        List<TaskApplicationEvent> relatedEvents = applicationEventRepository
+                .findByRefTaskEditEventId(editEvent.getId());
+        int reconfirmedCount = (int) relatedEvents.stream()
+                .filter(e -> e.getEventType() == TaskApplicationEventType.TIME_RECONFIRMED).count();
+        int withdrawnCount = (int) relatedEvents.stream()
+                .filter(e -> e.getEventType() == TaskApplicationEventType.WITHDRAWN).count();
+        return new TimeChangeSummaryResponse(editEvent.getCreatedAt(), fromScheduledAt, toScheduledAt, waitingCount,
+                reconfirmedCount, withdrawnCount);
+    }
+
+    /**
+     * Booking that cua task (2026-10-02) - CHI goi BookingFacade khi task dang ASSIGNED hoac
+     * COMPLETED (truong hop OPEN pho bien hon nhieu khong co booking nao, tranh goi thua). Rong
+     * neu task con OPEN/chua tung duoc giao, hoac (khong nen xay ra) ASSIGNED/COMPLETED ma chua
+     * co booking. Dung chung lam nguon cho ca winningApplicationId va needsPosterAction
+     * (2026-10-06) de khong goi BookingFacade 2 lan cho cung 1 task.
+     *
+     * <p>Addendum 2026-10-07 (bugfix): truoc day chi gom ASSIGNED, nen ngay sau khi Poster "Xac
+     * nhan hoan tat" (Task chuyen COMPLETED, xem TaskFacade.completeTask()) va trang goi lai
+     * onRefresh(), TaskResponse.winningApplicationId roi ve null giua chung - lam nut "Gui danh
+     * gia" o PostAssignmentFlow.tsx (can winningApplicationId de goi submitReview()) im lang
+     * khong lam gi (handleSubmitReview() co guard "if (!winningApplicationId) return", khong
+     * nem loi, khong goi API - rat kho phat hien tu phia FE). Them COMPLETED vao day de
+     * winningApplicationId song sot qua moc "Xac nhan hoan tat", dung cho ca buoc danh gia sau do.
+     */
+    private Optional<BookingSummary> resolveBooking(Task task) {
+        if (task.getStatus() != TaskStatus.ASSIGNED && task.getStatus() != TaskStatus.COMPLETED) {
+            return Optional.empty();
+        }
+        return bookingFacade.findByTaskId(task.getId());
+    }
+
+    /**
+     * Task ASSIGNED nay co dang "can Poster xu ly" hay khong (2026-10-06, yeu cau nguoi dung -
+     * tab "Can ban xu ly" o Viec cua toi gio bao gom ca viec da giao) - true khi Tasker da bao
+     * xong (Booking dang AWAITING_CONFIRMATION, cho Poster xac nhan hoan tat) HOAC co 1 batch
+     * chi phi phat sinh dang PENDING cho dung application thang cuoc (cho Poster duyet/tu choi).
+     * false neu task chua co booking (chua ASSIGNED, xem resolveBooking).
+     */
+    private boolean resolveNeedsPosterAction(Optional<BookingSummary> booking) {
+        return booking.map(b -> b.status() == BookingStatus.AWAITING_CONFIRMATION
+                || extraCostBatchRepository.existsByApplicationIdAndStatus(b.applicationId(), ExtraCostBatchStatus.PENDING))
+                .orElse(false);
+    }
+
+    /**
+     * "Chi phi da chot" hien o the/trang chi tiet cong viec cho Poster tu khi ASSIGNED (yeu cau
+     * nguoi dung 2026-10-06, thay cho "Ngan sach ban dau"/"Thoa thuan") - feeBaseAmount (gia chot
+     * luc "Chon nguoi nay") cong don toan bo batch chi phi phat sinh da duyet, dung cong thuc
+     * requiredTotal cua ExtraCostMoneySummaryResponse (xem TaskExtraCostService.buildSummary) ma
+     * khong can goi lai escrow/heldAmount o day. null neu task chua co booking (chua ASSIGNED,
+     * xem resolveBooking).
+     */
+    private Long resolveFinalAmount(Optional<BookingSummary> booking) {
+        return booking.map(b -> {
+            long approvedExtraTotal = extraCostBatchRepository
+                    .findByApplicationIdAndStatus(b.applicationId(), ExtraCostBatchStatus.APPROVED).stream()
+                    .mapToLong(TaskExtraCostBatch::getTotalAmount)
+                    .sum();
+            return b.feeBaseAmount() + approvedExtraTotal;
+        }).orElse(null);
+    }
+
+    /**
+     * Ten hien thi cua Tasker da duoc chon o UC11 cho task nay (2026-10-06, yeu cau nguoi dung) -
+     * dung o the "Viec cua toi" ben Poster de hien "ai da nhan viec" thay cho so luong ung vien
+     * khi task da ASSIGNED. null neu task chua co booking (chua ASSIGNED, xem resolveBooking)
+     * hoac Tasker chua tung tao ho so (lazy-create, xem UserFacade.findProfile).
+     */
+    private String resolveTaskerName(Optional<BookingSummary> booking) {
+        return booking.flatMap(b -> userFacade.findProfile(b.taskerId()))
+                .map(UserProfileSummary::fullName)
+                .orElse(null);
     }
 
     /**

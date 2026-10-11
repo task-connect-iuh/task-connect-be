@@ -32,4 +32,14 @@ public interface PaymentFacade {
      * goi lai.
      */
     EscrowHoldSummary topUpToTarget(UUID bookingId, long targetHeldAmount);
+
+    /**
+     * Giai ngan (2026-10-07, quyet dinh nguoi dung) - cong taskerNetAmount (gia lap) vao vi
+     * Tasker cua booking nay, roi chuyen ban ghi tam giu sang RELEASED. taskerNetAmount da duoc
+     * tinh san boi phia goi (BookingFacadeImpl, tru phi nen tang theo system_parameters) - method
+     * nay KHONG tu tinh phi, chi thuc hien buoc tien. Nem BusinessException(PAY-404-ESCROW_NOT_FOUND)
+     * neu booking chua tung duoc giu tien, BusinessException(PAY-409-ESCROW_NOT_HELD) neu da
+     * giai ngan roi (goi lai lan 2).
+     */
+    EscrowHoldSummary release(UUID bookingId, long taskerNetAmount);
 }

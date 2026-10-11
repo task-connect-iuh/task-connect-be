@@ -1,10 +1,13 @@
 package vn.taskconnect.chat.repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import vn.taskconnect.chat.api.ChatMessageType;
 import vn.taskconnect.chat.api.ProposalStatus;
 import vn.taskconnect.chat.entity.ChatMessage;
@@ -37,4 +40,15 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
      * ChatFacade.findProposalStatusesByPriceHistoryIds() (man "Lich su gia" o module Task).
      */
     List<ChatMessage> findByRefPriceHistoryIdIn(Collection<UUID> refPriceHistoryIds);
+
+    /**
+     * Dem so tin nhan "chua doc" cua 1 kenh doi voi 1 tai khoan - created_at sau moc after, VA
+     * khong phai do chinh accountId gui. Dung "is null or <>" (khong phai chi "<>") de tin SYSTEM
+     * (senderAccountId luon null) cung duoc tinh vao, theo dung quyet dinh nguoi dung 2026-10-04 -
+     * JPQL "<>" so voi NULL se la UNKNOWN va tu dong loai tin SYSTEM ra neu khong co ve "is null".
+     */
+    @Query("select count(m) from ChatMessage m where m.channelId = :channelId and m.createdAt > :after "
+            + "and (m.senderAccountId is null or m.senderAccountId <> :accountId)")
+    long countUnread(@Param("channelId") UUID channelId, @Param("after") Instant after,
+            @Param("accountId") UUID accountId);
 }

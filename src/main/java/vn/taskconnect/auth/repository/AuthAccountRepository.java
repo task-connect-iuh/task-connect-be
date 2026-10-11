@@ -16,6 +16,9 @@ public interface AuthAccountRepository extends JpaRepository<AuthAccount, UUID> 
 
     Optional<AuthAccount> findByEmail(String email);
 
+    /** Tim tai khoan theo so dien thoai da xac minh - dung de dang nhap bang SDT (xem AuthService.login()). */
+    Optional<AuthAccount> findByPhone(String phone);
+
     /** Tim tai khoan da tung dang nhap Google truoc do, dung de nhan biet lan dang nhap lai. */
     Optional<AuthAccount> findByGoogleId(String googleId);
 

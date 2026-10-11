@@ -13,9 +13,10 @@ import org.hibernate.type.SqlTypes;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 
 /**
- * Mot ban ghi tam giu tien that cho 1 booking (payment_escrow_holds) - xem V48. posterId/taskerId
+ * Mot ban ghi tam giu tien that cho 1 booking (payment_escrow_holds) - xem V50. posterId/taskerId
  * la SAO CHEP (denormalize) tu Booking luc tao (Payment khong goi dong bo nguoc ve Booking, xem
- * Javadoc PaymentFacade). status luon HELD o dot nay (xem Javadoc EscrowHoldStatus).
+ * Javadoc PaymentFacade). status HELD luc moi tao, chuyen RELEASED qua markReleased() (2026-10-07,
+ * xem Javadoc EscrowHoldStatus).
  */
 @Entity
 @Table(name = "payment_escrow_holds")
@@ -74,6 +75,19 @@ public class PaymentEscrowHold {
     /** Tang so tien dang tam giu - dung khi Poster nap them sau khi 1 chi phi phat sinh duoc duyet (topUpToTarget). */
     public void increaseHeldAmount(long delta, Instant now) {
         this.heldAmount += delta;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Giai ngan (2026-10-07) - HELD -> RELEASED. Nem IllegalStateException neu khong dang HELD
+     * (goi lai lan 2 cho cung booking) - lop bao ve invariant cuoi cung, gate nghiep vu "dep" da
+     * lam o PaymentFacadeImpl truoc khi goi method nay.
+     */
+    public void markReleased(Instant now) {
+        if (status != EscrowHoldStatus.HELD) {
+            throw new IllegalStateException("Escrow hold " + id + " khong o trang thai HELD.");
+        }
+        this.status = EscrowHoldStatus.RELEASED;
         this.updatedAt = now;
     }
 

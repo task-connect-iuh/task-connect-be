@@ -111,6 +111,9 @@ public class Task {
     @Column(name = "rejection_reason", length = 500)
     private String rejectionReason;
 
+    @Column(name = "cancel_reason", length = 500)
+    private String cancelReason;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -217,9 +220,29 @@ public class Task {
     /**
      * Poster tu huy cong viec cua chinh minh (UC07) - chi goi khi status dang OPEN/PENDING_REVIEW,
      * dieu kien kiem tra o TaskService.cancelTask (cung convention voi KycVerification.approve()).
+     * cancelReason bat buoc phai co (validate o CancelTaskRequest), de Tasker/applicant hieu vi
+     * sao task bi huy (xem ChatSystemMessages.TASK_CANCELLED_BY_POSTER).
      */
-    public void cancelByPoster(Instant now) {
+    public void cancelByPoster(String cancelReason, Instant now) {
         this.status = TaskStatus.CANCELLED;
+        this.cancelReason = cancelReason;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Cong viec da duoc Poster xac nhan hoan tat (2026-10-05, quyet dinh nguoi dung) - ASSIGNED
+     * -> COMPLETED. Goi tu TaskFacadeImpl.completeTask(), duoc kich hoat boi
+     * BookingFacadeImpl.confirmCompletion() ngay sau khi Booking chuyen COMPLETED (cung
+     * transaction - xem Javadoc Booking.confirmCompletion()). Nem IllegalStateException neu
+     * khong dang ASSIGNED, cung convention bao ve invariant voi assignTo()/cancelByPoster().
+     * CLOSED (buoc luu tru sau danh gia hai chieu) van ngoai pham vi dot nay - module Review
+     * chua ton tai.
+     */
+    public void markCompleted(Instant now) {
+        if (status != TaskStatus.ASSIGNED) {
+            throw new IllegalStateException("Task " + id + " khong o trang thai ASSIGNED.");
+        }
+        this.status = TaskStatus.COMPLETED;
         this.updatedAt = now;
     }
 
@@ -358,6 +381,11 @@ public class Task {
     /** Ly do Admin tu choi, null neu chua bi tu choi lan nao. */
     public String getRejectionReason() {
         return rejectionReason;
+    }
+
+    /** Ly do Poster tu huy, null neu chua bi huy lan nao. */
+    public String getCancelReason() {
+        return cancelReason;
     }
 
     /** Thoi diem dang cong viec, khong doi sau do. */

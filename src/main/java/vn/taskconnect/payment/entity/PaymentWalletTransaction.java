@@ -83,6 +83,13 @@ public class PaymentWalletTransaction {
         return of(id, walletId, WalletTransactionType.ESCROW_TOPUP, -amount, referenceBookingId, null, now);
     }
 
+    /** Ghi nhan tien giai ngan "cong vao" vi Tasker (amount duong) - xem PaymentFacadeImpl.release(). */
+    public static PaymentWalletTransaction escrowRelease(UUID id, UUID walletId, long amount, UUID referenceBookingId,
+            Instant now) {
+        return of(id, walletId, WalletTransactionType.ESCROW_RELEASE, amount, referenceBookingId,
+                "Giải ngân (giả lập) sau khi người đăng xác nhận hoàn tất.", now);
+    }
+
     /** Id noi bo cua dong giao dich nay. */
     public UUID getId() {
         return id;

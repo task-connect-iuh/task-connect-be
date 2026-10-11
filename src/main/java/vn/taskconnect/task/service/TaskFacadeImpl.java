@@ -197,6 +197,17 @@ class TaskFacadeImpl implements TaskFacade {
         return extraCostBatchRepository.findById(batchId).map(this::toExtraCostBatchSummary);
     }
 
+    /**
+     * Dong bo Task sang COMPLETED - xem Javadoc TaskFacade.completeTask(). No-op an toan neu
+     * taskId khong ton tai (cung convention voi syncScheduledAt() - Booking la nguon goi, da tu
+     * xac dinh task nay ton tai tu truoc do qua booking.getTaskId()).
+     */
+    @Override
+    @Transactional
+    public void completeTask(UUID taskId) {
+        taskRepository.findById(taskId).ifPresent(task -> task.markCompleted(clock.instant()));
+    }
+
     /** Anh xa TaskExtraCostBatch + danh sach khoan cua no sang ExtraCostBatchSummary cong khai. */
     private ExtraCostBatchSummary toExtraCostBatchSummary(TaskExtraCostBatch batch) {
         List<ExtraCostBatchSummary.Item> items = extraCostItemRepository

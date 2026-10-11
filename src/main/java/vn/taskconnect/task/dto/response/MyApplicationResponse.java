@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.task.api.SuppliesStatus;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
@@ -27,6 +28,9 @@ import vn.taskconnect.user.api.LocationType;
  * chuyen ACCEPTED, xem Javadoc TaskApplicationService.confirm()), nen FE khong the dua vao status
  * de biet da duoc chon hay chua; hasBooking (tu BookingFacade.findByApplicationId) moi la tin
  * hieu dung, dung de FE chuyen the cong viec sang tab "Da nhan" thay vi "Cho xac nhan".
+ * bookingStatus them (2026-10-05, vong doi hoan tat) - null khi hasBooking=false, nguoc lai la
+ * trang thai THAT cua booking (CONFIRMED/AWAITING_CONFIRMATION/COMPLETED) de FE biet dang o buoc
+ * nao ma khong can tu quan ly state cuc bo (xem PostAssignmentFlow.tsx).
  */
 public record MyApplicationResponse(
         UUID applicationId,
@@ -55,6 +59,7 @@ public record MyApplicationResponse(
         String posterName,
         List<String> taskImageUrls,
         Long agreedPriceAmount,
-        boolean hasBooking
+        boolean hasBooking,
+        BookingStatus bookingStatus
 ) {
 }

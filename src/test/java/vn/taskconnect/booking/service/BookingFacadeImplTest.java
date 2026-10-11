@@ -1,10 +1,12 @@
 package vn.taskconnect.booking.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -12,6 +14,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import vn.taskconnect.admin.api.AdminFacade;
@@ -20,15 +23,21 @@ import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.booking.entity.Booking;
 import vn.taskconnect.booking.repository.BookingRepository;
+import vn.taskconnect.common.exception.BusinessException;
+import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.PaymentFacade;
+import vn.taskconnect.booking.infrastructure.BookingRealtimePublisher;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.task.api.TaskFacade;
 
 /**
  * Unit test thuan tuy cho BookingFacadeImpl.createFromApplication() - trong tam vao
  * computeHoldAmount() (NGUON SU THAT DUY NHAT cho so tien giu theo tung PaymentMethod, xem
- * docs/PROGRESS-PAYMENT-MODULE.md) vi day la logic tien bac de sai nhat trong dot 2026-10-02.
+ * docs/PROGRESS-PAYMENT-MODULE.md) vi day la logic tien bac de sai nhat trong dot 2026-10-02. Tu
+ * 2026-10-07 them test cho vong doi di chuyen/lam viec that (startMoving()/markArrived()/
+ * startWorking()/updateTaskerLocation()) VA cho publishStatusChange() (auto-refresh UI khong
+ * can tai lai trang).
  */
 class BookingFacadeImplTest {
 
@@ -42,9 +51,10 @@ class BookingFacadeImplTest {
     private final TaskFacade taskFacade = mock(TaskFacade.class);
     private final PaymentFacade paymentFacade = mock(PaymentFacade.class);
     private final AdminFacade adminFacade = mock(AdminFacade.class);
+    private final BookingRealtimePublisher realtimePublisher = mock(BookingRealtimePublisher.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final BookingFacadeImpl facade = new BookingFacadeImpl(
-            bookingRepository, taskFacade, paymentFacade, adminFacade, clock);
+            bookingRepository, taskFacade, paymentFacade, adminFacade, realtimePublisher, clock);
 
     private void stubHoldInitial() {
         when(paymentFacade.holdInitial(any(), eq(POSTER_ID), eq(TASKER_ID), anyLong()))
@@ -79,5 +89,208 @@ class BookingFacadeImplTest {
         verify(paymentFacade).holdInitial(any(), eq(POSTER_ID), eq(TASKER_ID), eq(26_666L));
         assertThat(summary.paymentMethod()).isEqualTo(PaymentMethod.FEE_ONLY_ESCROW);
         assertThat(summary.feeBaseAmount()).isEqualTo(333_333L);
+    }
+
+    /** Booking moi tao, dang CONFIRMED - dung lam fixture cho cac test vong doi di chuyen/lam/hoan tat duoi day. */
+    private Booking confirmedBooking() {
+        return Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID, TASKER_ID,
+                500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW, FIXED_NOW);
+    }
+
+    /** Booking da di du 3 buoc di chuyen/lam, dang WORKING - dung lam fixture cho test reportCompleted() tro xuong. */
+    private Booking workingBooking() {
+        Booking booking = confirmedBooking();
+        booking.startMoving(FIXED_NOW);
+        booking.markArrived(FIXED_NOW);
+        booking.startWorking(FIXED_NOW);
+        return booking;
+    }
+
+    @Test
+    void should_moveToMoving_when_taskerStartsMoving_onConfirmedBooking() {
+        Booking booking = confirmedBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        BookingSummary summary = facade.startMoving(APPLICATION_ID, TASKER_ID);
+
+        assertThat(summary.status()).isEqualTo(BookingStatus.MOVING);
+        // Poster phai duoc bao qua WebSocket ngay, khong doi tai lai trang - xem Javadoc BookingRealtimePublisher.
+        verify(realtimePublisher).publishStatusChange(APPLICATION_ID, BookingStatus.MOVING, FIXED_NOW);
+    }
+
+    @Test
+    void should_throwForbidden_when_startMoving_calledByWrongTasker() {
+        Booking booking = confirmedBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.startMoving(APPLICATION_ID, UUID.randomUUID()))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void should_throwInvalidTravelStage_when_startMoving_calledTwice() {
+        Booking booking = confirmedBooking();
+        booking.startMoving(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.startMoving(APPLICATION_ID, TASKER_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_TRAVEL_STAGE);
+    }
+
+    @Test
+    void should_moveToArrived_when_taskerMarksArrived_onMovingBooking() {
+        Booking booking = confirmedBooking();
+        booking.startMoving(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        BookingSummary summary = facade.markArrived(APPLICATION_ID, TASKER_ID);
+
+        assertThat(summary.status()).isEqualTo(BookingStatus.ARRIVED);
+    }
+
+    @Test
+    void should_throwInvalidTravelStage_when_markArrived_calledOnConfirmedBooking() {
+        Booking booking = confirmedBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.markArrived(APPLICATION_ID, TASKER_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_TRAVEL_STAGE);
+    }
+
+    @Test
+    void should_moveToWorking_when_taskerStartsWorking_onArrivedBooking() {
+        Booking booking = confirmedBooking();
+        booking.startMoving(FIXED_NOW);
+        booking.markArrived(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        BookingSummary summary = facade.startWorking(APPLICATION_ID, TASKER_ID);
+
+        assertThat(summary.status()).isEqualTo(BookingStatus.WORKING);
+    }
+
+    @Test
+    void should_saveLocationAndPublish_when_taskerUpdatesLocation() {
+        Booking booking = confirmedBooking();
+        booking.startMoving(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        BigDecimal lat = new BigDecimal("10.7769000");
+        BigDecimal lng = new BigDecimal("106.7009000");
+
+        facade.updateTaskerLocation(APPLICATION_ID, TASKER_ID, lat, lng);
+
+        assertThat(booking.getTaskerLat()).isEqualTo(lat);
+        assertThat(booking.getTaskerLng()).isEqualTo(lng);
+        verify(realtimePublisher).publishLocation(APPLICATION_ID, lat, lng, FIXED_NOW);
+    }
+
+    @Test
+    void should_throwForbidden_when_updateTaskerLocation_calledByWrongTasker() {
+        Booking booking = confirmedBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.updateTaskerLocation(APPLICATION_ID, UUID.randomUUID(),
+                BigDecimal.ONE, BigDecimal.ONE))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void should_moveToAwaitingConfirmation_when_taskerReportsCompleted_onWorkingBooking() {
+        Booking booking = workingBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        BookingSummary summary = facade.reportCompleted(APPLICATION_ID, TASKER_ID);
+
+        assertThat(summary.status()).isEqualTo(BookingStatus.AWAITING_CONFIRMATION);
+    }
+
+    @Test
+    void should_throwForbidden_when_reportCompleted_calledByWrongTasker() {
+        Booking booking = workingBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.reportCompleted(APPLICATION_ID, UUID.randomUUID()))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    void should_throwBookingNotConfirmed_when_reportCompleted_calledOnConfirmedBooking() {
+        Booking booking = confirmedBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.reportCompleted(APPLICATION_ID, TASKER_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BOOKING_NOT_CONFIRMED);
+    }
+
+    @Test
+    void should_throwBookingNotConfirmed_when_reportCompleted_calledTwice() {
+        Booking booking = workingBooking();
+        booking.reportCompleted(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.reportCompleted(APPLICATION_ID, TASKER_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BOOKING_NOT_CONFIRMED);
+    }
+
+    @Test
+    void should_completeBookingAndTask_when_posterConfirmsCompletion_onAwaitingConfirmationBooking() {
+        Booking booking = workingBooking();
+        booking.reportCompleted(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
+                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW)));
+        when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
+
+        BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID);
+
+        assertThat(summary.status()).isEqualTo(BookingStatus.COMPLETED);
+        verify(taskFacade).completeTask(TASK_ID);
+    }
+
+    @Test
+    void should_releaseEscrowWithFeeDeducted_when_posterConfirmsCompletion() {
+        Booking booking = workingBooking();
+        booking.reportCompleted(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
+                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW)));
+        when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
+
+        BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID);
+
+        // 500.000 x 8% = 40.000 phi, 460.000 con lai cho Tasker - lam tron XUONG (khong co phan le o day).
+        assertThat(summary.platformFee()).isEqualTo(40_000L);
+        assertThat(summary.taskerNetAmount()).isEqualTo(460_000L);
+        verify(paymentFacade).release(booking.getId(), 460_000L);
+    }
+
+    @Test
+    void should_throwForbidden_when_confirmCompletion_calledByWrongPoster() {
+        Booking booking = workingBooking();
+        booking.reportCompleted(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.confirmCompletion(APPLICATION_ID, UUID.randomUUID()))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
+        verify(taskFacade, never()).completeTask(any());
+    }
+
+    @Test
+    void should_throwBookingNotAwaitingConfirmation_when_confirmCompletion_calledBeforeTaskerReports() {
+        Booking booking = workingBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.confirmCompletion(APPLICATION_ID, POSTER_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BOOKING_NOT_AWAITING_CONFIRMATION);
+        verify(taskFacade, never()).completeTask(any());
     }
 }

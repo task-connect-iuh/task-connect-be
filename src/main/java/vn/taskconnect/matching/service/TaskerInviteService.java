@@ -11,6 +11,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.taskconnect.booking.api.BookingFacade;
+import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.common.exception.BusinessException;
@@ -30,10 +32,16 @@ import vn.taskconnect.user.api.dto.UserProfileSummary;
 
 /**
  * Nghiep vu luong "Poster moi Tasker" - mirror TaskApplicationService.confirm()/reject()
- * nhung theo huong nguoc lai (Poster chu dong moi, khong cho Tasker tu ung tuyen). Khong tao
- * Booking/escrow that o day - accept() chi doi trang thai Task/Invite, dung nguyen tac voi
- * TaskApplicationService.confirm() (xem docs/TASK-MODULE-SPLIT.md, plan da duyet muc "Chua
- * lam o vong nay").
+ * nhung theo huong nguoc lai (Poster chu dong moi, khong cho Tasker tu ung tuyen).
+ *
+ * <p>Addendum 2026-10-07 (quyet dinh nguoi dung): accept() tu dot nay CO tao Booking/escrow that
+ * (truoc day chi doi trang thai Task/Invite, xem docs/TASK-MODULE-SPLIT.md) - vong doi di
+ * chuyen/lam/bao xong/nghiem thu moi them o Booking can mot booking row that de bam vao, va luong
+ * invite truc tiep nay dang la duong duy nhat Tasker nhan viec ma KHONG di qua
+ * TaskApplicationService.confirm() (noi da tao Booking tu 2026-10-02). PaymentMethod mac dinh
+ * FULL_ESCROW cho luong nay (khong co UI chon phuong thuc nhu confirm()) - xem OQ-13 trong
+ * docs/OPEN-QUESTIONS.md, CHUA phai quyet dinh chinh thuc, chi la gia tri tam dung de khong chan
+ * tien do.
  */
 @Service
 public class TaskerInviteService {
@@ -43,17 +51,19 @@ public class TaskerInviteService {
     private final UserFacade userFacade;
     private final AiSuggestionService aiSuggestionService;
     private final ChatFacade chatFacade;
+    private final BookingFacade bookingFacade;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public TaskerInviteService(TaskerInviteRepository inviteRepository, TaskFacade taskFacade, UserFacade userFacade,
-            AiSuggestionService aiSuggestionService, ChatFacade chatFacade, ApplicationEventPublisher eventPublisher,
-            Clock clock) {
+            AiSuggestionService aiSuggestionService, ChatFacade chatFacade, BookingFacade bookingFacade,
+            ApplicationEventPublisher eventPublisher, Clock clock) {
         this.inviteRepository = inviteRepository;
         this.taskFacade = taskFacade;
         this.userFacade = userFacade;
         this.aiSuggestionService = aiSuggestionService;
         this.chatFacade = chatFacade;
+        this.bookingFacade = bookingFacade;
         this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
@@ -102,17 +112,32 @@ public class TaskerInviteService {
      * de co applicationId hop le cho ChatFacade (chat_channels.application_id la FK toi
      * task_applications, khong biet gi ve tasker_invites), roi goi notifyApplicationConfirmed()
      * y het TaskApplicationService.confirm() - lazy-create kenh + 1 SYSTEM message.
+     *
+     * <p>Tu 2026-10-07 (xem Javadoc class): tao luon Booking that qua BookingFacade.
+     * createFromApplication() SAU khi co applicationId hop le - cung thu tu voi confirm()
+     * (TaskApplicationService): tao booking/giu tien TRUOC, roi moi goi chatFacade. Nem
+     * MISSING_AGREED_PRICE/MISSING_SCHEDULED_AT neu task chua co budgetAmount/scheduledAt, cung
+     * 2 gate voi confirm() - loi moi truc tiep khong co buoc thuong luong gia nen fee_base luon
+     * lay tu budgetAmount, khong co proposedPrice nhu don ung tuyen thuong.
      */
     @Transactional
     public TaskerInviteResponse accept(UUID taskerId, UUID taskId, UUID inviteId) {
         TaskerInvite invite = requireOwnedPendingInvite(taskerId, taskId, inviteId);
         TaskSummary task = taskFacade.findTask(taskId).orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
+        if (task.budgetAmount() == null) {
+            throw new BusinessException(ErrorCode.MISSING_AGREED_PRICE);
+        }
+        if (task.scheduledAt() == null) {
+            throw new BusinessException(ErrorCode.MISSING_SCHEDULED_AT);
+        }
 
         invite.accept(clock.instant());
         taskFacade.assignTask(taskId, task.posterId());
 
         Instant now = clock.instant();
         UUID applicationId = taskFacade.createAcceptedApplicationForExternalInvite(taskId, taskerId, invite.getId());
+        bookingFacade.createFromApplication(applicationId, taskId, task.posterId(), taskerId, task.budgetAmount(),
+                PaymentMethod.FULL_ESCROW, task.scheduledAt());
         chatFacade.notifyApplicationConfirmed(applicationId,
                 ChatSystemMessages.taskerConfirmed(resolveDisplayName(task.posterId())), now);
         return toResponse(invite);
