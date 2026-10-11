@@ -115,6 +115,29 @@ class PaymentFacadeImpl implements PaymentFacade {
         return toSummary(hold);
     }
 
+    /**
+     * Hoan tien (moi) - xem Javadoc PaymentFacade.refund(). Cong lai TOAN BO heldAmount vao vi
+     * Poster roi ghi 1 dong ESCROW_REFUND, cuoi cung chuyen ban ghi tam giu sang REFUNDED - CUNG
+     * 1 transaction, dung thu tu voi release() (deposit truoc, doi trang thai sau).
+     */
+    @Override
+    @Transactional
+    public EscrowHoldSummary refund(UUID bookingId) {
+        PaymentEscrowHold hold = escrowHoldRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+        if (hold.getStatus() != EscrowHoldStatus.HELD) {
+            throw new BusinessException(ErrorCode.ESCROW_NOT_HELD);
+        }
+        Instant now = clock.instant();
+        PaymentWallet posterWallet = findOrCreateWallet(hold.getPosterId());
+        posterWallet.deposit(hold.getHeldAmount(), now);
+        transactionRepository.save(
+                PaymentWalletTransaction.escrowRefund(UUID.randomUUID(), posterWallet.getId(), hold.getHeldAmount(),
+                        bookingId, now));
+        hold.markRefunded(now);
+        return toSummary(hold);
+    }
+
     /** Lay vi hien co cua 1 tai khoan, hoac tao moi (so du 0) neu day la lan dau can toi vi. */
     private PaymentWallet findOrCreateWallet(UUID accountId) {
         return walletRepository.findByAccountId(accountId)

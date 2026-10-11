@@ -149,4 +149,54 @@ class PaymentFacadeImplTest {
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ESCROW_NOT_HELD);
     }
+
+    @Test
+    void should_creditPosterWalletFullAmountAndMarkRefunded_when_refundCalledOnHeldEscrow() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        PaymentWallet posterWallet = PaymentWallet.createEmpty(UUID.randomUUID(), POSTER_ID, FIXED_NOW);
+        when(walletRepository.findByAccountId(POSTER_ID)).thenReturn(Optional.of(posterWallet));
+
+        EscrowHoldSummary summary = facade.refund(BOOKING_ID);
+
+        assertThat(summary.status()).isEqualTo(EscrowHoldStatus.REFUNDED);
+        assertThat(summary.heldAmount()).isEqualTo(500_000L);
+        assertThat(posterWallet.getBalance()).isEqualTo(500_000L);
+        verify(transactionRepository, times(1)).save(any());
+    }
+
+    @Test
+    void should_createPosterWallet_when_refundCalledAndPosterHasNoWalletYet() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        when(walletRepository.findByAccountId(POSTER_ID)).thenReturn(Optional.empty());
+        when(walletRepository.save(any(PaymentWallet.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        facade.refund(BOOKING_ID);
+
+        verify(walletRepository, times(1)).save(any(PaymentWallet.class));
+    }
+
+    @Test
+    void should_throwEscrowNotFound_when_refundCalledOnMissingEscrow() {
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> facade.refund(BOOKING_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ESCROW_NOT_FOUND);
+    }
+
+    @Test
+    void should_throwEscrowNotHeld_when_refundCalledOnAlreadyReleasedEscrow() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        hold.markReleased(FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+
+        assertThatThrownBy(() -> facade.refund(BOOKING_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ESCROW_NOT_HELD);
+    }
 }

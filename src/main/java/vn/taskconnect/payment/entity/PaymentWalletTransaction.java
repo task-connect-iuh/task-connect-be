@@ -90,6 +90,13 @@ public class PaymentWalletTransaction {
                 "Giải ngân (giả lập) sau khi người đăng xác nhận hoàn tất.", now);
     }
 
+    /** Ghi nhan tien hoan lai "cong vao" vi Poster (amount duong) - xem PaymentFacadeImpl.refund(). */
+    public static PaymentWalletTransaction escrowRefund(UUID id, UUID walletId, long amount, UUID referenceBookingId,
+            Instant now) {
+        return of(id, walletId, WalletTransactionType.ESCROW_REFUND, amount, referenceBookingId,
+                "Hoàn tiền do booking bị huỷ.", now);
+    }
+
     /** Id noi bo cua dong giao dich nay. */
     public UUID getId() {
         return id;

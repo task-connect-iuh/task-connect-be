@@ -42,4 +42,15 @@ public interface PaymentFacade {
      * giai ngan roi (goi lai lan 2).
      */
     EscrowHoldSummary release(UUID bookingId, long taskerNetAmount);
+
+    /**
+     * Hoan tien (moi) - dung khi huy 1 booking con dang CONFIRMED (truoc khi Tasker bam "Bat dau
+     * di chuyen" - quy tac huy ngoai pham vi module Payment, Booking tu quyet dinh khi nao duoc
+     * goi method nay). Cong lai TOAN BO heldAmount hien tai vao vi Poster (khong tru phi - khac
+     * release(), huy truoc khi lam viec thi hoan du 100%), ghi 1 dong payment_wallet_transactions
+     * loai ESCROW_REFUND, chuyen payment_escrow_holds.status sang REFUNDED. Nem
+     * BusinessException(PAY-404-ESCROW_NOT_FOUND) neu booking chua tung duoc giu tien,
+     * BusinessException(PAY-409-ESCROW_NOT_HELD) neu da giai ngan hoac hoan tien roi (goi lai lan 2).
+     */
+    EscrowHoldSummary refund(UUID bookingId);
 }

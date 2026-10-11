@@ -51,4 +51,7 @@ public interface AdminFacade {
 
     /** Dung luong toi da 1 tin nhan thoai (MB), doc tu tham so "chat_voice_max_size_mb". */
     long getChatVoiceMaxSizeMb();
+
+    /** So phut toi da Poster duoc thanh toan escrow qua PayOS truoc khi tu huy, doc tu tham so "escrow_payment_timeout_minutes". */
+    long getEscrowPaymentTimeoutMinutes();
 }

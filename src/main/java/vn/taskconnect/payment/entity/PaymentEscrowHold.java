@@ -91,6 +91,20 @@ public class PaymentEscrowHold {
         this.updatedAt = now;
     }
 
+    /**
+     * Hoan tien (moi) - HELD -> REFUNDED, dung khi huy 1 booking con dang CONFIRMED (truoc khi
+     * Tasker bam "Bat dau di chuyen"). Nem IllegalStateException neu khong dang HELD, cung pattern
+     * voi markReleased() - gate nghiep vu "dep" (ESCROW_NOT_HELD) da lam o PaymentFacadeImpl truoc
+     * khi goi method nay.
+     */
+    public void markRefunded(Instant now) {
+        if (status != EscrowHoldStatus.HELD) {
+            throw new IllegalStateException("Escrow hold " + id + " khong o trang thai HELD.");
+        }
+        this.status = EscrowHoldStatus.REFUNDED;
+        this.updatedAt = now;
+    }
+
     /** Id noi bo cua ban ghi tam giu nay. */
     public UUID getId() {
         return id;

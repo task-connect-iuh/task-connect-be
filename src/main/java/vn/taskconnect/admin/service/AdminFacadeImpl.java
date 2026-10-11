@@ -24,6 +24,7 @@ class AdminFacadeImpl implements AdminFacade {
     private static final String KEY_CHAT_FILE_MAX_SIZE_MB = "chat_file_max_size_mb";
     private static final String KEY_CHAT_VOICE_MAX_DURATION_SECONDS = "chat_voice_max_duration_seconds";
     private static final String KEY_CHAT_VOICE_MAX_SIZE_MB = "chat_voice_max_size_mb";
+    private static final String KEY_ESCROW_PAYMENT_TIMEOUT_MINUTES = "escrow_payment_timeout_minutes";
 
     private final AdminSystemParameterRepository repository;
 
@@ -113,6 +114,12 @@ class AdminFacadeImpl implements AdminFacade {
     @Override
     public long getChatVoiceMaxSizeMb() {
         return Long.parseLong(requireParam(KEY_CHAT_VOICE_MAX_SIZE_MB));
+    }
+
+    /** Doc va parse "escrow_payment_timeout_minutes" thanh so nguyen dai. */
+    @Override
+    public long getEscrowPaymentTimeoutMinutes() {
+        return Long.parseLong(requireParam(KEY_ESCROW_PAYMENT_TIMEOUT_MINUTES));
     }
 
     /** Doc gia tri chuoi tho cua 1 tham so - nem IllegalStateException neu chua seed (loi cau hinh, khong phai loi nguoi dung). */
