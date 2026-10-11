@@ -243,14 +243,26 @@ public enum ErrorCode {
             "Không tìm thấy booking cho công việc này."),
     RESCHEDULE_NOT_ALLOWED("BKG-409-RESCHEDULE_NOT_ALLOWED", HttpStatus.CONFLICT,
             "Chỉ có thể đề xuất đổi lịch khi công việc đang được thực hiện."),
+    BOOKING_NOT_CONFIRMED("BKG-409-BOOKING_NOT_CONFIRMED", HttpStatus.CONFLICT,
+            "Chỉ báo hoàn tất khi tasker đã bắt đầu làm."),
+    BOOKING_NOT_AWAITING_CONFIRMATION("BKG-409-BOOKING_NOT_AWAITING_CONFIRMATION", HttpStatus.CONFLICT,
+            "Chỉ xác nhận hoàn tất khi tasker đã báo xong."),
+    INVALID_TRAVEL_STAGE("BKG-409-INVALID_TRAVEL_STAGE", HttpStatus.CONFLICT,
+            "Bước di chuyển không đúng thứ tự, vui lòng tải lại trang."),
 
     // --- RVW ---
     TASK_NOT_COMPLETED("RVW-409-TASK_NOT_COMPLETED", HttpStatus.CONFLICT,
             "Chỉ đánh giá được khi công việc đã hoàn tất."),
+    ALREADY_REVIEWED("RVW-409-ALREADY_REVIEWED", HttpStatus.CONFLICT,
+            "Bạn đã gửi đánh giá cho công việc này rồi."),
 
     // --- PAY ---
     INSUFFICIENT_BALANCE("PAY-402-INSUFFICIENT_BALANCE", HttpStatus.PAYMENT_REQUIRED,
             "Số dư ví không đủ để thực hiện giao dịch."),
+    ESCROW_NOT_FOUND("PAY-404-ESCROW_NOT_FOUND", HttpStatus.NOT_FOUND,
+            "Booking này chưa từng được giữ tiền."),
+    ESCROW_NOT_HELD("PAY-409-ESCROW_NOT_HELD", HttpStatus.CONFLICT,
+            "Khoản tiền này đã được giải ngân rồi."),
 
     // --- CHT ---
     FORBIDDEN_CHANNEL("CHT-403-FORBIDDEN_CHANNEL", HttpStatus.FORBIDDEN,

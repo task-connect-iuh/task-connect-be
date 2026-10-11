@@ -9,7 +9,10 @@ import vn.taskconnect.booking.api.PaymentMethod;
  * Thong tin toi thieu 1 booking-lite, tra cho module khac qua BookingFacade (vd Chat can biet
  * bookingId de gan vao chat_channels.booking_id). paymentMethod them 2026-10-02 de Chat/Task biet
  * duoc phuong thuc thanh toan da chon luc UC11 (vd dieu kien hien nut "Chi phi phat sinh" chi khi
- * FULL_ESCROW, xem Javadoc PaymentMethod).
+ * FULL_ESCROW, xem Javadoc PaymentMethod). platformFee/taskerNetAmount them 2026-10-07 - CHI
+ * khac null tren ket qua tra ve cua confirmCompletion() (giai ngan vua thanh cong ngay luc do),
+ * moi method khac (startMoving/reportCompleted/...) luon tra null cho 2 truong nay vi khong co
+ * gi de tinh.
  */
 public record BookingSummary(
         UUID id,
@@ -20,6 +23,8 @@ public record BookingSummary(
         long feeBaseAmount,
         PaymentMethod paymentMethod,
         BookingStatus status,
-        Instant scheduledAt
+        Instant scheduledAt,
+        Long platformFee,
+        Long taskerNetAmount
 ) {
 }

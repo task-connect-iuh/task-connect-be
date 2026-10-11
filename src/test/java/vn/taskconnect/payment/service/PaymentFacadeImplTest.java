@@ -1,6 +1,7 @@
 package vn.taskconnect.payment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -14,6 +15,8 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import vn.taskconnect.common.exception.BusinessException;
+import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
@@ -25,7 +28,8 @@ import vn.taskconnect.payment.repository.PaymentWalletTransactionRepository;
 /**
  * Unit test thuan tuy (khong DB, khong Spring context) cho PaymentFacadeImpl - trong tam vao
  * holdInitial()/topUpToTarget() vi day la logic tien bac, rui ro cao nhat cua dot "escrow-lite"
- * 2026-10-02 (xem docs/PROGRESS-PAYMENT-MODULE.md).
+ * 2026-10-02 (xem docs/PROGRESS-PAYMENT-MODULE.md). Tu 2026-10-07 them test cho release()
+ * (giai ngan thuc, xem docs/PROGRESS-BOOKING-MODULE.md).
  */
 class PaymentFacadeImplTest {
 
@@ -95,5 +99,54 @@ class PaymentFacadeImplTest {
         assertThat(summary.heldAmount()).isEqualTo(720_000L);
         // Chi nap dung phan chenh lech (220.000), khong nap lai tu dau.
         verify(transactionRepository, times(2)).save(any());
+    }
+
+    @Test
+    void should_creditTaskerWalletAndMarkReleased_when_releaseCalledOnHeldEscrow() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        PaymentWallet taskerWallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
+        when(walletRepository.findByAccountId(TASKER_ID)).thenReturn(Optional.of(taskerWallet));
+
+        EscrowHoldSummary summary = facade.release(BOOKING_ID, 460_000L);
+
+        assertThat(summary.status()).isEqualTo(EscrowHoldStatus.RELEASED);
+        assertThat(taskerWallet.getBalance()).isEqualTo(460_000L);
+        verify(transactionRepository, times(1)).save(any());
+    }
+
+    @Test
+    void should_createTaskerWallet_when_taskerHasNoWalletYet() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        when(walletRepository.findByAccountId(TASKER_ID)).thenReturn(Optional.empty());
+        when(walletRepository.save(any(PaymentWallet.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        facade.release(BOOKING_ID, 460_000L);
+
+        verify(walletRepository, times(1)).save(any(PaymentWallet.class));
+    }
+
+    @Test
+    void should_throwEscrowNotFound_when_releaseCalledOnMissingEscrow() {
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> facade.release(BOOKING_ID, 460_000L))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ESCROW_NOT_FOUND);
+    }
+
+    @Test
+    void should_throwEscrowNotHeld_when_releaseCalledTwice() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        hold.markReleased(FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+
+        assertThatThrownBy(() -> facade.release(BOOKING_ID, 460_000L))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ESCROW_NOT_HELD);
     }
 }

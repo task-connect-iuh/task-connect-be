@@ -51,6 +51,15 @@ public interface TaskApplicationRepository extends JpaRepository<TaskApplication
      */
     List<TaskApplication> findByTaskerIdAndStatusIn(UUID taskerId, Collection<TaskApplicationStatus> statuses);
 
+    /**
+     * Ban nhieu-task cua findByTaskIdAndExternalInviteRefIsNull - dung tinh newApplicantCount
+     * hang loat cho GET /tasks/mine (2026-10-10, yeu cau nguoi dung: hien dau hieu "co ung vien
+     * moi" tren the cong viec o danh sach "Viec cua toi"), tranh N+1 query so voi goi rieng cho
+     * tung task. Tra ve MOI trang thai (ke ca da WITHDRAWN/REJECTED) vi "ung vien moi" tinh tu
+     * luc ung tuyen, khong phai trang thai hien tai - xem TaskService.countNewApplicants.
+     */
+    List<TaskApplication> findByTaskIdInAndExternalInviteRefIsNull(Collection<UUID> taskIds);
+
     /** Lay dung 1 don theo id, kem rang buoc thuoc ve dung task - dung cho confirm/reject. */
     Optional<TaskApplication> findByIdAndTaskId(UUID id, UUID taskId);
 

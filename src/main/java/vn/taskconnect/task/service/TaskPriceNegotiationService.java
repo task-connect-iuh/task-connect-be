@@ -8,12 +8,15 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.task.api.ChangeType;
+import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
 import vn.taskconnect.task.api.TaskStatus;
 import vn.taskconnect.task.api.dto.PriceProposalCreated;
 import vn.taskconnect.task.entity.Task;
 import vn.taskconnect.task.entity.TaskApplication;
+import vn.taskconnect.task.entity.TaskApplicationEvent;
 import vn.taskconnect.task.entity.TaskPriceHistory;
+import vn.taskconnect.task.repository.TaskApplicationEventRepository;
 import vn.taskconnect.task.repository.TaskApplicationRepository;
 import vn.taskconnect.task.repository.TaskPriceHistoryRepository;
 import vn.taskconnect.task.repository.TaskRepository;
@@ -37,13 +40,16 @@ public class TaskPriceNegotiationService {
     private final TaskApplicationRepository applicationRepository;
     private final TaskRepository taskRepository;
     private final TaskPriceHistoryRepository priceHistoryRepository;
+    private final TaskApplicationEventRepository applicationEventRepository;
     private final Clock clock;
 
     public TaskPriceNegotiationService(TaskApplicationRepository applicationRepository, TaskRepository taskRepository,
-            TaskPriceHistoryRepository priceHistoryRepository, Clock clock) {
+            TaskPriceHistoryRepository priceHistoryRepository, TaskApplicationEventRepository applicationEventRepository,
+            Clock clock) {
         this.applicationRepository = applicationRepository;
         this.taskRepository = taskRepository;
         this.priceHistoryRepository = priceHistoryRepository;
+        this.applicationEventRepository = applicationEventRepository;
         this.clock = clock;
     }
 
@@ -99,6 +105,12 @@ public class TaskPriceNegotiationService {
             application.upgradeToPendingFromInquiring();
         }
         application.updateProposedPrice(history.getAmount());
+        // actor = ben DONG Y (luon khac ben de xuat, ChatService.acceptPriceProposal da chan tu
+        // choi de xuat cua chinh minh) - yeu cau nguoi dung 2026-10-06, banner thong bao.
+        TaskApplicationInitiator accepter = accepterAccountId.equals(application.getTaskerId())
+                ? TaskApplicationInitiator.TASKER : TaskApplicationInitiator.POSTER;
+        applicationEventRepository.save(TaskApplicationEvent.priceProposalAccepted(UUID.randomUUID(), applicationId,
+                accepter, history.getAmount(), clock.instant()));
         return history.getAmount();
     }
 

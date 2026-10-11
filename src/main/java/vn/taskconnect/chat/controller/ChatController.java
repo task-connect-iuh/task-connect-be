@@ -107,6 +107,14 @@ public class ChatController {
         return ApiResponse.ok(chatService.listMessages(applicationId, principal.accountId()));
     }
 
+    /** Danh dau kenh cua 1 application da duoc doc toi hien tai - FE goi khi mo khung chat (them 2026-10-04). */
+    @PostMapping("/applications/{applicationId}/read")
+    public ApiResponse<Void> markChannelRead(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        chatService.markChannelRead(applicationId, principal.accountId());
+        return ApiResponse.ok(null);
+    }
+
     /** Chi tiet thay doi cua 1 SYSTEM message bao "Poster vừa cập nhật thông tin công việc" (UC07). */
     @GetMapping("/applications/{applicationId}/messages/{messageId}/task-edit")
     public ApiResponse<TaskEditDiffResponse> getTaskEditOfMessage(

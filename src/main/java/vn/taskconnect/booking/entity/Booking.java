@@ -6,6 +6,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -14,12 +15,13 @@ import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
 
 /**
- * Mot booking-lite tao ra tu UC11 (Poster chon 1 Tasker). Xem
- * V31__create_booking_bookings_table.sql - CHI la khung toi thieu (khong dieu phoi lich, huy,
- * khieu nai), du de gan chat_channel va tinh fee_base. Tu 2026-10-02 (xem V49) co them
- * paymentMethod va status CONFIRMED (thay PENDING_ESCROW) - xem Javadoc BookingStatus/
- * PaymentMethod. Khong co method chuyen trang thai nao khac dot nay ngoai updateScheduledAt()
- * (doi lich, Round B6).
+ * Mot booking-lite tao ra tu UC11 (Poster chon 1 Tasker) hoac tu luong loi moi truc tiep (xem
+ * TaskerInviteService.accept()). Xem V31__create_booking_bookings_table.sql - khung toi thieu ban
+ * dau (khong dieu phoi lich, huy, khieu nai), du de gan chat_channel va tinh fee_base. Tu
+ * 2026-10-02 (xem V49) co them paymentMethod va status CONFIRMED (thay PENDING_ESCROW) - xem
+ * Javadoc BookingStatus/PaymentMethod. Tu 2026-10-05 co them vong doi hoan tat (reportCompleted()/
+ * confirmCompletion()). Tu 2026-10-07 co them vong doi di chuyen/lam viec that (startMoving()/
+ * markArrived()/startWorking()/updateLocation()) - xem Javadoc BookingStatus.
  */
 @Entity
 @Table(name = "booking_bookings")
@@ -55,11 +57,20 @@ public class Booking {
     private PaymentMethod paymentMethod;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 20)
+    @Column(name = "status", nullable = false, length = 30)
     private BookingStatus status;
 
     @Column(name = "scheduled_at")
     private Instant scheduledAt;
+
+    @Column(name = "tasker_lat", precision = 10, scale = 7)
+    private BigDecimal taskerLat;
+
+    @Column(name = "tasker_lng", precision = 10, scale = 7)
+    private BigDecimal taskerLng;
+
+    @Column(name = "location_updated_at")
+    private Instant locationUpdatedAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -99,6 +110,79 @@ public class Booking {
     /** Cap nhat lich lam viec sau khi 1 RESCHEDULE_PROPOSAL duoc Dong y (Round B6) - khong dung den escrow/phi. */
     public void updateScheduledAt(Instant scheduledAt, Instant now) {
         this.scheduledAt = scheduledAt;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Tasker bam "Bat dau di chuyen" (2026-10-07) - CONFIRMED -> MOVING. Nem IllegalStateException
+     * neu khong dang CONFIRMED, cung lop bao ve invariant voi reportCompleted()/confirmCompletion().
+     */
+    public void startMoving(Instant now) {
+        if (status != BookingStatus.CONFIRMED) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai CONFIRMED.");
+        }
+        this.status = BookingStatus.MOVING;
+        this.updatedAt = now;
+    }
+
+    /** Tasker bam "Toi da den noi" (2026-10-07) - MOVING -> ARRIVED. Nem IllegalStateException neu khong dang MOVING. */
+    public void markArrived(Instant now) {
+        if (status != BookingStatus.MOVING) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai MOVING.");
+        }
+        this.status = BookingStatus.ARRIVED;
+        this.updatedAt = now;
+    }
+
+    /** Tasker bam "Bat dau lam" (2026-10-07) - ARRIVED -> WORKING. Nem IllegalStateException neu khong dang ARRIVED. */
+    public void startWorking(Instant now) {
+        if (status != BookingStatus.ARRIVED) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai ARRIVED.");
+        }
+        this.status = BookingStatus.WORKING;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Ghi lai vi tri hien tai cua Tasker (2026-10-07) - dung de Poster thay marker di chuyen qua
+     * WebSocket (xem BookingLocationPublisher). Khong rang buoc dung sub-stage nao (Tasker co the
+     * gui lai vi tri khi dang MOVING/ARRIVED/WORKING), chi chan khi da qua buoc nghiem thu - gui
+     * vi tri luc do khong con y nghia.
+     */
+    public void updateLocation(BigDecimal lat, BigDecimal lng, Instant now) {
+        if (status == BookingStatus.AWAITING_CONFIRMATION || status == BookingStatus.COMPLETED) {
+            throw new IllegalStateException("Booking " + id + " da qua buoc nghiem thu, khong con cap nhat vi tri.");
+        }
+        this.taskerLat = lat;
+        this.taskerLng = lng;
+        this.locationUpdatedAt = now;
+    }
+
+    /**
+     * Tasker bam "Bao da xong" (2026-10-05, doi guard 2026-10-07) - WORKING -> AWAITING_CONFIRMATION.
+     * Nem IllegalStateException neu khong dang WORKING (lop bao ve invariant cuoi cung - gate
+     * nghiep vu "dep" da lam o BookingFacadeImpl truoc khi goi method nay, cung convention voi
+     * updateScheduledAt()).
+     */
+    public void reportCompleted(Instant now) {
+        if (status != BookingStatus.WORKING) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai WORKING.");
+        }
+        this.status = BookingStatus.AWAITING_CONFIRMATION;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Poster bam "Xac nhan hoan tat" (2026-10-05) - AWAITING_CONFIRMATION -> COMPLETED. Nem
+     * IllegalStateException neu khong dang AWAITING_CONFIRMATION. Dong bo Task sang COMPLETED la
+     * trach nhiem cua BookingFacadeImpl (goi TaskFacade.completeTask() ngay sau method nay trong
+     * cung transaction), khong lam o day - Booking khong duoc biet gi ve module Task.
+     */
+    public void confirmCompletion(Instant now) {
+        if (status != BookingStatus.AWAITING_CONFIRMATION) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai AWAITING_CONFIRMATION.");
+        }
+        this.status = BookingStatus.COMPLETED;
         this.updatedAt = now;
     }
 
@@ -145,6 +229,21 @@ public class Booking {
     /** Thoi gian du kien thuc hien, co the doi qua RESCHEDULE_PROPOSAL. */
     public Instant getScheduledAt() {
         return scheduledAt;
+    }
+
+    /** Vi do hien tai cua Tasker, null neu chua tung gui vi tri. */
+    public BigDecimal getTaskerLat() {
+        return taskerLat;
+    }
+
+    /** Kinh do hien tai cua Tasker, null neu chua tung gui vi tri. */
+    public BigDecimal getTaskerLng() {
+        return taskerLng;
+    }
+
+    /** Thoi diem Tasker gui vi tri gan nhat, null neu chua tung gui. */
+    public Instant getLocationUpdatedAt() {
+        return locationUpdatedAt;
     }
 
     /** Thoi diem tao booking, khong doi sau do. */

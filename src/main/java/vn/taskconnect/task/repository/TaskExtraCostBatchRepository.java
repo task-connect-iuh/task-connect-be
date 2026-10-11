@@ -26,4 +26,7 @@ public interface TaskExtraCostBatchRepository extends JpaRepository<TaskExtraCos
 
     /** Co dang batch nao o trang thai da cho truoc (PENDING) cho application nay khong - gate "chi 1 batch dang cho tai 1 thoi diem". */
     boolean existsByApplicationIdAndStatus(UUID applicationId, ExtraCostBatchStatus status);
+
+    /** Toan bo batch theo 1 trang thai cua 1 application - dung cong totalAmount vao feeBaseAmount ra "chi phi da chot", xem TaskService.resolveFinalAmount. */
+    List<TaskExtraCostBatch> findByApplicationIdAndStatus(UUID applicationId, ExtraCostBatchStatus status);
 }

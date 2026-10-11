@@ -19,6 +19,7 @@ import vn.taskconnect.common.response.PageResponse;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 import vn.taskconnect.task.api.TaskAiFlagReason;
 import vn.taskconnect.task.dto.request.AnalyzeTaskImageRequest;
+import vn.taskconnect.task.dto.request.CancelTaskRequest;
 import vn.taskconnect.task.dto.request.CreateTaskRequest;
 import vn.taskconnect.task.dto.request.RefineClarifyingAnswersRequest;
 import vn.taskconnect.task.dto.request.RejectTaskRequest;
@@ -81,6 +82,20 @@ public class TaskController {
     }
 
     /**
+     * Poster vua mo trang "Chi tiet cong viec" cua task nay (2026-10-10, yeu cau nguoi dung) - doi
+     * moc posterHasViewed sang true, lam dong thong bao "can xu ly" cua task nay tren the "Viec
+     * cua toi" (TaskRow.tsx) chuyen tu dam/co dau cham sang chu thuong o lan xem tiep theo. Goi
+     * tu FE ngay khi trang chi tiet mo xong, xem Javadoc TaskService.markTaskViewedByPoster().
+     */
+    @PostMapping("/{taskId}/mark-viewed")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<Void> markTaskViewed(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID taskId) {
+        taskService.markTaskViewedByPoster(principal.accountId(), taskId);
+        return ApiResponse.ok(null);
+    }
+
+    /**
      * Poster sua cong viec cua chinh minh (UC07) - chi khi task con OPEN/PENDING_REVIEW. Chi
      * sua duoc 6 truong trong UpdateTaskRequest; tieu de/mo ta/anh/dia chi khoa cung vinh vien.
      * Nhom truong "nang" (ngan sach, vat tu) bi khoa khi dang co it nhat 1 don PENDING - BE van
@@ -97,12 +112,13 @@ public class TaskController {
     /**
      * Poster tu huy cong viec cua chinh minh (UC07) - chi khi con OPEN/PENDING_REVIEW, huy tu do
      * bat ke co bao nhieu nguoi ung tuyen. Tu ASSIGNED tro di phai qua UC14 (dong thuan hai ben).
+     * Ly do huy bat buoc phai co (xem CancelTaskRequest), de Tasker/applicant hieu vi sao task bi huy.
      */
     @PatchMapping("/{taskId}/cancel")
     @PreAuthorize("hasRole('TASK_POSTER')")
     public ApiResponse<Void> cancelTask(@AuthenticationPrincipal AuthenticatedPrincipal principal,
-            @PathVariable UUID taskId) {
-        taskService.cancelTask(principal.accountId(), taskId);
+            @PathVariable UUID taskId, @Valid @RequestBody CancelTaskRequest request) {
+        taskService.cancelTask(principal.accountId(), taskId, request);
         return ApiResponse.ok(null, "Đã huỷ công việc.");
     }
 

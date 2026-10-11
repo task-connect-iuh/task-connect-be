@@ -104,4 +104,14 @@ public interface TaskFacade {
      * channel truoc khi goi toi day (giong convention cua findPriceHistoryAmount/findTaskEdit).
      */
     Optional<ExtraCostBatchSummary> findExtraCostBatch(UUID batchId);
+
+    /**
+     * Dong bo Task sang COMPLETED (2026-10-05, quyet dinh nguoi dung) - dung boi Booking ngay
+     * sau BookingFacadeImpl.confirmCompletion(), cung transaction (xem Javadoc
+     * BookingFacade.confirmCompletion()). Khong tu kiem tra quyen o day - Booking da tu xac dinh
+     * actingPosterId la dung poster cua booking truoc khi goi toi day, cung convention voi
+     * syncScheduledAt(). Nem IllegalStateException neu task khong dang ASSIGNED (khong nen xay
+     * ra tu luong hop le - xem Javadoc Task.markCompleted()).
+     */
+    void completeTask(UUID taskId);
 }

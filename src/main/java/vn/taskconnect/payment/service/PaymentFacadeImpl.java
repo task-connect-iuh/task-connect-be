@@ -6,6 +6,9 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.taskconnect.common.exception.BusinessException;
+import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
@@ -85,6 +88,30 @@ class PaymentFacadeImpl implements PaymentFacade {
         depositSimulated(wallet, delta, bookingId, "Nạp thêm giả lập cho chi phí phát sinh đã được duyệt.");
         moveToTopUpHold(wallet, delta, bookingId);
         hold.increaseHeldAmount(delta, clock.instant());
+        return toSummary(hold);
+    }
+
+    /**
+     * Giai ngan (2026-10-07) - xem Javadoc PaymentFacade.release(). Cong taskerNetAmount (gia
+     * lap) vao vi Tasker roi ghi 1 dong ESCROW_RELEASE, cuoi cung chuyen ban ghi tam giu sang
+     * RELEASED - CUNG 1 transaction, dung thu tu voi holdInitial() (deposit truoc, doi trang
+     * thai sau).
+     */
+    @Override
+    @Transactional
+    public EscrowHoldSummary release(UUID bookingId, long taskerNetAmount) {
+        PaymentEscrowHold hold = escrowHoldRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+        if (hold.getStatus() != EscrowHoldStatus.HELD) {
+            throw new BusinessException(ErrorCode.ESCROW_NOT_HELD);
+        }
+        Instant now = clock.instant();
+        PaymentWallet taskerWallet = findOrCreateWallet(hold.getTaskerId());
+        taskerWallet.deposit(taskerNetAmount, now);
+        transactionRepository.save(
+                PaymentWalletTransaction.escrowRelease(UUID.randomUUID(), taskerWallet.getId(), taskerNetAmount,
+                        bookingId, now));
+        hold.markReleased(now);
         return toSummary(hold);
     }
 
