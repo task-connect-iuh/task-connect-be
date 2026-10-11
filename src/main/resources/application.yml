@@ -197,6 +197,19 @@ task:
     # Chi lay toi da 10 task tuong tu nhat (trong so da vuot nguong) de tinh median gia goi y.
     top-k: ${TASK_PRICE_TOP_K:10}
 
+payos:
+  # Merchant API cua PayOS - 2 kenh RIENG BIET, khoa khac nhau (xem PayOsProperties). Khong dat
+  # default cho client-id/api-key/checksum-key - fail-fast giong VIETMAP_API_KEY/GEMINI_API_KEY.
+  base-url: ${PAYOS_BASE_URL:https://api-merchant.payos.vn}
+  collection:
+    client-id: ${PAYOS_CLIENT_ID}
+    api-key: ${PAYOS_API_KEY}
+    checksum-key: ${PAYOS_CHECKSUM_KEY}
+  payout:
+    client-id: ${PAYOS_PAYOUT_CLIENT_ID}
+    api-key: ${PAYOS_PAYOUT_API_KEY}
+    checksum-key: ${PAYOS_PAYOUT_CHECKSUM_KEY}
+
 vietmap:
   # maps.vietmap.vn - reverse geocode/autocomplete/place/dinh tuyen. Goi TU BACKEND (khong
   # phai frontend) de khong lo api-key qua network tab/bundle JS - khac tilemap-key (VITE_
