@@ -5,5 +5,5 @@
 INSERT INTO `admin_system_parameters`
   (`id`, `param_key`, `param_value`, `description`, `created_at`, `updated_at`)
 VALUES
-  (UNHEX(REPLACE('00000000-0000-4000-b000-000000000004', '-', '')), 'escrow_payment_timeout_minutes', '15',
+  (UNHEX(REPLACE('00000000-0000-4000-b000-00000000000f', '-', '')), 'escrow_payment_timeout_minutes', '15',
    'So phut toi da cho Poster thanh toan escrow qua PayOS truoc khi tu huy (chuyen FAILED)', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3));

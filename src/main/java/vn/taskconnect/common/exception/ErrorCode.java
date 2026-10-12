@@ -249,6 +249,8 @@ public enum ErrorCode {
             "Chỉ xác nhận hoàn tất khi tasker đã báo xong."),
     INVALID_TRAVEL_STAGE("BKG-409-INVALID_TRAVEL_STAGE", HttpStatus.CONFLICT,
             "Bước di chuyển không đúng thứ tự, vui lòng tải lại trang."),
+    ESCROW_PAYMENT_IN_PROGRESS("BKG-409-ESCROW_PAYMENT_IN_PROGRESS", HttpStatus.CONFLICT,
+            "Công việc này đang chờ một ứng viên khác thanh toán, vui lòng thử lại sau."),
 
     // --- RVW ---
     TASK_NOT_COMPLETED("RVW-409-TASK_NOT_COMPLETED", HttpStatus.CONFLICT,
@@ -263,6 +265,12 @@ public enum ErrorCode {
             "Booking này chưa từng được giữ tiền."),
     ESCROW_NOT_HELD("PAY-409-ESCROW_NOT_HELD", HttpStatus.CONFLICT,
             "Khoản tiền này đã được giải ngân rồi."),
+    PAYOS_UNAVAILABLE("PAY-503-PAYOS_UNAVAILABLE", HttpStatus.SERVICE_UNAVAILABLE,
+            "Cổng thanh toán đang gặp sự cố, vui lòng thử lại sau."),
+    INVALID_WEBHOOK_SIGNATURE("PAY-401-INVALID_WEBHOOK_SIGNATURE", HttpStatus.UNAUTHORIZED,
+            "Chữ ký webhook không hợp lệ."),
+    WEBHOOK_AMOUNT_MISMATCH("PAY-409-WEBHOOK_AMOUNT_MISMATCH", HttpStatus.CONFLICT,
+            "Số tiền trong webhook không khớp với khoản tiền đang tạm giữ."),
 
     // --- CHT ---
     FORBIDDEN_CHANNEL("CHT-403-FORBIDDEN_CHANNEL", HttpStatus.FORBIDDEN,

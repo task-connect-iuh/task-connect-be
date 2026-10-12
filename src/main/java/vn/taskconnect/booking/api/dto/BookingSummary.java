@@ -25,6 +25,7 @@ public record BookingSummary(
         BookingStatus status,
         Instant scheduledAt,
         Long platformFee,
-        Long taskerNetAmount
+        Long taskerNetAmount,
+        String checkoutUrl
 ) {
 }

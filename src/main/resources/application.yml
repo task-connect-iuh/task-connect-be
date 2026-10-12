@@ -102,6 +102,11 @@ app:
     # hoi origin cu the, khong duoc dung "*"). Doi sang domain that khi len production.
     allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173}
 
+  # Goc URL cua task-connect-fe (Poster/Tasker), dung de dung cancelUrl/returnUrl khi tao payment
+  # link PayOS (PayOsClient.createPaymentLink()) - PayOS redirect trinh duyet Poster ve day sau
+  # khi thanh toan xong/huy. Doi sang domain that khi len production.
+  frontend-base-url: ${APP_FRONTEND_BASE_URL:http://localhost:5173}
+
   admin:
     # Email tai khoan super-admin duy nhat - AuthService so khop email nay o tang service de
     # nhan dien super-admin (khong dung role rieng trong schema), xem

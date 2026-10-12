@@ -1,0 +1,190 @@
+package vn.taskconnect.payment.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import vn.taskconnect.common.crypto.AesEncryptionService;
+import vn.taskconnect.common.exception.BusinessException;
+import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.payment.api.EscrowHoldStatus;
+import vn.taskconnect.payment.entity.PaymentEscrowHold;
+import vn.taskconnect.payment.entity.PaymentWebhookEvent;
+import vn.taskconnect.payment.infrastructure.OutboxPublisher;
+import vn.taskconnect.payment.infrastructure.PayOsClient;
+import vn.taskconnect.payment.repository.PaymentEscrowHoldRepository;
+import vn.taskconnect.payment.repository.PaymentWebhookEventRepository;
+
+/**
+ * Unit test (mock, khong DB) cho PaymentWebhookService - bao phu cac tinh huong canh tranh/gia
+ * mao nguoi dung yeu cau kiem chung sau Checkpoint 4 (xem docs/PROGRESS-PAYMENT-MODULE.md):
+ * chu ky sai, so tien khong khop, webhook gui lai (dedupe ca qua existsBy va qua UNIQUE
+ * constraint khi 2 request toi gan dong thoi), va xung dot optimistic lock voi job het han.
+ */
+class PaymentWebhookServiceTest {
+
+    private static final Instant FIXED_NOW = Instant.parse("2026-10-12T10:00:00Z");
+    private static final UUID BOOKING_ID = UUID.randomUUID();
+    private static final String ORDER_CODE = "123456";
+
+    private final PaymentEscrowHoldRepository escrowHoldRepository = mock(PaymentEscrowHoldRepository.class);
+    private final PaymentWebhookEventRepository webhookEventRepository = mock(PaymentWebhookEventRepository.class);
+    private final PayOsClient payOsClient = mock(PayOsClient.class);
+    private final AesEncryptionService encryptionService = mock(AesEncryptionService.class);
+    private final OutboxPublisher outboxPublisher = mock(OutboxPublisher.class);
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
+    private final PaymentWebhookService service = new PaymentWebhookService(escrowHoldRepository,
+            webhookEventRepository, payOsClient, encryptionService, outboxPublisher, objectMapper, clock);
+
+    @Test
+    void should_rejectSignature_when_signatureInvalid() {
+        when(payOsClient.verifyWebhookSignature(any(), any())).thenReturn(false);
+
+        assertThatThrownBy(() -> service.handlePaymentRequestWebhook(payload(500_000L)))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_WEBHOOK_SIGNATURE);
+        verify(webhookEventRepository, never()).saveAndFlush(any());
+        verify(escrowHoldRepository, never()).findByPayosOrderCode(any());
+    }
+
+    @Test
+    void should_skipSilently_when_webhookAlreadySeenByExistsCheck() {
+        when(payOsClient.verifyWebhookSignature(any(), any())).thenReturn(true);
+        when(webhookEventRepository.existsByProviderAndOrderCodeAndPayloadHash(eq("PAYOS"), eq(ORDER_CODE), any()))
+                .thenReturn(true);
+
+        service.handlePaymentRequestWebhook(payload(500_000L));
+
+        verify(webhookEventRepository, never()).saveAndFlush(any());
+        verify(escrowHoldRepository, never()).findByPayosOrderCode(any());
+    }
+
+    @Test
+    void should_skipSilently_when_duplicateWebhookRacesPastExistsCheckAndLosesUniqueConstraint() {
+        // Hai webhook trung noi dung toi gan dong thoi: ca hai existsBy...() deu tra false (chua
+        // commit kip), nhung CHI 1 saveAndFlush() thanh cong - ben thua phai nhan duoc
+        // DataIntegrityViolationException TU DB (khong phai gia dinh), day la dieu bat buoc test.
+        when(payOsClient.verifyWebhookSignature(any(), any())).thenReturn(true);
+        when(webhookEventRepository.existsByProviderAndOrderCodeAndPayloadHash(any(), any(), any())).thenReturn(false);
+        when(webhookEventRepository.saveAndFlush(any(PaymentWebhookEvent.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key"));
+
+        service.handlePaymentRequestWebhook(payload(500_000L));
+
+        verify(escrowHoldRepository, never()).findByPayosOrderCode(any());
+        verify(outboxPublisher, never()).publish(any(), any(), any(), any());
+    }
+
+    @Test
+    void should_skipSilently_when_noMatchingEscrowHoldForOrderCode() {
+        when(payOsClient.verifyWebhookSignature(any(), any())).thenReturn(true);
+        when(webhookEventRepository.existsByProviderAndOrderCodeAndPayloadHash(any(), any(), any())).thenReturn(false);
+        when(webhookEventRepository.saveAndFlush(any(PaymentWebhookEvent.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
+
+        service.handlePaymentRequestWebhook(payload(500_000L));
+
+        verify(outboxPublisher, never()).publish(any(), any(), any(), any());
+    }
+
+    @Test
+    void should_skipSilently_when_holdAlreadyNotPending() {
+        PaymentEscrowHold hold = pendingHold(500_000L);
+        hold.markHeld(null, null, null, FIXED_NOW);
+        stubDedupeAndLookup(hold);
+
+        service.handlePaymentRequestWebhook(payload(500_000L));
+
+        verify(outboxPublisher, never()).publish(any(), any(), any(), any());
+    }
+
+    @Test
+    void should_rejectAmountMismatch_when_webhookAmountDiffersFromHeldAmount() {
+        PaymentEscrowHold hold = pendingHold(500_000L);
+        stubDedupeAndLookup(hold);
+
+        assertThatThrownBy(() -> service.handlePaymentRequestWebhook(payload(499_000L)))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.WEBHOOK_AMOUNT_MISMATCH);
+        assertThat(hold.getStatus()).isEqualTo(EscrowHoldStatus.PENDING);
+        verify(outboxPublisher, never()).publish(any(), any(), any(), any());
+    }
+
+    @Test
+    void should_markHeldAndPublishOutbox_when_webhookValidAndAmountMatches() {
+        PaymentEscrowHold hold = pendingHold(500_000L);
+        stubDedupeAndLookup(hold);
+
+        service.handlePaymentRequestWebhook(payload(500_000L));
+
+        assertThat(hold.getStatus()).isEqualTo(EscrowHoldStatus.HELD);
+        ArgumentCaptor<String> eventTypeCaptor = ArgumentCaptor.forClass(String.class);
+        verify(outboxPublisher).publish(eq("ESCROW_HOLD"), eq(hold.getId()), eventTypeCaptor.capture(), any());
+        assertThat(eventTypeCaptor.getValue()).isEqualTo("PaymentHeld");
+    }
+
+    @Test
+    void should_rethrow_when_expiryJobWonOptimisticLockRaceJustBeforeWebhookCommits() {
+        // Timeout chay dung luc webhook toi: job da chuyen hang nay sang FAILED va tang version
+        // truoc khi webhook kip saveAndFlush() markHeld() cua minh - Hibernate nem
+        // OptimisticLockingFailureException. Webhook PHAI nem lai (khong duoc nuot im lang) de co
+        // log/alert, vi tien da ve that ma hang lai bi FAILED oan.
+        PaymentEscrowHold hold = pendingHold(500_000L);
+        stubDedupeAndLookup(hold);
+        when(escrowHoldRepository.saveAndFlush(any(PaymentEscrowHold.class)))
+                .thenThrow(new OptimisticLockingFailureException("version conflict"));
+
+        assertThatThrownBy(() -> service.handlePaymentRequestWebhook(payload(500_000L)))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+    }
+
+    private PaymentEscrowHold pendingHold(long heldAmount) {
+        return PaymentEscrowHold.pendingPayment(UUID.randomUUID(), BOOKING_ID, UUID.randomUUID(), UUID.randomUUID(),
+                heldAmount, FIXED_NOW.plusSeconds(900), FIXED_NOW);
+    }
+
+    private void stubDedupeAndLookup(PaymentEscrowHold hold) {
+        when(payOsClient.verifyWebhookSignature(any(), any())).thenReturn(true);
+        when(webhookEventRepository.existsByProviderAndOrderCodeAndPayloadHash(any(), any(), any())).thenReturn(false);
+        when(webhookEventRepository.saveAndFlush(any(PaymentWebhookEvent.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(hold));
+        when(escrowHoldRepository.saveAndFlush(any(PaymentEscrowHold.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    private Map<String, Object> payload(long amount) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("orderCode", ORDER_CODE);
+        data.put("amount", amount);
+        data.put("counterAccountBankId", "970436");
+        data.put("counterAccountNumber", "0123456789");
+        data.put("counterAccountName", "NGUYEN VAN A");
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("code", "00");
+        raw.put("desc", "success");
+        raw.put("success", true);
+        raw.put("data", data);
+        raw.put("signature", "fake-signature-mocked-away");
+        return raw;
+    }
+}

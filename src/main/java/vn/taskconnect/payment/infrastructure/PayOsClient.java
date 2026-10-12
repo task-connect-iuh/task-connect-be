@@ -21,14 +21,14 @@ import org.springframework.web.client.RestClient;
  * ly (vd giu ban ghi PENDING, de job doi soat kiem tra lai), lop nay khong tu quyet dinh fallback.
  */
 @Component
-class PayOsClient {
+public class PayOsClient {
 
     private static final String SUCCESS_CODE = "00";
 
     private final PayOsProperties properties;
     private final RestClient restClient;
 
-    PayOsClient(PayOsProperties properties) {
+    public PayOsClient(PayOsProperties properties) {
         this.properties = properties;
         this.restClient = RestClient.create();
     }
@@ -38,7 +38,7 @@ class PayOsClient {
      * nguyen duong nam trong gioi han "safe number" cua PayOS (an toan voi long cua Java, khong
      * can validate them o day). Chu ky gui KEM trong body (khac payout - xem forPayout).
      */
-    PaymentLink createPaymentLink(long orderCode, long amount, String description, String cancelUrl,
+    public PaymentLink createPaymentLink(long orderCode, long amount, String description, String cancelUrl,
             String returnUrl) {
         String signature = PayOsSignature.forPaymentRequest(amount, cancelUrl, description, orderCode, returnUrl,
                 properties.collection().checksumKey());
@@ -62,7 +62,7 @@ class PayOsClient {
     }
 
     /** Doc lai 1 payment-request theo orderCode (GET /v2/payment-requests/{orderCode}) - dung doi soat khi webhook bi tre/mat. */
-    PaymentLink getPaymentLinkByOrderCode(long orderCode) {
+    public PaymentLink getPaymentLinkByOrderCode(long orderCode) {
         PayOsEnvelope<PaymentLink> envelope = restClient.get()
                 .uri(properties.baseUrl() + "/v2/payment-requests/" + orderCode)
                 .header("x-client-id", properties.collection().clientId())
@@ -80,8 +80,8 @@ class PayOsClient {
      * payment_withdraw_requests/payment_escrow_holds khi goi lai do mat mang, xem
      * PayOsSignature va .claude/rules/14-payment-escrow.md muc nhat quan).
      */
-    Payout createPayout(String referenceId, long amount, String description, String toBin, String toAccountNumber,
-            String idempotencyKey) {
+    public Payout createPayout(String referenceId, long amount, String description, String toBin,
+            String toAccountNumber, String idempotencyKey) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("referenceId", referenceId);
         body.put("amount", amount);
@@ -104,7 +104,7 @@ class PayOsClient {
     }
 
     /** Doc lai trang thai 1 lenh chi ho theo id (GET /v1/payouts/{id}) - dung doi soat/poll khi chua co webhook payout. */
-    Payout getPayout(String payoutId) {
+    public Payout getPayout(String payoutId) {
         PayOsEnvelope<Payout> envelope = restClient.get()
                 .uri(properties.baseUrl() + "/v1/payouts/" + payoutId)
                 .header("x-client-id", properties.payout().clientId())
@@ -120,12 +120,12 @@ class PayOsClient {
      * chi phat sinh tu luong thu tien, khong lien quan kenh chi ho). dataFields la cac field
      * trong object "data" cua payload webhook (xem PayOsWebhookPayload), KHONG phai ca payload.
      */
-    boolean verifyWebhookSignature(Map<String, Object> dataFields, String signature) {
+    public boolean verifyWebhookSignature(Map<String, Object> dataFields, String signature) {
         return PayOsSignature.verifyWebhook(dataFields, signature, properties.collection().checksumKey());
     }
 
     /** Sinh 1 orderCode so nguyen duong moi, an toan lam Long - ghep epoch millis (36 bit thap) voi so ngau nhien (16 bit) de tranh trung khi goi lien tiep. */
-    long generateOrderCode() {
+    public long generateOrderCode() {
         long millis = System.currentTimeMillis() & 0xFFFFFFFFFL;
         long random = UUID.randomUUID().getLeastSignificantBits() & 0xFFFFL;
         return (millis << 16) | random;
@@ -148,7 +148,7 @@ class PayOsClient {
 
     /** Ket qua tao/doc 1 payment-request - chi lay field can dung, bo qua field con lai (items, buyer...). */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record PaymentLink(
+    public record PaymentLink(
             String bin,
             String accountNumber,
             String accountName,
@@ -165,7 +165,7 @@ class PayOsClient {
 
     /** Ket qua tao/doc 1 lenh chi ho - xem PayoutApprovalState cua SDK chinh thuc cho cac gia tri approvalState. */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Payout(
+    public record Payout(
             String id,
             String referenceId,
             List<PayoutTransaction> transactions,
@@ -175,7 +175,7 @@ class PayOsClient {
 
     /** 1 giao dich con trong lenh chi ho - PayOS co the tach 1 payout thanh nhieu transaction. */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record PayoutTransaction(
+    public record PayoutTransaction(
             String id,
             String referenceId,
             Long amount,

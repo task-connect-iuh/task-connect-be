@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.admin.api.AdminFacade;
@@ -93,13 +94,62 @@ class BookingFacadeImpl implements BookingFacade {
     @Transactional
     public BookingSummary createFromApplication(UUID applicationId, UUID taskId, UUID posterId, UUID taskerId,
             long feeBaseAmount, PaymentMethod paymentMethod, Instant initialScheduledAt) {
+        // Kiem tra nhanh o tang Java TRUOC - tra loi nghiep vu dep cho truong hop pho bien (khong
+        // phai race that). KHONG du de chan race that su (TOCTOU: 2 transaction gan nhu dong thoi
+        // deu co the doc "chua co PENDING_ESCROW nao" truoc khi ben nao commit) - hang chan that
+        // su nam o UNIQUE(pending_escrow_guard) tang DB (xem V76), ep bang saveAndFlush() +
+        // catch ben duoi.
+        if (bookingRepository.existsByTaskIdAndStatus(taskId, BookingStatus.PENDING_ESCROW)) {
+            throw new BusinessException(ErrorCode.ESCROW_PAYMENT_IN_PROGRESS);
+        }
         Instant now = clock.instant();
         UUID bookingId = UUID.randomUUID();
         long holdAmount = computeHoldAmount(feeBaseAmount, paymentMethod);
         Booking booking = Booking.createFromApplication(bookingId, applicationId, taskId, posterId, taskerId,
                 feeBaseAmount, paymentMethod, initialScheduledAt, now);
-        bookingRepository.save(booking);
+        try {
+            // saveAndFlush (khong phai save()) - BAT BUOC de INSERT xay ra NGAY, cho UNIQUE
+            // constraint tang DB co co hoi nem loi that su trong request nay (khong doi den luc
+            // commit/flush tu dong sau do, luc do da tra response "thanh cong" sai cho FE).
+            bookingRepository.saveAndFlush(booking);
+        } catch (DataIntegrityViolationException e) {
+            throw new BusinessException(ErrorCode.ESCROW_PAYMENT_IN_PROGRESS);
+        }
         paymentFacade.holdInitial(bookingId, posterId, taskerId, holdAmount);
+        return toSummary(booking);
+    }
+
+    /**
+     * Buoc 2 (moi) cua UC11 - xem Javadoc BookingFacade.requestEscrowCheckoutLink(). Goi
+     * PaymentFacade.requestCheckoutLink() NGOAI transaction nay that ra KHONG dung - method nay
+     * van @Transactional vi chinh no khong ghi gi ca (paymentFacade.requestCheckoutLink() tu lo
+     * viec tach transaction rieng cho buoc goi PayOS, xem Javadoc PaymentFacadeImpl).
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public BookingSummary requestEscrowCheckoutLink(UUID applicationId) {
+        Booking booking = requireBooking(applicationId);
+        EscrowHoldSummary hold = paymentFacade.requestCheckoutLink(booking.getId());
+        return toSummary(booking, null, null, hold.checkoutUrl());
+    }
+
+    /** Webhook PayOS xac nhan - xem Javadoc BookingFacade.confirmEscrowHeld(). */
+    @Override
+    @Transactional
+    public BookingSummary confirmEscrowHeld(UUID bookingId) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        booking.confirmFromPendingEscrow(clock.instant());
+        return toSummary(booking);
+    }
+
+    /** Escrow het han - xem Javadoc BookingFacade.cancelEscrowFailed(). */
+    @Override
+    @Transactional
+    public BookingSummary cancelEscrowFailed(UUID bookingId) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        booking.cancelFromPendingEscrow(clock.instant());
         return toSummary(booking);
     }
 
@@ -319,16 +369,21 @@ class BookingFacadeImpl implements BookingFacade {
                 .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
     }
 
-    /** Anh xa entity Booking sang DTO cong khai BookingSummary - platformFee/taskerNetAmount null (khong co gi de tinh). */
+    /** Anh xa entity Booking sang DTO cong khai BookingSummary - platformFee/taskerNetAmount/checkoutUrl null (khong co gi de tra). */
     private BookingSummary toSummary(Booking booking) {
-        return toSummary(booking, null, null);
+        return toSummary(booking, null, null, null);
     }
 
     /** Nhu toSummary(Booking) nhung kem ket qua giai ngan THAT - CHI confirmCompletion() dung ban nay. */
     private BookingSummary toSummary(Booking booking, Long platformFee, Long taskerNetAmount) {
+        return toSummary(booking, platformFee, taskerNetAmount, null);
+    }
+
+    /** Day du nhat - CHI requestEscrowCheckoutLink() dung checkoutUrl khac null. */
+    private BookingSummary toSummary(Booking booking, Long platformFee, Long taskerNetAmount, String checkoutUrl) {
         return new BookingSummary(booking.getId(), booking.getApplicationId(), booking.getTaskId(),
                 booking.getPosterId(), booking.getTaskerId(), booking.getFeeBaseAmount(),
                 booking.getPaymentMethod(), booking.getStatus(), booking.getScheduledAt(), platformFee,
-                taskerNetAmount);
+                taskerNetAmount, checkoutUrl);
     }
 }

@@ -22,6 +22,16 @@ public interface PaymentFacade {
      */
     EscrowHoldSummary holdInitial(UUID bookingId, UUID posterId, UUID taskerId, long holdAmount);
 
+    /**
+     * Buoc 2 (moi) cua giu tien lan dau - goi PayOS tao payment link that cho ban ghi PENDING da
+     * co, gan checkoutUrl. An toan goi lai nhieu lan (idempotent) - da co checkoutUrl thi tra ve
+     * nguyen, khong tao link moi. Nem BusinessException(PAY-404-ESCROW_NOT_FOUND) neu bookingId
+     * khong ton tai, BusinessException(PAY-409-ESCROW_NOT_HELD) neu hold khong con PENDING,
+     * BusinessException(PAY-503-PAYOS_UNAVAILABLE) neu goi PayOS that bai (ban ghi PENDING van
+     * giu nguyen, goi lai duoc).
+     */
+    EscrowHoldSummary requestCheckoutLink(UUID bookingId);
+
     /** Doc ban ghi tam giu theo bookingId, rong neu booking do chua tung duoc giu tien. */
     Optional<EscrowHoldSummary> findEscrowSummary(UUID bookingId);
 

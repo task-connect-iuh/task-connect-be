@@ -531,6 +531,16 @@ public class TaskApplicationService {
      * (quyet dinh nguoi dung) Poster bat buoc chon 1 PaymentMethod kem theo - BookingFacade dung
      * gia tri nay de tinh so tien phai giu that (gia lap) qua PaymentFacade, xem Javadoc
      * BookingFacade.createFromApplication().
+     *
+     * <p>Addendum (quyet dinh nguoi dung) - tich hop PayOS thuc: method nay KHONG con
+     * task.assignTo()/cascade REJECTED_AUTO/chat notify ngay nua - booking chi tao o
+     * PENDING_ESCROW (Poster CHUA thanh toan), cac buoc do doi den khi webhook PayOS xac nhan
+     * (xem {@link #finalizeAfterEscrowHeld}, goi tu PaymentEscrowEventConsumer). Task van OPEN,
+     * cac ung vien khac van PENDING binh thuong trong luc cho - tranh "khoa nham" cong viec neu
+     * Poster bo ngang khong thanh toan (quyet dinh nguoi dung, xem docs/PROGRESS-PAYMENT-MODULE.md).
+     * Controller goi tiep {@code bookingFacade.requestEscrowCheckoutLink()} NGAY SAU method nay
+     * (2 buoc rieng, khong chung transaction - xem Javadoc BookingFacade.requestEscrowCheckoutLink())
+     * de lay checkoutUrl truoc khi tra response cho FE.
      */
     @Transactional
     public ConfirmApplicationResponse confirm(UUID posterId, UUID taskId, UUID applicationId,
@@ -558,38 +568,61 @@ public class TaskApplicationService {
             throw new BusinessException(ErrorCode.MISSING_SCHEDULED_AT);
         }
 
-        Instant now = clock.instant();
         BookingSummary booking = bookingFacade.createFromApplication(applicationId, taskId, posterId,
                 target.getTaskerId(), feeBase, paymentMethod, task.getScheduledAt());
-        task.assignTo(now);
-        // THU TU QUAN TRONG (sua 2026-09-22): notifyApplicationConfirmed() chay TRUOC vi no
-        // lazy-create kenh neu ung vien thang chua tung chat/de xuat gi truoc do (vd task co san
-        // ngan sach, Poster "Chon nguoi nay" ma khong can thuong luong - rat pho bien sau fix
-        // 2026-09-21 cho phep fallback ngan sach). attachBooking() CHI gan bookingId vao kenh DA
-        // TON TAI (channelRepository.findByApplicationId(...).ifPresent(...), no-op neu chua co
-        // kenh) - goi truoc notifyApplicationConfirmed() nhu ban cu se lam bookingId khong bao
-        // gio duoc gan cho nhung ung vien thang chua tung co kenh, khien tab "Dang thuc hien"
-        // (dua tren hasBooking, xem docs/PROGRESS-CHAT-MODULE.md 2026-09-22) luon rong.
-        chatFacade.notifyApplicationConfirmed(applicationId,
-                ChatSystemMessages.taskerConfirmed(resolveDisplayName(posterId)), now);
-        chatFacade.attachBooking(applicationId, booking.id());
-
-        for (TaskApplication other : applicationRepository.findByTaskId(taskId)) {
-            if (!other.getId().equals(target.getId()) && isStillActiveForCascade(other.getStatus())) {
-                other.rejectAuto(now);
-                chatFacade.closeChannelIfExists(other.getId(), ChatSystemMessages.TASK_ASSIGNED_TO_ANOTHER);
-            }
-        }
 
         long platformFee = computePlatformFee(feeBase);
         long payoutEstimate = feeBase - platformFee;
         // escrowHeldAmount doc lai qua BookingFacade thay vi tinh lai o day - tranh lap logic
         // tinh hold voi BookingFacadeImpl.computeHoldAmount() (nguon su that duy nhat cho cach
-        // tinh theo tung PaymentMethod).
+        // tinh theo tung PaymentMethod). heldAmount o day la MUC TIEU can giu (hold con PENDING,
+        // chua thanh cong that), khong phai da giu duoc.
         long escrowHeldAmount = bookingFacade.getEscrowBreakdown(applicationId)
                 .map(summary -> summary.heldAmount()).orElse(0L);
         return new ConfirmApplicationResponse(toApplicationResponse(target), booking.id(), feeBase,
-                booking.paymentMethod(), escrowHeldAmount, platformFee, payoutEstimate);
+                booking.paymentMethod(), escrowHeldAmount, platformFee, payoutEstimate, null);
+    }
+
+    /**
+     * Webhook PayOS xac nhan da giu tien thanh cong cho 1 booking (moi) - goi tu
+     * PaymentEscrowEventConsumer (module Task, dedupe qua task_processed_messages TRUOC khi goi
+     * toi day). Chuyen Booking sang CONFIRMED qua BookingFacade.confirmEscrowHeld() roi thuc hien
+     * DUNG phan orchestration truoc day nam trong confirm() (xem addendum Javadoc confirm()):
+     * task.assignTo(), cascade REJECTED_AUTO cac don con lai, 2 thong bao chat. Dung CHUNG logic
+     * cho ca luong ung tuyen thuong (TaskApplicationService.confirm()) VA luong moi truc tiep
+     * (TaskerInviteService.accept(), khong co ung vien nao khac canh tranh nen vong lap cascade
+     * duoi day don gian la khong tim thay gi de tu choi - vo hai).
+     */
+    @Transactional
+    public void finalizeAfterEscrowHeld(UUID bookingId) {
+        BookingSummary booking = bookingFacade.confirmEscrowHeld(bookingId);
+        Task task = taskRepository.findById(booking.taskId())
+                .orElseThrow(() -> new IllegalStateException("Task " + booking.taskId() + " khong ton tai."));
+        TaskApplication target = applicationRepository.findById(booking.applicationId())
+                .orElseThrow(() -> new IllegalStateException(
+                        "Application " + booking.applicationId() + " khong ton tai."));
+        Instant now = clock.instant();
+        task.assignTo(now);
+        chatFacade.notifyApplicationConfirmed(booking.applicationId(),
+                ChatSystemMessages.taskerConfirmed(resolveDisplayName(booking.posterId())), now);
+        chatFacade.attachBooking(booking.applicationId(), booking.id());
+        for (TaskApplication other : applicationRepository.findByTaskId(booking.taskId())) {
+            if (!other.getId().equals(target.getId()) && isStillActiveForCascade(other.getStatus())) {
+                other.rejectAuto(now);
+                chatFacade.closeChannelIfExists(other.getId(), ChatSystemMessages.TASK_ASSIGNED_TO_ANOTHER);
+            }
+        }
+    }
+
+    /**
+     * Escrow het han thanh toan cho 1 booking (moi) - goi tu PaymentEscrowEventConsumer, cung
+     * nguon dedupe voi finalizeAfterEscrowHeld(). Chi can huy Booking qua
+     * BookingFacade.cancelEscrowFailed() - Task van OPEN, TaskApplication van PENDING (chua ai
+     * dong cham den trong confirm()), khong can don dep gi them.
+     */
+    @Transactional
+    public void cancelAfterEscrowFailed(UUID bookingId) {
+        bookingFacade.cancelEscrowFailed(bookingId);
     }
 
     /**

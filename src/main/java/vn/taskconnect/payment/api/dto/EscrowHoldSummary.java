@@ -14,6 +14,7 @@ public record EscrowHoldSummary(
         UUID bookingId,
         long heldAmount,
         EscrowHoldStatus status,
-        Instant updatedAt
+        Instant updatedAt,
+        String checkoutUrl
 ) {
 }

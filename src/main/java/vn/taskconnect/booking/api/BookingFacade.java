@@ -36,6 +36,31 @@ public interface BookingFacade {
             long feeBaseAmount, PaymentMethod paymentMethod, Instant initialScheduledAt);
 
     /**
+     * Buoc 2 (moi) cua UC11 "Chon nguoi nay" - goi PayOS tao link thanh toan that cho booking
+     * vua tao (con PENDING_ESCROW), tra ve checkoutUrl de FE hien QR/redirect Poster thanh toan.
+     * Goi SAU khi createFromApplication() da commit (controller goi 2 buoc lien tiep, KHONG cung
+     * 1 transaction - xem docs/PROGRESS-PAYMENT-MODULE.md ly do tach lam 2 buoc). An toan goi
+     * lai (idempotent). Nem BOOKING_NOT_FOUND neu application chua tung co booking.
+     */
+    BookingSummary requestEscrowCheckoutLink(UUID applicationId);
+
+    /**
+     * Webhook PayOS xac nhan da giu tien thanh cong - PENDING_ESCROW -> CONFIRMED (addendum,
+     * tich hop PayOS thuc). CHI duoc goi tu PaymentEscrowEventConsumer (module Task, dedupe qua
+     * task_processed_messages truoc khi goi toi day) - khong co gate quyen o day (khong co
+     * actingAccountId, nguon goi la he thong noi bo). Nem BOOKING_NOT_FOUND neu bookingId khong
+     * ton tai.
+     */
+    BookingSummary confirmEscrowHeld(UUID bookingId);
+
+    /**
+     * Escrow het han thanh toan - PENDING_ESCROW -> CANCELLED (addendum, tich hop PayOS thuc).
+     * Cung nguon goi/dedupe voi confirmEscrowHeld(). Nem BOOKING_NOT_FOUND neu bookingId khong
+     * ton tai.
+     */
+    BookingSummary cancelEscrowFailed(UUID bookingId);
+
+    /**
      * Lat cat day du tien cua 1 application de TaskExtraCostService gate/hien thi: feeBaseAmount
      * + paymentMethod cua Booking, ghep voi heldAmount/status that tu Payment. Rong neu
      * application do chua tung co booking (chua tung duoc chon o UC11).

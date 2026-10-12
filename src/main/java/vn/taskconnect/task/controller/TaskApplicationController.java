@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import vn.taskconnect.booking.api.BookingFacade;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.common.response.ApiResponse;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
@@ -49,12 +50,15 @@ public class TaskApplicationController {
     private final TaskApplicationService applicationService;
     private final TaskExtraCostService extraCostService;
     private final TaskExtraCostImageUploadService extraCostImageUploadService;
+    private final BookingFacade bookingFacade;
 
     public TaskApplicationController(TaskApplicationService applicationService,
-            TaskExtraCostService extraCostService, TaskExtraCostImageUploadService extraCostImageUploadService) {
+            TaskExtraCostService extraCostService, TaskExtraCostImageUploadService extraCostImageUploadService,
+            BookingFacade bookingFacade) {
         this.applicationService = applicationService;
         this.extraCostService = extraCostService;
         this.extraCostImageUploadService = extraCostImageUploadService;
+        this.bookingFacade = bookingFacade;
     }
 
     /** Feed cong viec dang mo cho Tasker duyet, loc tuy chon theo danh muc va tu khoa. Khong hien viec do chinh tai khoan nay dang (vai tro Poster). */
@@ -169,18 +173,23 @@ public class TaskApplicationController {
     }
 
     /**
-     * UC11 "Chon nguoi nay" - tao booking-lite that VA giu tien thuc te (gia lap) theo
-     * paymentMethod Poster chon, cac ung vien con lai cua task chuyen REJECTED_AUTO kem dong
-     * kenh chat. Xem Javadoc TaskApplicationService.confirm().
+     * UC11 "Chon nguoi nay" - tao booking-lite o PENDING_ESCROW roi goi tiep
+     * BookingFacade.requestEscrowCheckoutLink() de lay link PayOS, gan vao response truoc khi tra
+     * ve (2 buoc RIENG, khong chung transaction - xem Javadoc TaskApplicationService.confirm()/
+     * BookingFacade.requestEscrowCheckoutLink()). task.assignTo()/cascade REJECTED_AUTO cac ung
+     * vien con lai CHUA xay ra o day nua - doi den khi Poster thanh toan xong that (webhook PayOS,
+     * xem TaskApplicationService.finalizeAfterEscrowHeld()).
      */
     @PostMapping("/{taskId}/applications/{applicationId}/confirm")
     @PreAuthorize("hasRole('TASK_POSTER')")
     public ApiResponse<ConfirmApplicationResponse> confirm(@AuthenticationPrincipal AuthenticatedPrincipal principal,
             @PathVariable UUID taskId, @PathVariable UUID applicationId,
             @Valid @RequestBody ConfirmApplicationRequest request) {
-        return ApiResponse.ok(
-                applicationService.confirm(principal.accountId(), taskId, applicationId, request.paymentMethod()),
-                "Đã chọn Tasker này cho công việc.");
+        ConfirmApplicationResponse result = applicationService.confirm(principal.accountId(), taskId, applicationId,
+                request.paymentMethod());
+        String checkoutUrl = bookingFacade.requestEscrowCheckoutLink(applicationId).checkoutUrl();
+        return ApiResponse.ok(result.withCheckoutUrl(checkoutUrl),
+                "Vui lòng thanh toán để xác nhận chọn Tasker này.");
     }
 
     /** Poster tu choi mot ung vien. */
