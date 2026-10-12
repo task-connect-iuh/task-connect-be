@@ -10,14 +10,14 @@ import java.time.Instant;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import vn.taskconnect.payment.api.BankAccountStatus;
 
 /**
  * Mot tai khoan ngan hang Tasker lien ket de rut tien qua PayOS (payment_bank_accounts) - xem
- * V66. Lop du lieu moi tao dot nay, CHUA noi logic xac thuc ten chu tai khoan (can
- * UserFacade.findVerifiedIdentity() moi, dot sau - xem docs/PROGRESS-PAYMENT-MODULE.md).
- * bankAccountNumberEnc ma hoa AES-256-GCM (AesEncryptionService dung chung voi CCCD),
- * bankAccountNumberHash (SHA-256 cua so tho) dung chong lien ket trung vi IV random moi lan ma
- * hoa nen khong UNIQUE truc tiep duoc tren cot _enc.
+ * V66. Noi logic xac thuc ten chu tai khoan tu Checkpoint 7 (UserFacade.findVerifiedIdentity(),
+ * xem PaymentFacadeImpl.linkBankAccount()). bankAccountNumberEnc ma hoa AES-256-GCM
+ * (AesEncryptionService dung chung voi CCCD), bankAccountNumberHash (SHA-256 cua so tho) dung
+ * chong lien ket trung vi IV random moi lan ma hoa nen khong UNIQUE truc tiep duoc tren cot _enc.
  */
 @Entity
 @Table(name = "payment_bank_accounts")
@@ -75,6 +75,19 @@ public class PaymentBankAccount {
         account.createdAt = now;
         account.updatedAt = now;
         return account;
+    }
+
+    /** Ten nhap khop fullNameOnId da KYC VERIFIED - PENDING_VERIFICATION -> VERIFIED. */
+    public void verify(Instant now) {
+        this.status = BankAccountStatus.VERIFIED;
+        this.verifiedAt = now;
+        this.updatedAt = now;
+    }
+
+    /** Ten nhap KHONG khop fullNameOnId da KYC VERIFIED - PENDING_VERIFICATION -> REJECTED. */
+    public void reject(Instant now) {
+        this.status = BankAccountStatus.REJECTED;
+        this.updatedAt = now;
     }
 
     /** Id noi bo cua lien ket nay. */

@@ -1,9 +1,14 @@
 package vn.taskconnect.payment.api;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import vn.taskconnect.payment.api.dto.BankAccountSummary;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
+import vn.taskconnect.payment.api.dto.WalletSummary;
+import vn.taskconnect.payment.api.dto.WalletTransactionSummary;
+import vn.taskconnect.payment.api.dto.WithdrawRequestSummary;
 
 /**
  * Be mat cong khai duy nhat cua module Payment. Module khac chi duoc goi qua day, cam import
@@ -84,4 +89,49 @@ public interface PaymentFacade {
      * BusinessException(PAY-409-ESCROW_NOT_HELD) neu da giai ngan hoac hoan tien roi (goi lai lan 2).
      */
     EscrowHoldSummary refund(UUID bookingId);
+
+    /**
+     * So du vi hien tai cua 1 tai khoan (Checkpoint 7 - rut tien Tasker). Tra ve balance = 0 (KHONG
+     * tao ban ghi moi) neu tai khoan chua tung co vi - method nay thuan doc, khong duoc co tac
+     * dung phu tao du lieu.
+     */
+    WalletSummary findWallet(UUID accountId);
+
+    /** Lich su giao dich vi cua 1 tai khoan, moi nhat truoc - rong neu chua tung co vi. */
+    List<WalletTransactionSummary> listWalletTransactions(UUID accountId);
+
+    /**
+     * Lien ket 1 tai khoan ngan hang moi de rut tien (chi Tasker dung, Checkpoint 7). Xac thuc
+     * NGAY accountHolderName nhap vao khop (khong phan biet hoa/thuong, khong phan biet dau)
+     * voi fullNameOnId cua lan KYC VERIFIED gan nhat (qua UserFacade.findVerifiedIdentity()) -
+     * khop thi luu VERIFIED, KHONG khop thi nem loi va KHONG luu gi ca (tranh ban ghi REJECTED
+     * choan mai khoa UNIQUE(account_id, bank_bin, bank_account_number_hash), nguoi dung chi can
+     * go lai dung ten va thu lai). Nem BusinessException(PAY-409-KYC_NOT_VERIFIED) neu tai khoan
+     * chua tung co KYC VERIFIED, BusinessException(PAY-400-BANK_ACCOUNT_NAME_MISMATCH) neu ten
+     * khong khop, BusinessException(PAY-409-BANK_ACCOUNT_ALREADY_LINKED) neu da lien ket dung so
+     * tai khoan + ngan hang nay truoc do.
+     */
+    BankAccountSummary linkBankAccount(UUID accountId, String bankBin, String bankAccountNumber,
+            String accountHolderName);
+
+    /** Danh sach tai khoan ngan hang da lien ket cua 1 tai khoan, moi nhat truoc. */
+    List<BankAccountSummary> listBankAccounts(UUID accountId);
+
+    /**
+     * Tao 1 yeu cau rut tien va goi PayOS payout API that (Checkpoint 7). Giu cho (tru balance)
+     * NGAY trong 1 transaction DB truoc khi goi PayOS (cam goi API ben ngoai trong transaction
+     * dang mo) - goi PayOS that bai thi hoan lai ngay trong 1 transaction NGAN rieng va nem lai
+     * loi cho FE biet; goi thanh cong thi chuyen PROCESSING, cho
+     * PaymentWithdrawReconciliationJob xac nhan hoan tat sau (PayOS khong tra ve ket qua cuoi
+     * cung ngay trong response tao payout). idempotencyKey UNIQUE theo accountId - goi lai dung
+     * key (double-click/mat mang) tra ve NGUYEN ket qua lan dau, khong tru tien lan 2. Nem
+     * BusinessException(PAY-404-BANK_ACCOUNT_NOT_FOUND) neu bankAccountId khong ton tai hoac
+     * khong thuoc ve accountId nay, BusinessException(PAY-409-BANK_ACCOUNT_NOT_VERIFIED) neu tai
+     * khoan ngan hang do chua VERIFIED, BusinessException(PAY-402-INSUFFICIENT_BALANCE) neu
+     * balance hien tai khong du, BusinessException(PAY-503-PAYOS_UNAVAILABLE) neu goi PayOS loi.
+     */
+    WithdrawRequestSummary requestWithdrawal(UUID accountId, UUID bankAccountId, long amount, String idempotencyKey);
+
+    /** Danh sach yeu cau rut tien cua 1 tai khoan, moi nhat truoc. */
+    List<WithdrawRequestSummary> listWithdrawals(UUID accountId);
 }

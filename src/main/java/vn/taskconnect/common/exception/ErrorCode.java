@@ -271,6 +271,16 @@ public enum ErrorCode {
             "Chữ ký webhook không hợp lệ."),
     WEBHOOK_AMOUNT_MISMATCH("PAY-409-WEBHOOK_AMOUNT_MISMATCH", HttpStatus.CONFLICT,
             "Số tiền trong webhook không khớp với khoản tiền đang tạm giữ."),
+    BANK_ACCOUNT_KYC_NOT_VERIFIED("PAY-409-KYC_NOT_VERIFIED", HttpStatus.CONFLICT,
+            "Bạn cần hoàn tất xác minh danh tính (KYC) trước khi liên kết tài khoản ngân hàng."),
+    BANK_ACCOUNT_NAME_MISMATCH("PAY-400-BANK_ACCOUNT_NAME_MISMATCH", HttpStatus.BAD_REQUEST,
+            "Tên chủ tài khoản không khớp với tên trên hồ sơ đã xác minh danh tính."),
+    BANK_ACCOUNT_ALREADY_LINKED("PAY-409-BANK_ACCOUNT_ALREADY_LINKED", HttpStatus.CONFLICT,
+            "Tài khoản ngân hàng này đã được liên kết trước đó."),
+    BANK_ACCOUNT_NOT_FOUND("PAY-404-BANK_ACCOUNT_NOT_FOUND", HttpStatus.NOT_FOUND,
+            "Không tìm thấy tài khoản ngân hàng này."),
+    BANK_ACCOUNT_NOT_VERIFIED("PAY-409-BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
+            "Tài khoản ngân hàng này chưa được xác minh, không thể dùng để rút tiền."),
 
     // --- CHT ---
     FORBIDDEN_CHANNEL("CHT-403-FORBIDDEN_CHANNEL", HttpStatus.FORBIDDEN,

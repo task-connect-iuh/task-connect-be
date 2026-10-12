@@ -1,6 +1,7 @@
 package vn.taskconnect.payment.repository;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import vn.taskconnect.payment.entity.PaymentBankAccount;
@@ -11,6 +12,9 @@ import vn.taskconnect.payment.entity.PaymentBankAccount;
  */
 public interface PaymentBankAccountRepository extends JpaRepository<PaymentBankAccount, UUID> {
 
-    /** Danh sach tai khoan ngan hang da lien ket cua 1 tai khoan. */
-    List<PaymentBankAccount> findByAccountId(UUID accountId);
+    /** Danh sach tai khoan ngan hang da lien ket cua 1 tai khoan, moi nhat truoc. */
+    List<PaymentBankAccount> findByAccountIdOrderByCreatedAtDesc(UUID accountId);
+
+    /** Kiem tra so huu truoc khi dung lam dich den rut tien - tranh Tasker A rut vao tai khoan cua Tasker B. */
+    Optional<PaymentBankAccount> findByIdAndAccountId(UUID id, UUID accountId);
 }

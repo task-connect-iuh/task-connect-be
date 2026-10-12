@@ -10,12 +10,13 @@ import java.time.Instant;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import vn.taskconnect.payment.api.WithdrawRequestStatus;
 
 /**
- * Mot yeu cau rut tien Tasker qua PayOS payout API (payment_withdraw_requests) - xem V67. Lop du
- * lieu moi tao dot nay, CHUA noi logic goi PayOS/outbox (dot sau - xem docs/PROGRESS-PAYMENT-MODULE.md).
- * idempotencyKey UNIQUE theo accountId - client goi lai cung key (mat mang/timeout) phai tra ve
- * ket qua cua lan dau, khong tao yeu cau moi.
+ * Mot yeu cau rut tien Tasker qua PayOS payout API (payment_withdraw_requests) - xem V67. Noi
+ * logic goi PayOS tu Checkpoint 7 (PaymentFacadeImpl.requestWithdrawal(),
+ * PaymentWithdrawReconciliationJob). idempotencyKey UNIQUE theo accountId - client goi lai cung
+ * key (mat mang/timeout) phai tra ve ket qua cua lan dau, khong tao yeu cau moi.
  */
 @Entity
 @Table(name = "payment_withdraw_requests")
@@ -78,6 +79,37 @@ public class PaymentWithdrawRequest {
         request.status = WithdrawRequestStatus.PENDING;
         request.createdAt = now;
         return request;
+    }
+
+    /**
+     * Goi PayOS thanh cong - PENDING -> PROCESSING, gan payosPayoutId de doi soat sau (xem
+     * PaymentWithdrawReconciliationJob). Nem IllegalStateException neu khong dang PENDING.
+     */
+    public void markProcessing(String payosPayoutId, Instant now) {
+        if (status != WithdrawRequestStatus.PENDING) {
+            throw new IllegalStateException("Yeu cau rut tien " + id + " khong o trang thai PENDING.");
+        }
+        this.status = WithdrawRequestStatus.PROCESSING;
+        this.payosPayoutId = payosPayoutId;
+    }
+
+    /** PayOS xac nhan payout da hoan tat - PROCESSING -> COMPLETED. Nem IllegalStateException neu khong dang PROCESSING. */
+    public void markCompleted(Instant now) {
+        if (status != WithdrawRequestStatus.PROCESSING) {
+            throw new IllegalStateException("Yeu cau rut tien " + id + " khong o trang thai PROCESSING.");
+        }
+        this.status = WithdrawRequestStatus.COMPLETED;
+        this.completedAt = now;
+    }
+
+    /**
+     * That bai - tu PENDING (goi PayOS loi ngay) hoac PROCESSING (doi soat xac nhan payout bi
+     * tu choi/huy) deu chuyen sang FAILED, ghi lai ly do.
+     */
+    public void markFailed(String failureReason, Instant now) {
+        this.status = WithdrawRequestStatus.FAILED;
+        this.failureReason = failureReason;
+        this.completedAt = now;
     }
 
     /** Id noi bo cua yeu cau nay. */

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import vn.taskconnect.payment.api.WithdrawRequestStatus;
 import vn.taskconnect.payment.entity.PaymentWithdrawRequest;
 
 /**
@@ -17,4 +18,7 @@ public interface PaymentWithdrawRequestRepository extends JpaRepository<PaymentW
 
     /** Doc lai ket qua lan goi truoc theo khoa idempotency - dung de tra ve cung ket qua khi client goi lai. */
     Optional<PaymentWithdrawRequest> findByAccountIdAndIdempotencyKey(UUID accountId, String idempotencyKey);
+
+    /** Danh sach yeu cau dang PROCESSING - PaymentWithdrawReconciliationJob quet dinh ky de doi soat voi PayOS. */
+    List<PaymentWithdrawRequest> findByStatus(WithdrawRequestStatus status);
 }

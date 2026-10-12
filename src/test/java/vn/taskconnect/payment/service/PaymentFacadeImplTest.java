@@ -22,21 +22,32 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import vn.taskconnect.admin.api.AdminFacade;
 import vn.taskconnect.common.config.AppFrontendProperties;
+import vn.taskconnect.common.crypto.AesEncryptionService;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.payment.api.BankAccountStatus;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.EscrowTopupStatus;
+import vn.taskconnect.payment.api.WithdrawRequestStatus;
+import vn.taskconnect.payment.api.dto.BankAccountSummary;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
+import vn.taskconnect.payment.api.dto.WithdrawRequestSummary;
+import vn.taskconnect.payment.entity.PaymentBankAccount;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
 import vn.taskconnect.payment.entity.PaymentEscrowTopup;
 import vn.taskconnect.payment.entity.PaymentWallet;
+import vn.taskconnect.payment.entity.PaymentWithdrawRequest;
 import vn.taskconnect.payment.infrastructure.PayOsApiException;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
+import vn.taskconnect.payment.repository.PaymentBankAccountRepository;
 import vn.taskconnect.payment.repository.PaymentEscrowHoldRepository;
 import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWalletRepository;
 import vn.taskconnect.payment.repository.PaymentWalletTransactionRepository;
+import vn.taskconnect.payment.repository.PaymentWithdrawRequestRepository;
+import vn.taskconnect.user.api.UserFacade;
+import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
 
 /**
  * Unit test thuan tuy (khong DB, khong Spring context) cho PaymentFacadeImpl - trong tam vao
@@ -56,14 +67,20 @@ class PaymentFacadeImplTest {
     private final PaymentWalletTransactionRepository transactionRepository = mock(PaymentWalletTransactionRepository.class);
     private final PaymentEscrowHoldRepository escrowHoldRepository = mock(PaymentEscrowHoldRepository.class);
     private final PaymentEscrowTopupRepository escrowTopupRepository = mock(PaymentEscrowTopupRepository.class);
+    private final PaymentBankAccountRepository bankAccountRepository = mock(PaymentBankAccountRepository.class);
+    private final PaymentWithdrawRequestRepository withdrawRequestRepository = mock(
+            PaymentWithdrawRequestRepository.class);
     private final PayOsClient payOsClient = mock(PayOsClient.class);
     private final AdminFacade adminFacade = mock(AdminFacade.class);
+    private final UserFacade userFacade = mock(UserFacade.class);
+    private final AesEncryptionService encryptionService = mock(AesEncryptionService.class);
     private final AppFrontendProperties frontendProperties = new AppFrontendProperties("https://app.test");
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final PaymentFacadeImpl facade = new PaymentFacadeImpl(
-            walletRepository, transactionRepository, escrowHoldRepository, escrowTopupRepository, payOsClient,
-            adminFacade, frontendProperties, transactionManager, clock);
+            walletRepository, transactionRepository, escrowHoldRepository, escrowTopupRepository,
+            bankAccountRepository, withdrawRequestRepository, payOsClient, adminFacade, userFacade, encryptionService,
+            frontendProperties, transactionManager, clock);
 
     @Test
     void should_createPendingHold_when_holdInitialCalled() {
@@ -335,5 +352,169 @@ class PaymentFacadeImplTest {
         assertThatThrownBy(() -> facade.refund(BOOKING_ID))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ESCROW_NOT_HELD);
+    }
+
+    // --- Checkpoint 7: lien ket tai khoan ngan hang + rut tien Tasker qua PayOS payout ---
+
+    @Test
+    void should_linkVerified_when_submittedNameMatchesKycAfterNormalization() {
+        // KYC luu ten co dau/viet hoa thuong tu nhien, Tasker nhap ten theo kieu ngan hang (viet
+        // hoa khong dau) - phai van khop sau khi chuan hoa ca 2 ben.
+        when(userFacade.findVerifiedIdentity(TASKER_ID))
+                .thenReturn(Optional.of(new VerifiedIdentitySummary(TASKER_ID, "Nguyễn Văn Đức")));
+        when(encryptionService.encrypt(any())).thenReturn("enc".getBytes());
+        when(bankAccountRepository.saveAndFlush(any(PaymentBankAccount.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        BankAccountSummary summary = facade.linkBankAccount(TASKER_ID, "970436", "0123456789",
+                "NGUYEN VAN DUC");
+
+        assertThat(summary.status()).isEqualTo(BankAccountStatus.VERIFIED);
+        assertThat(summary.maskedAccountNumber()).isEqualTo("******6789");
+    }
+
+    @Test
+    void should_throwBankAccountKycNotVerified_when_accountHasNoVerifiedKyc() {
+        when(userFacade.findVerifiedIdentity(TASKER_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> facade.linkBankAccount(TASKER_ID, "970436", "0123456789", "NGUYEN VAN DUC"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BANK_ACCOUNT_KYC_NOT_VERIFIED);
+        verify(bankAccountRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void should_throwBankAccountNameMismatch_when_submittedNameDiffersFromKyc() {
+        when(userFacade.findVerifiedIdentity(TASKER_ID))
+                .thenReturn(Optional.of(new VerifiedIdentitySummary(TASKER_ID, "Nguyễn Văn Đức")));
+
+        assertThatThrownBy(() -> facade.linkBankAccount(TASKER_ID, "970436", "0123456789", "TRAN THI B"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BANK_ACCOUNT_NAME_MISMATCH);
+        verify(bankAccountRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void should_throwBankAccountAlreadyLinked_when_sameAccountNumberLinkedTwice() {
+        when(userFacade.findVerifiedIdentity(TASKER_ID))
+                .thenReturn(Optional.of(new VerifiedIdentitySummary(TASKER_ID, "Nguyễn Văn Đức")));
+        when(encryptionService.encrypt(any())).thenReturn("enc".getBytes());
+        when(bankAccountRepository.saveAndFlush(any(PaymentBankAccount.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate key"));
+
+        assertThatThrownBy(() -> facade.linkBankAccount(TASKER_ID, "970436", "0123456789", "NGUYEN VAN DUC"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BANK_ACCOUNT_ALREADY_LINKED);
+    }
+
+    @Test
+    void should_returnExistingResult_when_requestWithdrawalCalledTwiceWithSameIdempotencyKey() {
+        PaymentWithdrawRequest existing = PaymentWithdrawRequest.pending(UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), TASKER_ID, 100_000L, "idem-1", FIXED_NOW);
+        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
+                .thenReturn(Optional.of(existing));
+
+        WithdrawRequestSummary summary = facade.requestWithdrawal(TASKER_ID, UUID.randomUUID(), 100_000L, "idem-1");
+
+        assertThat(summary.id()).isEqualTo(existing.getId());
+        verify(bankAccountRepository, never()).findByIdAndAccountId(any(), any());
+    }
+
+    @Test
+    void should_throwBankAccountNotFound_when_withdrawalTargetsUnknownOrForeignBankAccount() {
+        UUID bankAccountId = UUID.randomUUID();
+        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
+                .thenReturn(Optional.empty());
+        when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> facade.requestWithdrawal(TASKER_ID, bankAccountId, 100_000L, "idem-1"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BANK_ACCOUNT_NOT_FOUND);
+    }
+
+    @Test
+    void should_throwInsufficientBalance_when_walletBalanceTooLow() {
+        UUID bankAccountId = UUID.randomUUID();
+        PaymentBankAccount bankAccount = verifiedBankAccount(bankAccountId);
+        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
+                .thenReturn(Optional.empty());
+        when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.of(bankAccount));
+        stubTransactionTemplateToRunCallback();
+        PaymentWallet wallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
+        wallet.deposit(50_000L, FIXED_NOW);
+        when(walletRepository.findByAccountIdForUpdate(TASKER_ID)).thenReturn(Optional.of(wallet));
+
+        assertThatThrownBy(() -> facade.requestWithdrawal(TASKER_ID, bankAccountId, 100_000L, "idem-1"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INSUFFICIENT_BALANCE);
+        assertThat(wallet.getBalance()).isEqualTo(50_000L);
+        verify(payOsClient, never()).createPayout(any(), anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void should_debitWalletAndMarkProcessing_when_payoutCallSucceeds() {
+        UUID bankAccountId = UUID.randomUUID();
+        PaymentBankAccount bankAccount = verifiedBankAccount(bankAccountId);
+        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
+                .thenReturn(Optional.empty());
+        when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.of(bankAccount));
+        when(encryptionService.decrypt(any())).thenReturn("0123456789");
+        stubTransactionTemplateToRunCallback();
+        PaymentWallet wallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
+        wallet.deposit(200_000L, FIXED_NOW);
+        when(walletRepository.findByAccountIdForUpdate(TASKER_ID)).thenReturn(Optional.of(wallet));
+        when(withdrawRequestRepository.saveAndFlush(any(PaymentWithdrawRequest.class)))
+                .thenAnswer(invocation -> {
+                    lastSavedRequest = invocation.getArgument(0);
+                    return lastSavedRequest;
+                });
+        when(payOsClient.createPayout(any(), eq(100_000L), any(), eq("970436"), eq("0123456789"), eq("idem-1")))
+                .thenReturn(new PayOsClient.Payout("payout-1", null, null, "PROCESSING", null));
+        when(withdrawRequestRepository.findById(any())).thenAnswer(invocation ->
+                Optional.of(lastSavedRequest));
+
+        WithdrawRequestSummary summary = facade.requestWithdrawal(TASKER_ID, bankAccountId, 100_000L, "idem-1");
+
+        assertThat(wallet.getBalance()).isEqualTo(100_000L);
+        assertThat(summary.status()).isEqualTo(WithdrawRequestStatus.PROCESSING);
+        verify(transactionRepository, times(1)).save(any());
+    }
+
+    @Test
+    void should_reverseBalanceAndThrowPayOsUnavailable_when_payoutCallFails() {
+        UUID bankAccountId = UUID.randomUUID();
+        PaymentBankAccount bankAccount = verifiedBankAccount(bankAccountId);
+        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
+                .thenReturn(Optional.empty());
+        when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.of(bankAccount));
+        when(encryptionService.decrypt(any())).thenReturn("0123456789");
+        stubTransactionTemplateToRunCallback();
+        PaymentWallet wallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
+        wallet.deposit(200_000L, FIXED_NOW);
+        when(walletRepository.findByAccountIdForUpdate(TASKER_ID)).thenReturn(Optional.of(wallet));
+        when(withdrawRequestRepository.saveAndFlush(any(PaymentWithdrawRequest.class)))
+                .thenAnswer(invocation -> {
+                    lastSavedRequest = invocation.getArgument(0);
+                    return lastSavedRequest;
+                });
+        when(payOsClient.createPayout(any(), eq(100_000L), any(), any(), any(), any()))
+                .thenThrow(new PayOsApiException("createPayout", "01", "loi"));
+        when(withdrawRequestRepository.findById(any())).thenAnswer(invocation -> Optional.of(lastSavedRequest));
+
+        assertThatThrownBy(() -> facade.requestWithdrawal(TASKER_ID, bankAccountId, 100_000L, "idem-1"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PAYOS_UNAVAILABLE);
+        // Da tru 100_000 luc giu cho, roi hoan lai du khi PayOS loi - ve lai dung 200_000 ban dau.
+        assertThat(wallet.getBalance()).isEqualTo(200_000L);
+        assertThat(lastSavedRequest.getStatus()).isEqualTo(WithdrawRequestStatus.FAILED);
+    }
+
+    private PaymentWithdrawRequest lastSavedRequest;
+
+    private PaymentBankAccount verifiedBankAccount(UUID id) {
+        PaymentBankAccount account = PaymentBankAccount.pendingVerification(id, TASKER_ID, "970436",
+                "enc".getBytes(), "hash", "NGUYEN VAN DUC", FIXED_NOW);
+        account.verify(FIXED_NOW);
+        return account;
     }
 }
