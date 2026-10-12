@@ -25,12 +25,16 @@ import vn.taskconnect.common.config.AppFrontendProperties;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
+import vn.taskconnect.payment.api.EscrowTopupStatus;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
+import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
+import vn.taskconnect.payment.entity.PaymentEscrowTopup;
 import vn.taskconnect.payment.entity.PaymentWallet;
 import vn.taskconnect.payment.infrastructure.PayOsApiException;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.repository.PaymentEscrowHoldRepository;
+import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWalletRepository;
 import vn.taskconnect.payment.repository.PaymentWalletTransactionRepository;
 
@@ -51,14 +55,15 @@ class PaymentFacadeImplTest {
     private final PaymentWalletRepository walletRepository = mock(PaymentWalletRepository.class);
     private final PaymentWalletTransactionRepository transactionRepository = mock(PaymentWalletTransactionRepository.class);
     private final PaymentEscrowHoldRepository escrowHoldRepository = mock(PaymentEscrowHoldRepository.class);
+    private final PaymentEscrowTopupRepository escrowTopupRepository = mock(PaymentEscrowTopupRepository.class);
     private final PayOsClient payOsClient = mock(PayOsClient.class);
     private final AdminFacade adminFacade = mock(AdminFacade.class);
     private final AppFrontendProperties frontendProperties = new AppFrontendProperties("https://app.test");
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final PaymentFacadeImpl facade = new PaymentFacadeImpl(
-            walletRepository, transactionRepository, escrowHoldRepository, payOsClient, adminFacade,
-            frontendProperties, transactionManager, clock);
+            walletRepository, transactionRepository, escrowHoldRepository, escrowTopupRepository, payOsClient,
+            adminFacade, frontendProperties, transactionManager, clock);
 
     @Test
     void should_createPendingHold_when_holdInitialCalled() {
@@ -128,31 +133,109 @@ class PaymentFacadeImplTest {
     }
 
     @Test
-    void should_notTopUp_when_targetNotGreaterThanCurrentHeld() {
+    void should_returnEmpty_when_targetNotGreaterThanCurrentHeld() {
         PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
                 500_000L, FIXED_NOW);
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        when(escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(),
+                EscrowTopupStatus.PENDING)).thenReturn(Optional.empty());
 
-        EscrowHoldSummary summary = facade.topUpToTarget(BOOKING_ID, 500_000L);
+        Optional<EscrowTopupSummary> summary = facade.topUpToTarget(BOOKING_ID, 500_000L);
 
-        assertThat(summary.heldAmount()).isEqualTo(500_000L);
-        verify(transactionRepository, never()).save(any());
-        verify(walletRepository, never()).findByAccountId(any());
+        assertThat(summary).isEmpty();
+        verify(escrowTopupRepository, never()).saveAndFlush(any());
     }
 
     @Test
-    void should_topUpDeltaOnly_when_targetGreaterThanCurrentHeld() {
+    void should_createPendingTopupForDeltaOnly_when_targetGreaterThanCurrentHeld() {
         PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
                 500_000L, FIXED_NOW);
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
-        PaymentWallet existingWallet = PaymentWallet.createEmpty(UUID.randomUUID(), POSTER_ID, FIXED_NOW);
-        when(walletRepository.findByAccountId(POSTER_ID)).thenReturn(Optional.of(existingWallet));
+        when(escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(),
+                EscrowTopupStatus.PENDING)).thenReturn(Optional.empty());
+        when(escrowTopupRepository.saveAndFlush(any(PaymentEscrowTopup.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
-        EscrowHoldSummary summary = facade.topUpToTarget(BOOKING_ID, 720_000L);
+        Optional<EscrowTopupSummary> summary = facade.topUpToTarget(BOOKING_ID, 720_000L);
 
-        assertThat(summary.heldAmount()).isEqualTo(720_000L);
-        // Chi nap dung phan chenh lech (220.000), khong nap lai tu dau.
-        verify(transactionRepository, times(2)).save(any());
+        // Chi tao phien cho dung phan chenh lech (220.000), khong tao lai tu dau, chua dong gi vao held_amount.
+        assertThat(summary).isPresent();
+        assertThat(summary.get().deltaAmount()).isEqualTo(220_000L);
+        assertThat(summary.get().status()).isEqualTo(EscrowTopupStatus.PENDING);
+        assertThat(hold.getHeldAmount()).isEqualTo(500_000L);
+    }
+
+    @Test
+    void should_returnExistingPendingTopup_when_topUpToTargetCalledTwice() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        PaymentEscrowTopup existingPending = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L,
+                FIXED_NOW);
+        when(escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(),
+                EscrowTopupStatus.PENDING)).thenReturn(Optional.of(existingPending));
+
+        Optional<EscrowTopupSummary> summary = facade.topUpToTarget(BOOKING_ID, 720_000L);
+
+        assertThat(summary).isPresent();
+        assertThat(summary.get().id()).isEqualTo(existingPending.getId());
+        verify(escrowTopupRepository, never()).saveAndFlush(any(PaymentEscrowTopup.class));
+    }
+
+    @Test
+    void should_returnLosingSideExistingPendingTopup_when_doubleClickRacesPastEmptyCheckAndLosesUniqueConstraint() {
+        // 2 request "Nap" gan nhu dong thoi (double-click) - ca hai thay chua co phien PENDING
+        // nao, nhung chi 1 saveAndFlush() thanh cong (thua uq_payment_escrow_topups_pending, V79).
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        PaymentEscrowTopup winningPending = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L,
+                FIXED_NOW);
+        when(escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(),
+                EscrowTopupStatus.PENDING)).thenReturn(Optional.empty(), Optional.of(winningPending));
+        when(escrowTopupRepository.saveAndFlush(any(PaymentEscrowTopup.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate key"));
+
+        Optional<EscrowTopupSummary> summary = facade.topUpToTarget(BOOKING_ID, 720_000L);
+
+        assertThat(summary).isPresent();
+        assertThat(summary.get().id()).isEqualTo(winningPending.getId());
+    }
+
+    @Test
+    void should_attachCheckoutUrl_when_requestTopupCheckoutLinkCalledOnPendingTopup() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        when(escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(),
+                EscrowTopupStatus.PENDING)).thenReturn(Optional.of(topup));
+        when(escrowTopupRepository.findById(topup.getId())).thenReturn(Optional.of(topup));
+        when(payOsClient.generateOrderCode()).thenReturn(456L);
+        when(payOsClient.createPaymentLink(eq(456L), eq(220_000L), any(), any(), any())).thenReturn(
+                new PayOsClient.PaymentLink(null, null, null, 220_000L, null, 456L, null, null, "PENDING", null,
+                        "https://pay.payos.vn/web/xyz", null));
+        stubTransactionTemplateToRunCallback();
+
+        Optional<EscrowTopupSummary> summary = facade.requestTopupCheckoutLink(BOOKING_ID);
+
+        assertThat(summary).isPresent();
+        assertThat(summary.get().checkoutUrl()).isEqualTo("https://pay.payos.vn/web/xyz");
+        assertThat(topup.getPayosOrderCode()).isEqualTo("456");
+    }
+
+    @Test
+    void should_returnEmpty_when_requestTopupCheckoutLinkCalledWithNoPendingTopup() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        when(escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(),
+                EscrowTopupStatus.PENDING)).thenReturn(Optional.empty());
+
+        Optional<EscrowTopupSummary> summary = facade.requestTopupCheckoutLink(BOOKING_ID);
+
+        assertThat(summary).isEmpty();
+        verify(payOsClient, never()).createPaymentLink(anyLong(), anyLong(), any(), any(), any());
     }
 
     @Test

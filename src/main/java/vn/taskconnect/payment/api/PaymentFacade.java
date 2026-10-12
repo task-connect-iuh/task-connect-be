@@ -3,6 +3,7 @@ package vn.taskconnect.payment.api;
 import java.util.Optional;
 import java.util.UUID;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
+import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
 
 /**
  * Be mat cong khai duy nhat cua module Payment. Module khac chi duoc goi qua day, cam import
@@ -36,12 +37,32 @@ public interface PaymentFacade {
     Optional<EscrowHoldSummary> findEscrowSummary(UUID bookingId);
 
     /**
-     * Nap them (gia lap) de tam giu dat dung targetHeldAmount - dung khi Poster bam "Nap" sau
-     * khi mot batch chi phi phat sinh duoc duyet (so tien phai tra tang len). Khong lam gi (tra
-     * ve nguyen trang) neu targetHeldAmount <= so dang giu hien tai - tranh nap am/nap trung khi
-     * goi lai.
+     * checkoutUrl cua phien topup chi phi phat sinh dang PENDING gan nhat cua booking nay, rong
+     * neu khong co phien nao dang cho thanh toan (da PAID het, hoac chua tung "Nap") - dung de
+     * GET lai hien thi QR sau khi load lai trang, cung tinh than voi EscrowHoldSummary.checkoutUrl.
      */
-    EscrowHoldSummary topUpToTarget(UUID bookingId, long targetHeldAmount);
+    Optional<String> findPendingTopupCheckoutUrl(UUID bookingId);
+
+    /**
+     * Buoc 1 (tich hop PayOS thuc) cua "Nap" chi phi phat sinh - tao (hoac tra lai, idempotent)
+     * 1 phien PaymentEscrowTopup PENDING cho dung phan chenh lech con thieu so voi targetHeldAmount.
+     * CHUA goi PayOS o day (buoc 2 rieng, xem requestTopupCheckoutLink - cung ly do tach voi
+     * holdInitial/requestCheckoutLink: cam goi API ben ngoai trong transaction dang mo). held_amount
+     * CHUA tang - chi tang that khi webhook PayOS xac nhan phien nay PAID. Rong neu
+     * targetHeldAmount khong lon hon so dang giu hien tai (da du, khong tao phien moi - tranh nap
+     * am/nap trung khi goi lai). Nem IllegalStateException neu bookingId chua tung duoc giu tien
+     * lan dau (bat bien he thong, khong nen xay ra).
+     */
+    Optional<EscrowTopupSummary> topUpToTarget(UUID bookingId, long targetHeldAmount);
+
+    /**
+     * Buoc 2 cua "Nap" chi phi phat sinh - goi PayOsClient.createPaymentLink() NGOAI transaction
+     * cho phien PENDING gan nhat (neu co) cua booking nay, gan checkoutUrl. An toan goi lai
+     * nhieu lan (idempotent) - da co checkoutUrl thi tra ve nguyen. Rong neu booking nay hien
+     * khong co phien topup nao dang PENDING. Nem BusinessException(PAY-503-PAYOS_UNAVAILABLE)
+     * neu goi PayOS that bai (phien PENDING van giu nguyen, goi lai duoc).
+     */
+    Optional<EscrowTopupSummary> requestTopupCheckoutLink(UUID bookingId);
 
     /**
      * Giai ngan (2026-10-07, quyet dinh nguoi dung) - cong taskerNetAmount (gia lap) vao vi

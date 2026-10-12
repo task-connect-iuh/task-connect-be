@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,14 +15,18 @@ import vn.taskconnect.common.config.AppFrontendProperties;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
+import vn.taskconnect.payment.api.EscrowTopupStatus;
 import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
+import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
+import vn.taskconnect.payment.entity.PaymentEscrowTopup;
 import vn.taskconnect.payment.entity.PaymentWallet;
 import vn.taskconnect.payment.entity.PaymentWalletTransaction;
 import vn.taskconnect.payment.infrastructure.PayOsApiException;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.repository.PaymentEscrowHoldRepository;
+import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWalletRepository;
 import vn.taskconnect.payment.repository.PaymentWalletTransactionRepository;
 
@@ -33,10 +38,13 @@ import vn.taskconnect.payment.repository.PaymentWalletTransactionRepository;
  * "nap tien gia lap" nua - chi tao 1 ban ghi PENDING (chua gui PayOS), cho Poster thanh toan
  * that qua {@link #requestCheckoutLink}. Poster KHONG con vi (mo hinh thanh toan theo tung giao
  * dich, giong checkout e-commerce) - {@link #release}/{@link #refund} van dung PaymentWallet
- * nhung CHI cho Tasker (tien da giai ngan, chua rut). {@link #topUpToTarget} TAM THOI GIU NGUYEN
- * hanh vi gia lap cu (chua tich hop PayOS cho chi phi phat sinh dot nay - de lai co chu dich, xem
- * docs/PROGRESS-PAYMENT-MODULE.md) - vi vay van goi findOrCreateWallet/depositSimulated cho
- * Poster trong nhanh do, KHONG con dung trong holdInitial() nua.
+ * nhung CHI cho Tasker (tien da giai ngan, chua rut).
+ *
+ * <p>Addendum - tich hop PayOS thuc cho chi phi phat sinh: {@link #topUpToTarget} cung doi tu
+ * "nap tien gia lap ngay" sang 2 buoc giong {@link #holdInitial}/{@link #requestCheckoutLink} -
+ * tao {@code PaymentEscrowTopup} PENDING truoc (khong dung PaymentWallet/depositSimulated cua
+ * Poster nua), {@link #requestTopupCheckoutLink} goi PayOS gan checkoutUrl sau, webhook
+ * (PaymentWebhookService) moi thuc su cong delta_amount vao held_amount khi PAID.
  */
 @Service
 class PaymentFacadeImpl implements PaymentFacade {
@@ -44,6 +52,7 @@ class PaymentFacadeImpl implements PaymentFacade {
     private final PaymentWalletRepository walletRepository;
     private final PaymentWalletTransactionRepository transactionRepository;
     private final PaymentEscrowHoldRepository escrowHoldRepository;
+    private final PaymentEscrowTopupRepository escrowTopupRepository;
     private final PayOsClient payOsClient;
     private final AdminFacade adminFacade;
     private final AppFrontendProperties frontendProperties;
@@ -52,11 +61,13 @@ class PaymentFacadeImpl implements PaymentFacade {
 
     PaymentFacadeImpl(PaymentWalletRepository walletRepository,
             PaymentWalletTransactionRepository transactionRepository,
-            PaymentEscrowHoldRepository escrowHoldRepository, PayOsClient payOsClient, AdminFacade adminFacade,
-            AppFrontendProperties frontendProperties, PlatformTransactionManager transactionManager, Clock clock) {
+            PaymentEscrowHoldRepository escrowHoldRepository, PaymentEscrowTopupRepository escrowTopupRepository,
+            PayOsClient payOsClient, AdminFacade adminFacade, AppFrontendProperties frontendProperties,
+            PlatformTransactionManager transactionManager, Clock clock) {
         this.walletRepository = walletRepository;
         this.transactionRepository = transactionRepository;
         this.escrowHoldRepository = escrowHoldRepository;
+        this.escrowTopupRepository = escrowTopupRepository;
         this.payOsClient = payOsClient;
         this.adminFacade = adminFacade;
         this.frontendProperties = frontendProperties;
@@ -130,27 +141,85 @@ class PaymentFacadeImpl implements PaymentFacade {
     }
 
     /**
-     * Nap them (gia lap) phan chenh lech de so dang giu dat dung targetHeldAmount - TAM THOI GIU
-     * NGUYEN hanh vi gia lap cu (xem Javadoc class, chua tich hop PayOS cho chi phi phat sinh dot
-     * nay). Khong lam gi neu targetHeldAmount khong lon hon so hien tai (tranh nap am/nap trung
-     * khi goi lai). Ban ghi tam giu PHAI da ton tai (tao boi holdInitial luc confirm) - thieu la
-     * loi bat bien he thong (IllegalStateException).
+     * Buoc 1 cua "Nap" chi phi phat sinh - xem Javadoc PaymentFacade.topUpToTarget(). Da co phien
+     * PENDING cho hold nay thi tra ve nguyen (idempotent - Poster bam "Nap" nhieu lan chi tao
+     * dung 1 phien). Khong lam gi neu targetHeldAmount khong lon hon so hien tai. Ban ghi tam giu
+     * PHAI da ton tai (tao boi holdInitial luc confirm) - thieu la loi bat bien he thong
+     * (IllegalStateException).
      */
     @Override
     @Transactional
-    public EscrowHoldSummary topUpToTarget(UUID bookingId, long targetHeldAmount) {
+    public Optional<EscrowTopupSummary> topUpToTarget(UUID bookingId, long targetHeldAmount) {
         PaymentEscrowHold hold = escrowHoldRepository.findByBookingId(bookingId)
                 .orElseThrow(() -> new IllegalStateException(
                         "Booking " + bookingId + " chưa từng được giữ tiền lần đầu, không thể nạp thêm."));
+        Optional<PaymentEscrowTopup> existingPending = escrowTopupRepository
+                .findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(), EscrowTopupStatus.PENDING);
+        if (existingPending.isPresent()) {
+            return Optional.of(toTopupSummary(existingPending.get()));
+        }
         long delta = targetHeldAmount - hold.getHeldAmount();
         if (delta <= 0) {
-            return toSummary(hold);
+            return Optional.empty();
         }
-        PaymentWallet wallet = findOrCreateWallet(hold.getPosterId());
-        depositSimulated(wallet, delta, bookingId, "Nạp thêm giả lập cho chi phí phát sinh đã được duyệt.");
-        moveToTopUpHold(wallet, delta, bookingId);
-        hold.increaseHeldAmount(delta, clock.instant());
-        return toSummary(hold);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), delta, clock.instant());
+        try {
+            escrowTopupRepository.saveAndFlush(topup);
+        } catch (DataIntegrityViolationException e) {
+            // Da co 1 phien PENDING khac duoc tao gan dong thoi (vd double-click) - thua UNIQUE
+            // constraint uq_payment_escrow_topups_pending (V79), doc lai dung phien da thang.
+            return escrowTopupRepository
+                    .findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(), EscrowTopupStatus.PENDING)
+                    .map(this::toTopupSummary);
+        }
+        return Optional.of(toTopupSummary(topup));
+    }
+
+    /**
+     * Buoc 2 cua "Nap" chi phi phat sinh - xem Javadoc PaymentFacade.requestTopupCheckoutLink().
+     * Cung pattern voi requestCheckoutLink(): goi PayOS NGOAI transaction, gan ket qua trong 1
+     * transaction NGAN RIENG.
+     */
+    @Override
+    public Optional<EscrowTopupSummary> requestTopupCheckoutLink(UUID bookingId) {
+        PaymentEscrowHold hold = escrowHoldRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+        Optional<PaymentEscrowTopup> maybeTopup = escrowTopupRepository
+                .findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(), EscrowTopupStatus.PENDING);
+        if (maybeTopup.isEmpty()) {
+            return Optional.empty();
+        }
+        PaymentEscrowTopup topup = maybeTopup.get();
+        if (topup.getCheckoutUrl() != null) {
+            return Optional.of(toTopupSummary(topup));
+        }
+        long orderCode = payOsClient.generateOrderCode();
+        String cancelUrl = frontendProperties.frontendBaseUrl() + "/payment/topup-cancel?bookingId=" + bookingId;
+        String returnUrl = frontendProperties.frontendBaseUrl() + "/payment/topup-return?bookingId=" + bookingId;
+        PayOsClient.PaymentLink link;
+        try {
+            link = payOsClient.createPaymentLink(orderCode, topup.getDeltaAmount(), "TCX" + orderCode, cancelUrl,
+                    returnUrl);
+        } catch (PayOsApiException e) {
+            throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
+        }
+        UUID topupId = topup.getId();
+        return new TransactionTemplate(transactionManager).execute(status -> {
+            PaymentEscrowTopup reloaded = escrowTopupRepository.findById(topupId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+            reloaded.attachCheckoutUrl(String.valueOf(orderCode), link.checkoutUrl());
+            return Optional.of(toTopupSummary(reloaded));
+        });
+    }
+
+    /** checkoutUrl cua phien topup PENDING gan nhat, rong neu khong co hold hoac khong co phien nao dang cho - xem Javadoc PaymentFacade. */
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<String> findPendingTopupCheckoutUrl(UUID bookingId) {
+        return escrowHoldRepository.findByBookingId(bookingId)
+                .flatMap(hold -> escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(
+                        hold.getId(), EscrowTopupStatus.PENDING))
+                .map(PaymentEscrowTopup::getCheckoutUrl);
     }
 
     /**
@@ -213,25 +282,15 @@ class PaymentFacadeImpl implements PaymentFacade {
                         clock.instant())));
     }
 
-    /** Ghi nhan tien gia lap "nap vao" vi - chi con dung boi topUpToTarget() (xem Javadoc class). */
-    private void depositSimulated(PaymentWallet wallet, long amount, UUID bookingId, String note) {
-        Instant now = clock.instant();
-        wallet.deposit(amount, now);
-        transactionRepository.save(PaymentWalletTransaction.depositSimulated(UUID.randomUUID(), wallet.getId(),
-                amount, bookingId, note, now));
-    }
-
-    /** Chuyen tien tu vi sang tam giu do NAP THEM - dung trong topUpToTarget(). */
-    private void moveToTopUpHold(PaymentWallet wallet, long amount, UUID bookingId) {
-        Instant now = clock.instant();
-        wallet.withdraw(amount, now);
-        transactionRepository.save(
-                PaymentWalletTransaction.escrowTopUp(UUID.randomUUID(), wallet.getId(), amount, bookingId, now));
-    }
-
     /** Anh xa entity PaymentEscrowHold sang DTO cong khai EscrowHoldSummary. */
     private EscrowHoldSummary toSummary(PaymentEscrowHold hold) {
         return new EscrowHoldSummary(hold.getId(), hold.getBookingId(), hold.getHeldAmount(), hold.getStatus(),
                 hold.getUpdatedAt(), hold.getCheckoutUrl());
+    }
+
+    /** Anh xa entity PaymentEscrowTopup sang DTO cong khai EscrowTopupSummary. */
+    private EscrowTopupSummary toTopupSummary(PaymentEscrowTopup topup) {
+        return new EscrowTopupSummary(topup.getId(), topup.getEscrowHoldId(), topup.getDeltaAmount(),
+                topup.getStatus(), topup.getCheckoutUrl());
     }
 }

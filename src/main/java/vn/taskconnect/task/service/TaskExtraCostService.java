@@ -138,15 +138,18 @@ public class TaskExtraCostService {
     }
 
     /**
-     * Poster bam "Nap" - nap them (gia lap) de so dang tam giu dat dung requiredTotal hien tai
-     * (chi phi chot ban dau + tong cac batch da duyet). Khong lam gi neu da du (xem
-     * PaymentFacadeImpl.topUpToTarget, khong nap am/nap trung).
+     * Poster bam "Nap" - tao 1 phien thanh toan PayOS cho dung phan con thieu de dat requiredTotal
+     * hien tai (chi phi chot ban dau + tong cac batch da duyet), roi goi PayOS lay checkoutUrl
+     * ngay. KHONG @Transactional (khac phien ban gia lap cu) - 2 loi goi BookingFacade RIENG,
+     * KHONG chung 1 transaction (buoc 2 goi PayOS, cam mo transaction DB trong luc goi API ben
+     * ngoai, cung ly do voi TaskApplicationController.confirm()/BookingFacade.requestEscrowCheckoutLink()).
+     * Khong lam gi (khong tao phien moi) neu da du, xem PaymentFacadeImpl.topUpToTarget.
      */
-    @Transactional
     public ExtraCostMoneySummaryResponse topUp(UUID posterId, UUID applicationId) {
         requireOwnPosterApplication(posterId, applicationId);
         ExtraCostMoneySummaryResponse current = buildSummary(applicationId);
         bookingFacade.topUpEscrow(applicationId, current.requiredTotal());
+        bookingFacade.requestTopupCheckoutLink(applicationId);
         return buildSummary(applicationId);
     }
 
@@ -254,7 +257,8 @@ public class TaskExtraCostService {
         long requiredTotal = escrow.feeBaseAmount() + approvedExtraTotal;
         long deltaNeeded = Math.max(0, requiredTotal - escrow.heldAmount());
         return new ExtraCostMoneySummaryResponse(escrow.feeBaseAmount(), escrow.paymentMethod(), escrow.heldAmount(),
-                approvedBatches, pendingBatch, approvedExtraTotal, requiredTotal, deltaNeeded);
+                approvedBatches, pendingBatch, approvedExtraTotal, requiredTotal, deltaNeeded,
+                escrow.pendingTopupCheckoutUrl());
     }
 
     private ExtraCostBatchResponse toBatchResponse(TaskExtraCostBatch batch, List<TaskExtraCostItem> items) {

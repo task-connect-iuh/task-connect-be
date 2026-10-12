@@ -22,6 +22,7 @@ import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
+import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
 import vn.taskconnect.task.api.TaskFacade;
 import vn.taskconnect.task.api.TaskStatus;
 
@@ -166,19 +167,30 @@ class BookingFacadeImpl implements BookingFacade {
             EscrowHoldSummary hold = paymentFacade.findEscrowSummary(booking.getId())
                     .orElseThrow(() -> new IllegalStateException(
                             "Booking " + booking.getId() + " chưa từng được giữ tiền."));
+            String pendingTopupCheckoutUrl = paymentFacade.findPendingTopupCheckoutUrl(booking.getId()).orElse(null);
             return new BookingEscrowSummary(booking.getId(), booking.getFeeBaseAmount(), booking.getPaymentMethod(),
-                    hold.heldAmount(), hold.status());
+                    hold.heldAmount(), hold.status(), pendingTopupCheckoutUrl);
         });
     }
 
-    /** Nap them (gia lap) de tam giu cua booking gan voi application nay dat dung targetHeldAmount - uy quyen cho PaymentFacade. */
+    /** Buoc 1 cua "Nap" chi phi phat sinh - xem Javadoc BookingFacade.topUpEscrow(), uy quyen cho PaymentFacade. */
     @Override
     @Transactional
     public BookingEscrowSummary topUpEscrow(UUID applicationId, long targetHeldAmount) {
         Booking booking = requireBooking(applicationId);
-        EscrowHoldSummary hold = paymentFacade.topUpToTarget(booking.getId(), targetHeldAmount);
+        Optional<EscrowTopupSummary> topup = paymentFacade.topUpToTarget(booking.getId(), targetHeldAmount);
+        EscrowHoldSummary hold = paymentFacade.findEscrowSummary(booking.getId())
+                .orElseThrow(() -> new IllegalStateException(
+                        "Booking " + booking.getId() + " chưa từng được giữ tiền."));
         return new BookingEscrowSummary(booking.getId(), booking.getFeeBaseAmount(), booking.getPaymentMethod(),
-                hold.heldAmount(), hold.status());
+                hold.heldAmount(), hold.status(), topup.map(EscrowTopupSummary::checkoutUrl).orElse(null));
+    }
+
+    /** Buoc 2 cua "Nap" chi phi phat sinh - xem Javadoc BookingFacade.requestTopupCheckoutLink(), uy quyen cho PaymentFacade. KHONG @Transactional - goi PayOS. */
+    @Override
+    public void requestTopupCheckoutLink(UUID applicationId) {
+        Booking booking = requireBooking(applicationId);
+        paymentFacade.requestTopupCheckoutLink(booking.getId());
     }
 
     /**

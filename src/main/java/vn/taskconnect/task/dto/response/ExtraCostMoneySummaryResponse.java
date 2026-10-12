@@ -9,7 +9,9 @@ import vn.taskconnect.booking.api.PaymentMethod;
  * hinh "Tien cua viec nay" trong chat va TaskDetailDialog. CHI co y nghia day du khi
  * paymentMethod = FULL_ESCROW (xem TaskExtraCostService) - FE an han nut "Chi phi phat sinh" khi
  * FEE_ONLY_ESCROW, nhung API nay van tra ve duoc (approvedBatches/pendingBatch luon rong) de FE
- * co the hien thi phan "Khi giai ngan" don gian cho PA2 neu can.
+ * co the hien thi phan "Khi giai ngan" don gian cho PA2 neu can. checkoutUrl (tich hop PayOS
+ * thuc) khac null khi dang co 1 phien "Nap" cho thanh toan - FE hien QR, held_amount CHUA tang
+ * cho den khi webhook PayOS xac nhan.
  */
 public record ExtraCostMoneySummaryResponse(
         long feeBaseAmount,
@@ -19,6 +21,7 @@ public record ExtraCostMoneySummaryResponse(
         ExtraCostBatchResponse pendingBatch,
         long approvedExtraTotal,
         long requiredTotal,
-        long deltaNeeded
+        long deltaNeeded,
+        String checkoutUrl
 ) {
 }

@@ -18,12 +18,15 @@ import vn.taskconnect.common.crypto.AesEncryptionService;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
+import vn.taskconnect.payment.api.EscrowTopupStatus;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
+import vn.taskconnect.payment.entity.PaymentEscrowTopup;
 import vn.taskconnect.payment.entity.PaymentWebhookEvent;
 import vn.taskconnect.payment.infrastructure.OutboxPublisher;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.infrastructure.PaymentHeldEventPayload;
 import vn.taskconnect.payment.repository.PaymentEscrowHoldRepository;
+import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWebhookEventRepository;
 
 /**
@@ -39,6 +42,7 @@ public class PaymentWebhookService {
     private static final String PROVIDER = "PAYOS";
 
     private final PaymentEscrowHoldRepository escrowHoldRepository;
+    private final PaymentEscrowTopupRepository escrowTopupRepository;
     private final PaymentWebhookEventRepository webhookEventRepository;
     private final PayOsClient payOsClient;
     private final AesEncryptionService encryptionService;
@@ -47,10 +51,11 @@ public class PaymentWebhookService {
     private final Clock clock;
 
     public PaymentWebhookService(PaymentEscrowHoldRepository escrowHoldRepository,
-            PaymentWebhookEventRepository webhookEventRepository, PayOsClient payOsClient,
-            AesEncryptionService encryptionService, OutboxPublisher outboxPublisher, ObjectMapper objectMapper,
-            Clock clock) {
+            PaymentEscrowTopupRepository escrowTopupRepository, PaymentWebhookEventRepository webhookEventRepository,
+            PayOsClient payOsClient, AesEncryptionService encryptionService, OutboxPublisher outboxPublisher,
+            ObjectMapper objectMapper, Clock clock) {
         this.escrowHoldRepository = escrowHoldRepository;
+        this.escrowTopupRepository = escrowTopupRepository;
         this.webhookEventRepository = webhookEventRepository;
         this.payOsClient = payOsClient;
         this.encryptionService = encryptionService;
@@ -101,15 +106,27 @@ public class PaymentWebhookService {
         if (!success) {
             return;
         }
+        long webhookAmount = toLong(data.get("amount"));
+        // 1 orderCode PayOS chi thuoc DUNG 1 trong 2 loai - giu tien lan dau (payment_escrow_holds)
+        // HOAC nap them chi phi phat sinh (payment_escrow_topups), UNIQUE(payos_order_code) rieng
+        // tren moi bang nen khong the trung giua 2 loai. Thu hold truoc (duong dan pho bien hon).
         Optional<PaymentEscrowHold> maybeHold = escrowHoldRepository.findByPayosOrderCode(orderCode);
-        if (maybeHold.isEmpty()) {
+        if (maybeHold.isPresent()) {
+            handleHoldPayment(maybeHold.get(), data, webhookAmount);
             return;
         }
-        PaymentEscrowHold hold = maybeHold.get();
+        Optional<PaymentEscrowTopup> maybeTopup = escrowTopupRepository.findByPayosOrderCode(orderCode);
+        if (maybeTopup.isPresent()) {
+            handleTopupPayment(maybeTopup.get(), webhookAmount);
+        }
+        // Khong khop ban ghi nao (vd webhook test luc PayOS xac nhan URL dang ky) - bo qua im lang.
+    }
+
+    /** Webhook khop 1 escrow hold (giu tien lan dau) - PENDING -> HELD, xem Javadoc class. */
+    private void handleHoldPayment(PaymentEscrowHold hold, Map<String, Object> data, long webhookAmount) {
         if (hold.getStatus() != EscrowHoldStatus.PENDING) {
             return;
         }
-        long webhookAmount = toLong(data.get("amount"));
         if (webhookAmount != hold.getHeldAmount()) {
             // Chu ky dung (du lieu THAT tu PayOS) nhung so tien lech voi hold dang cho - khong
             // bao gio duoc tu suy doan/lam tron, day la dau hieu loi nghiem trong (vd va orderCode,
@@ -141,6 +158,35 @@ public class PaymentWebhookService {
         }
         outboxPublisher.publish("ESCROW_HOLD", hold.getId(), "PaymentHeld",
                 new PaymentHeldEventPayload(hold.getBookingId(), now));
+    }
+
+    /**
+     * Webhook khop 1 phien topup chi phi phat sinh - PENDING -> PAID, cong deltaAmount vao
+     * held_amount cua escrow hold tuong ung. KHONG publish outbox - khong co module khac can
+     * bao bat dong bo (FE doc lai qua GET summary, khong co state machine nao khac phai doi).
+     */
+    private void handleTopupPayment(PaymentEscrowTopup topup, long webhookAmount) {
+        if (topup.getStatus() != EscrowTopupStatus.PENDING) {
+            return;
+        }
+        if (webhookAmount != topup.getDeltaAmount()) {
+            throw new BusinessException(ErrorCode.WEBHOOK_AMOUNT_MISMATCH);
+        }
+        PaymentEscrowHold hold = escrowHoldRepository.findById(topup.getEscrowHoldId())
+                .orElseThrow(() -> new IllegalStateException(
+                        "Escrow topup " + topup.getId() + " tro toi escrow hold khong ton tai."));
+        Instant now = clock.instant();
+        topup.markPaid(now);
+        hold.increaseHeldAmount(topup.getDeltaAmount(), now);
+        try {
+            escrowTopupRepository.saveAndFlush(topup);
+            escrowHoldRepository.saveAndFlush(hold);
+        } catch (OptimisticLockingFailureException e) {
+            // hold.version xung dot voi 1 ghi dong thoi khac (vd job doi soat lan dau - cuc hiem vi
+            // hold o day da PHAI dang HELD de co topup, khong con PENDING de job dong vao). Nem lai
+            // de co log/alert - tien da ve that, khong duoc mat am tham.
+            throw e;
+        }
     }
 
     private String stringOrNull(Object value) {

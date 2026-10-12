@@ -25,11 +25,14 @@ import vn.taskconnect.common.crypto.AesEncryptionService;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
+import vn.taskconnect.payment.api.EscrowTopupStatus;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
+import vn.taskconnect.payment.entity.PaymentEscrowTopup;
 import vn.taskconnect.payment.entity.PaymentWebhookEvent;
 import vn.taskconnect.payment.infrastructure.OutboxPublisher;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.repository.PaymentEscrowHoldRepository;
+import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWebhookEventRepository;
 
 /**
@@ -45,6 +48,7 @@ class PaymentWebhookServiceTest {
     private static final String ORDER_CODE = "123456";
 
     private final PaymentEscrowHoldRepository escrowHoldRepository = mock(PaymentEscrowHoldRepository.class);
+    private final PaymentEscrowTopupRepository escrowTopupRepository = mock(PaymentEscrowTopupRepository.class);
     private final PaymentWebhookEventRepository webhookEventRepository = mock(PaymentWebhookEventRepository.class);
     private final PayOsClient payOsClient = mock(PayOsClient.class);
     private final AesEncryptionService encryptionService = mock(AesEncryptionService.class);
@@ -52,7 +56,8 @@ class PaymentWebhookServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final PaymentWebhookService service = new PaymentWebhookService(escrowHoldRepository,
-            webhookEventRepository, payOsClient, encryptionService, outboxPublisher, objectMapper, clock);
+            escrowTopupRepository, webhookEventRepository, payOsClient, encryptionService, outboxPublisher,
+            objectMapper, clock);
 
     @Test
     void should_rejectSignature_when_signatureInvalid() {
@@ -94,12 +99,13 @@ class PaymentWebhookServiceTest {
     }
 
     @Test
-    void should_skipSilently_when_noMatchingEscrowHoldForOrderCode() {
+    void should_skipSilently_when_noMatchingEscrowHoldOrTopupForOrderCode() {
         when(payOsClient.verifyWebhookSignature(any(), any())).thenReturn(true);
         when(webhookEventRepository.existsByProviderAndOrderCodeAndPayloadHash(any(), any(), any())).thenReturn(false);
         when(webhookEventRepository.saveAndFlush(any(PaymentWebhookEvent.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
+        when(escrowTopupRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
 
         service.handlePaymentRequestWebhook(payload(500_000L));
 
@@ -155,6 +161,86 @@ class PaymentWebhookServiceTest {
 
         assertThatThrownBy(() -> service.handlePaymentRequestWebhook(payload(500_000L)))
                 .isInstanceOf(OptimisticLockingFailureException.class);
+    }
+
+    @Test
+    void should_markTopupPaidAndIncreaseHeldAmount_when_topupWebhookValidAndAmountMatches() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, UUID.randomUUID(),
+                UUID.randomUUID(), 500_000L, FIXED_NOW);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        stubDedupeOnly();
+        when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
+        when(escrowTopupRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(topup));
+        when(escrowHoldRepository.findById(hold.getId())).thenReturn(Optional.of(hold));
+        when(escrowTopupRepository.saveAndFlush(any(PaymentEscrowTopup.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(escrowHoldRepository.saveAndFlush(any(PaymentEscrowHold.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.handlePaymentRequestWebhook(payload(220_000L));
+
+        assertThat(topup.getStatus()).isEqualTo(EscrowTopupStatus.PAID);
+        assertThat(hold.getHeldAmount()).isEqualTo(720_000L);
+    }
+
+    @Test
+    void should_rejectAmountMismatch_when_topupWebhookAmountDiffersFromDeltaAmount() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, UUID.randomUUID(),
+                UUID.randomUUID(), 500_000L, FIXED_NOW);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        stubDedupeOnly();
+        when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
+        when(escrowTopupRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(topup));
+
+        assertThatThrownBy(() -> service.handlePaymentRequestWebhook(payload(199_000L)))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.WEBHOOK_AMOUNT_MISMATCH);
+        assertThat(topup.getStatus()).isEqualTo(EscrowTopupStatus.PENDING);
+        assertThat(hold.getHeldAmount()).isEqualTo(500_000L);
+    }
+
+    @Test
+    void should_skipSilently_when_topupAlreadyPaid() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, UUID.randomUUID(),
+                UUID.randomUUID(), 720_000L, FIXED_NOW);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        topup.markPaid(FIXED_NOW);
+        stubDedupeOnly();
+        when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
+        when(escrowTopupRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(topup));
+
+        service.handlePaymentRequestWebhook(payload(220_000L));
+
+        assertThat(hold.getHeldAmount()).isEqualTo(720_000L);
+        verify(escrowHoldRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void should_rethrow_when_holdVersionConflictsWhileMarkingTopupPaid() {
+        // Cuc hiem nhung van phai bao ve: hold bi ghi dong thoi boi 1 nguon khac ngay luc webhook
+        // topup dang cong them held_amount - tien da ve that, khong duoc nuot loi im lang.
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, UUID.randomUUID(),
+                UUID.randomUUID(), 500_000L, FIXED_NOW);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        stubDedupeOnly();
+        when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
+        when(escrowTopupRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(topup));
+        when(escrowHoldRepository.findById(hold.getId())).thenReturn(Optional.of(hold));
+        when(escrowTopupRepository.saveAndFlush(any(PaymentEscrowTopup.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(escrowHoldRepository.saveAndFlush(any(PaymentEscrowHold.class)))
+                .thenThrow(new OptimisticLockingFailureException("version conflict"));
+
+        assertThatThrownBy(() -> service.handlePaymentRequestWebhook(payload(220_000L)))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+    }
+
+    /** Dedupe thanh cong (webhook moi), KHONG stub lookup hold/topup - dung cho cac test tu chon nhanh topup. */
+    private void stubDedupeOnly() {
+        when(payOsClient.verifyWebhookSignature(any(), any())).thenReturn(true);
+        when(webhookEventRepository.existsByProviderAndOrderCodeAndPayloadHash(any(), any(), any())).thenReturn(false);
+        when(webhookEventRepository.saveAndFlush(any(PaymentWebhookEvent.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     private PaymentEscrowHold pendingHold(long heldAmount) {

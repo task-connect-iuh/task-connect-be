@@ -68,11 +68,21 @@ public interface BookingFacade {
     Optional<BookingEscrowSummary> getEscrowBreakdown(UUID applicationId);
 
     /**
-     * Nap them (gia lap) de tam giu cua booking gan voi application nay dat dung targetHeldAmount
-     * - dung khi Poster bam "Nap" sau khi 1 batch chi phi phat sinh duoc duyet. Nem
-     * BOOKING_NOT_FOUND neu application chua tung co booking.
+     * Buoc 1 (tich hop PayOS thuc) cua "Nap" chi phi phat sinh - tao (hoac tra lai, idempotent)
+     * 1 phien PENDING cho dung phan chenh lech con thieu so voi targetHeldAmount, UY QUYEN cho
+     * PaymentFacade.topUpToTarget(). CHUA goi PayOS (buoc 2 rieng, xem requestTopupCheckoutLink).
+     * Nem BOOKING_NOT_FOUND neu application chua tung co booking.
      */
     BookingEscrowSummary topUpEscrow(UUID applicationId, long targetHeldAmount);
+
+    /**
+     * Buoc 2 cua "Nap" chi phi phat sinh - goi PayOsClient.createPaymentLink() NGOAI transaction
+     * (KHONG @Transactional - khac requestEscrowCheckoutLink() o tren, tranh giu connection DB
+     * trong luc goi PayOS vi day la method MOI, khong bi rang buoc tien le cu) cho phien PENDING
+     * gan nhat (neu co) cua booking nay. Khong lam gi (khong nem loi) neu booking nay hien khong
+     * co phien topup nao dang PENDING. Nem BOOKING_NOT_FOUND neu application chua tung co booking.
+     */
+    void requestTopupCheckoutLink(UUID applicationId);
 
     /**
      * Xac nhan co the de xuat doi lich cho booking cua application nay - CHI khi task dang
