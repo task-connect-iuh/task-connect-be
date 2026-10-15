@@ -19,15 +19,18 @@ import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.EscrowTopupStatus;
+import vn.taskconnect.payment.api.PlatformFeeObligationStatus;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
 import vn.taskconnect.payment.entity.PaymentEscrowTopup;
 import vn.taskconnect.payment.entity.PaymentWebhookEvent;
+import vn.taskconnect.payment.entity.PlatformFeeObligation;
 import vn.taskconnect.payment.infrastructure.OutboxPublisher;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.infrastructure.PaymentHeldEventPayload;
 import vn.taskconnect.payment.repository.PaymentEscrowHoldRepository;
 import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWebhookEventRepository;
+import vn.taskconnect.payment.repository.PlatformFeeObligationRepository;
 
 /**
  * Xu ly webhook PayOS kenh THU HO (POST /payment/webhooks/payos, xem controller) - theo DUNG thu
@@ -43,6 +46,7 @@ public class PaymentWebhookService {
 
     private final PaymentEscrowHoldRepository escrowHoldRepository;
     private final PaymentEscrowTopupRepository escrowTopupRepository;
+    private final PlatformFeeObligationRepository feeObligationRepository;
     private final PaymentWebhookEventRepository webhookEventRepository;
     private final PayOsClient payOsClient;
     private final AesEncryptionService encryptionService;
@@ -51,11 +55,14 @@ public class PaymentWebhookService {
     private final Clock clock;
 
     public PaymentWebhookService(PaymentEscrowHoldRepository escrowHoldRepository,
-            PaymentEscrowTopupRepository escrowTopupRepository, PaymentWebhookEventRepository webhookEventRepository,
-            PayOsClient payOsClient, AesEncryptionService encryptionService, OutboxPublisher outboxPublisher,
-            ObjectMapper objectMapper, Clock clock) {
+            PaymentEscrowTopupRepository escrowTopupRepository,
+            PlatformFeeObligationRepository feeObligationRepository,
+            PaymentWebhookEventRepository webhookEventRepository, PayOsClient payOsClient,
+            AesEncryptionService encryptionService, OutboxPublisher outboxPublisher, ObjectMapper objectMapper,
+            Clock clock) {
         this.escrowHoldRepository = escrowHoldRepository;
         this.escrowTopupRepository = escrowTopupRepository;
+        this.feeObligationRepository = feeObligationRepository;
         this.webhookEventRepository = webhookEventRepository;
         this.payOsClient = payOsClient;
         this.encryptionService = encryptionService;
@@ -107,9 +114,10 @@ public class PaymentWebhookService {
             return;
         }
         long webhookAmount = toLong(data.get("amount"));
-        // 1 orderCode PayOS chi thuoc DUNG 1 trong 2 loai - giu tien lan dau (payment_escrow_holds)
-        // HOAC nap them chi phi phat sinh (payment_escrow_topups), UNIQUE(payos_order_code) rieng
-        // tren moi bang nen khong the trung giua 2 loai. Thu hold truoc (duong dan pho bien hon).
+        // 1 orderCode PayOS chi thuoc DUNG 1 trong 3 loai - giu tien lan dau (payment_escrow_holds),
+        // nap them chi phi phat sinh (payment_escrow_topups), HOAC nop phi nen tang luong tien mat
+        // (payment_platform_fee_obligations) - UNIQUE(payos_order_code) rieng tren moi bang nen
+        // khong the trung giua cac loai. Thu hold truoc (duong dan pho bien hon).
         Optional<PaymentEscrowHold> maybeHold = escrowHoldRepository.findByPayosOrderCode(orderCode);
         if (maybeHold.isPresent()) {
             handleHoldPayment(maybeHold.get(), data, webhookAmount);
@@ -118,6 +126,11 @@ public class PaymentWebhookService {
         Optional<PaymentEscrowTopup> maybeTopup = escrowTopupRepository.findByPayosOrderCode(orderCode);
         if (maybeTopup.isPresent()) {
             handleTopupPayment(maybeTopup.get(), webhookAmount);
+            return;
+        }
+        Optional<PlatformFeeObligation> maybeObligation = feeObligationRepository.findByPayosOrderCode(orderCode);
+        if (maybeObligation.isPresent()) {
+            handleFeeObligationPayment(maybeObligation.get(), webhookAmount);
         }
         // Khong khop ban ghi nao (vd webhook test luc PayOS xac nhan URL dang ky) - bo qua im lang.
     }
@@ -185,6 +198,28 @@ public class PaymentWebhookService {
             // hold.version xung dot voi 1 ghi dong thoi khac (vd job doi soat lan dau - cuc hiem vi
             // hold o day da PHAI dang HELD de co topup, khong con PENDING de job dong vao). Nem lai
             // de co log/alert - tien da ve that, khong duoc mat am tham.
+            throw e;
+        }
+    }
+
+    /**
+     * Webhook khop 1 nghia vu nop phi nen tang (luong tien mat) - PENDING/OVERDUE -> PAID. KHONG
+     * publish outbox - khong co module khac can bao bat dong bo (TaskApplicationService.apply()
+     * doc truc tiep qua PaymentFacade.hasOverdueFeeObligation() moi lan Tasker ung tuyen, khong co
+     * state machine nao khac phai doi).
+     */
+    private void handleFeeObligationPayment(PlatformFeeObligation obligation, long webhookAmount) {
+        if (obligation.getStatus() == PlatformFeeObligationStatus.PAID) {
+            return;
+        }
+        if (webhookAmount != obligation.getAmount()) {
+            throw new BusinessException(ErrorCode.WEBHOOK_AMOUNT_MISMATCH);
+        }
+        Instant now = clock.instant();
+        obligation.markPaid(now);
+        try {
+            feeObligationRepository.saveAndFlush(obligation);
+        } catch (OptimisticLockingFailureException e) {
             throw e;
         }
     }

@@ -57,6 +57,9 @@ class BookingFacadeImplTest {
             bookingRepository, taskFacade, paymentFacade, adminFacade, realtimePublisher, clock);
 
     private void stubHoldInitial() {
+        // Checkpoint 8: gate "phai co tai khoan ngan hang VERIFIED truoc khi tao booking" chay
+        // TRUOC holdInitial() - stub true o day de cac test hanh vi thanh cong khong bi chan nham.
+        when(paymentFacade.hasVerifiedBankAccount(TASKER_ID)).thenReturn(true);
         when(paymentFacade.holdInitial(any(), eq(POSTER_ID), eq(TASKER_ID), anyLong()))
                 .thenAnswer(invocation -> new EscrowHoldSummary(UUID.randomUUID(), invocation.getArgument(0),
                         invocation.getArgument(3), EscrowHoldStatus.PENDING, FIXED_NOW, null));
@@ -109,6 +112,21 @@ class BookingFacadeImplTest {
         verify(paymentFacade, never()).holdInitial(any(), any(), any(), anyLong());
     }
 
+    @Test
+    void should_throwBankAccountNotVerifiedForBooking_when_taskerHasNoVerifiedBankAccount() {
+        // Lop chan phong thu thu 2 (Checkpoint 8) - Task/Matching da chan truoc do, nhung
+        // BookingFacadeImpl van phai tu kiem tra lai, khong duoc tin tuong mu caller.
+        when(bookingRepository.existsByTaskIdAndStatus(TASK_ID, BookingStatus.PENDING_ESCROW)).thenReturn(false);
+        when(paymentFacade.hasVerifiedBankAccount(TASKER_ID)).thenReturn(false);
+
+        assertThatThrownBy(() -> facade.createFromApplication(APPLICATION_ID, TASK_ID, POSTER_ID, TASKER_ID,
+                500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BANK_ACCOUNT_NOT_VERIFIED_FOR_BOOKING);
+        verify(bookingRepository, never()).saveAndFlush(any());
+        verify(paymentFacade, never()).holdInitial(any(), any(), any(), anyLong());
+    }
+
     /**
      * Mo phong RACE THAT (2 request gan nhu dong thoi deu vuot qua kiem tra existsBy... o tang
      * Java) - UNIQUE constraint tang DB (V76) nem DataIntegrityViolationException luc flush,
@@ -117,6 +135,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwEscrowPaymentInProgress_when_saveAndFlushViolatesUniqueConstraint() {
         when(bookingRepository.existsByTaskIdAndStatus(TASK_ID, BookingStatus.PENDING_ESCROW)).thenReturn(false);
+        when(paymentFacade.hasVerifiedBankAccount(TASKER_ID)).thenReturn(true);
         when(bookingRepository.saveAndFlush(any(Booking.class)))
                 .thenThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate key"));
 

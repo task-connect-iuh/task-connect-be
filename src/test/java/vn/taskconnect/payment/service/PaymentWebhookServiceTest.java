@@ -167,7 +167,7 @@ class PaymentWebhookServiceTest {
     void should_markTopupPaidAndIncreaseHeldAmount_when_topupWebhookValidAndAmountMatches() {
         PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, UUID.randomUUID(),
                 UUID.randomUUID(), 500_000L, FIXED_NOW);
-        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW, FIXED_NOW);
         stubDedupeOnly();
         when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
         when(escrowTopupRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(topup));
@@ -187,7 +187,7 @@ class PaymentWebhookServiceTest {
     void should_rejectAmountMismatch_when_topupWebhookAmountDiffersFromDeltaAmount() {
         PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, UUID.randomUUID(),
                 UUID.randomUUID(), 500_000L, FIXED_NOW);
-        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW, FIXED_NOW);
         stubDedupeOnly();
         when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
         when(escrowTopupRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(topup));
@@ -203,7 +203,7 @@ class PaymentWebhookServiceTest {
     void should_skipSilently_when_topupAlreadyPaid() {
         PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, UUID.randomUUID(),
                 UUID.randomUUID(), 720_000L, FIXED_NOW);
-        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW, FIXED_NOW);
         topup.markPaid(FIXED_NOW);
         stubDedupeOnly();
         when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
@@ -221,7 +221,7 @@ class PaymentWebhookServiceTest {
         // topup dang cong them held_amount - tien da ve that, khong duoc nuot loi im lang.
         PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, UUID.randomUUID(),
                 UUID.randomUUID(), 500_000L, FIXED_NOW);
-        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW, FIXED_NOW);
         stubDedupeOnly();
         when(escrowHoldRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
         when(escrowTopupRepository.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(topup));

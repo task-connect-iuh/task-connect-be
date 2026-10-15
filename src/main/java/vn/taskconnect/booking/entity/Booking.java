@@ -110,6 +110,33 @@ public class Booking {
     }
 
     /**
+     * Tao 1 booking-lite cho luong "tra tien mat" (PaymentMethod.FEE_ONLY_ESCROW, quyet dinh
+     * nguoi dung 2026-10-15) - bat dau THANG CONFIRMED, KHONG qua PENDING_ESCROW vi khong co tien
+     * nao duoc giu truoc qua PayOS nua: toan bo feeBaseAmount la tien mat giua Poster/Tasker, he
+     * thong khong quan ly. NGOAI LE CO CHU DICH cua GUARDRAIL 2 CLAUDE.md ("khong booking nao
+     * CONFIRMED neu chua giu tien thanh cong") - ngoai le nay CHI danh cho FEE_ONLY_ESCROW, Tasker
+     * thay vao do no lai phi nen tang cho TaskConnect SAU KHI Poster xac nhan hoan tat (xem
+     * BookingFacadeImpl.confirmCompletion()/PaymentFacade.createFeeObligation()). CAM goi factory
+     * nay voi FULL_ESCROW - dung createFromApplication() cho truong hop do.
+     */
+    public static Booking createConfirmedForCashPayment(UUID id, UUID applicationId, UUID taskId, UUID posterId,
+            UUID taskerId, long feeBaseAmount, Instant initialScheduledAt, Instant now) {
+        Booking booking = new Booking();
+        booking.id = id;
+        booking.applicationId = applicationId;
+        booking.taskId = taskId;
+        booking.posterId = posterId;
+        booking.taskerId = taskerId;
+        booking.feeBaseAmount = feeBaseAmount;
+        booking.paymentMethod = PaymentMethod.FEE_ONLY_ESCROW;
+        booking.status = BookingStatus.CONFIRMED;
+        booking.scheduledAt = initialScheduledAt;
+        booking.createdAt = now;
+        booking.updatedAt = now;
+        return booking;
+    }
+
+    /**
      * Webhook PayOS xac nhan da giu tien thanh cong - PENDING_ESCROW -> CONFIRMED (addendum,
      * tich hop PayOS thuc). Nem IllegalStateException neu khong dang PENDING_ESCROW (webhook gui
      * lai lan 2 - lop bao ve invariant cuoi cung, dedupe "dep" da lam o PaymentEscrowEventConsumer

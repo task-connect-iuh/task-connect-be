@@ -1,5 +1,6 @@
 package vn.taskconnect.payment.repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,4 +23,15 @@ public interface PaymentEscrowTopupRepository extends JpaRepository<PaymentEscro
 
     /** Tra ve dung 1 phien theo payosOrderCode - PaymentWebhookService dung de khop webhook voi phien topup tuong ung (khac escrow hold lan dau). */
     Optional<PaymentEscrowTopup> findByPayosOrderCode(String payosOrderCode);
+
+    /**
+     * Phien topup moi nhat cua 1 escrow hold, BAT KE trang thai - dung de Task module biet lan
+     * "Nap" gan nhat da het han (status FAILED) hay chua, xem
+     * BookingFacadeImpl.getEscrowBreakdown()/TaskExtraCostService.buildSummary() (Checkpoint,
+     * dong OPEN-QUESTIONS.md "Het han thanh toan chi phi phat sinh").
+     */
+    Optional<PaymentEscrowTopup> findFirstByEscrowHoldIdOrderByCreatedAtDesc(UUID escrowHoldId);
+
+    /** Danh sach phien topup PENDING da qua han - dung cho PaymentEscrowTopupExpiryJob. */
+    List<PaymentEscrowTopup> findByStatusAndExpiresAtBefore(EscrowTopupStatus status, Instant before);
 }

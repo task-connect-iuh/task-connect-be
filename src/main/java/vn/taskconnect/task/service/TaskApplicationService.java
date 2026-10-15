@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.admin.api.AdminFacade;
 import vn.taskconnect.booking.api.BookingFacade;
+import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.chat.api.ChatFacade;
@@ -27,6 +28,9 @@ import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.chat.api.ProposalStatus;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.payment.api.PaymentFacade;
+import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
+import vn.taskconnect.payment.api.dto.WithdrawRequestSummary;
 import vn.taskconnect.task.api.TaskApplicationEventType;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
@@ -34,8 +38,11 @@ import vn.taskconnect.task.api.TaskStatus;
 import vn.taskconnect.task.dto.request.ApplyToTaskRequest;
 import vn.taskconnect.task.dto.request.InquireRequest;
 import vn.taskconnect.task.dto.request.InviteTaskerRequest;
+import vn.taskconnect.task.dto.response.BookingRedirectResponse;
 import vn.taskconnect.task.dto.response.ConfirmApplicationResponse;
+import vn.taskconnect.task.dto.response.EarningLedgerEntryResponse;
 import vn.taskconnect.task.dto.response.MyApplicationResponse;
+import vn.taskconnect.task.dto.response.MyPlatformFeeObligationResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationEventResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationResponse;
 import vn.taskconnect.task.dto.response.TaskFeedItemResponse;
@@ -81,6 +88,8 @@ public class TaskApplicationService {
     private final ChatFacade chatFacade;
     private final BookingFacade bookingFacade;
     private final AdminFacade adminFacade;
+    private final PaymentFacade paymentFacade;
+    private final TaskExtraCostService extraCostService;
     private final Clock clock;
 
     public TaskApplicationService(TaskRepository taskRepository, TaskImageRepository imageRepository,
@@ -88,7 +97,7 @@ public class TaskApplicationService {
             TaskApplicationEventRepository applicationEventRepository,
             TaskApplicantReadStateRepository applicantReadStateRepository, TaskEditEventRepository editEventRepository,
             UserFacade userFacade, ChatFacade chatFacade, BookingFacade bookingFacade, AdminFacade adminFacade,
-            Clock clock) {
+            PaymentFacade paymentFacade, TaskExtraCostService extraCostService, Clock clock) {
         this.taskRepository = taskRepository;
         this.imageRepository = imageRepository;
         this.applicationRepository = applicationRepository;
@@ -100,6 +109,8 @@ public class TaskApplicationService {
         this.chatFacade = chatFacade;
         this.bookingFacade = bookingFacade;
         this.adminFacade = adminFacade;
+        this.paymentFacade = paymentFacade;
+        this.extraCostService = extraCostService;
         this.clock = clock;
     }
 
@@ -170,9 +181,23 @@ public class TaskApplicationService {
      * PENDING binh thuong, KHONG cho vao proposedPrice (cot do chi phan anh gia da chot qua
      * chat). Khong chon "De nghi mot muc khac" (proposedPrice null) thi giu nguyen luong cu,
      * khong mo kenh chat gi ca.
+     *
+     * <p>Addendum (Checkpoint 8, quyet dinh nguoi dung) - Tasker PHAI co tai khoan ngan hang da
+     * lien ket VERIFIED (dung ten KYC) truoc khi duoc ung tuyen bat ky viec nao. Day la buoc chan
+     * SOM nhat (tot hon cho UX so voi cho den luc Poster xac nhan moi bao loi) de dam bao khi
+     * viec hoan tat, he thong co the tu dong chi tra NGAY ma khong can Tasker tu bam "Rut tien" -
+     * tranh viec giu so du cho Tasker tu quyet dinh rut luc nao, dieu co the bi xem la vi dien tu.
      */
     @Transactional
     public TaskApplicationResponse apply(UUID taskerId, UUID taskId, ApplyToTaskRequest request) {
+        if (!paymentFacade.hasVerifiedBankAccount(taskerId)) {
+            throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED_FOR_APPLY);
+        }
+        // Chan ung tuyen viec moi neu con no phi nen tang qua han (luong "tra tien mat", quyet
+        // dinh nguoi dung 2026-10-15) - xem Javadoc PaymentFacade.hasOverdueFeeObligation().
+        if (paymentFacade.hasOverdueFeeObligation(taskerId)) {
+            throw new BusinessException(ErrorCode.PLATFORM_FEE_OVERDUE);
+        }
         requireOpenTaskForNewApplication(taskerId, taskId);
         if (request.proposedPrice() != null && (request.priceReason() == null || request.priceReason().isBlank())) {
             throw new BusinessException(ErrorCode.PRICE_REASON_REQUIRED);
@@ -502,7 +527,71 @@ public class TaskApplicationService {
                             task.getStatus(), task.getCategoryId(),
                             categoryNameById.get(task.getCategoryId()), posterName,
                             imageUrlsByTaskId.getOrDefault(task.getId(), List.of()), agreedPriceAmount,
-                            booking.isPresent(), booking.map(BookingSummary::status).orElse(null));
+                            isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null));
+                })
+                .toList();
+    }
+
+    /**
+     * So thu nhap cua chinh Tasker dang goi (Checkpoint 11, man ThuNhapPage.tsx) - ghep
+     * WithdrawRequestSummary tho tu PaymentFacade.listWithdrawals() (chi co bookingId, khong co
+     * ten viec vi Payment khong duoc goi nguoc len Booking/Task) voi ten viec doc qua
+     * BookingFacade.findById() + chinh taskRepository cua module nay. Mot khoan khong suy ra duoc
+     * bookingId/booking/task (khong nen xay ra trong luong hien tai) van tra ve, chi voi
+     * taskId/taskTitle = null - khong loai bo khoi so de Tasker khong bi "mat" 1 dong tien.
+     */
+    @Transactional(readOnly = true)
+    public List<EarningLedgerEntryResponse> listMyEarnings(UUID taskerId) {
+        List<WithdrawRequestSummary> withdrawals = paymentFacade.listWithdrawals(taskerId);
+        if (withdrawals.isEmpty()) {
+            return List.of();
+        }
+        // Buoc 1: tu bookingId suy ra taskId qua BookingFacade (Task -> Booking, da cho phep san).
+        Map<UUID, UUID> taskIdByBookingId = new HashMap<>();
+        for (WithdrawRequestSummary w : withdrawals) {
+            if (w.bookingId() == null || taskIdByBookingId.containsKey(w.bookingId())) continue;
+            bookingFacade.findById(w.bookingId()).ifPresent(b -> taskIdByBookingId.put(w.bookingId(), b.taskId()));
+        }
+        // Buoc 2: 1 truy van duy nhat lay ten tat ca task lien quan (tranh N+1 query).
+        List<UUID> taskIds = taskIdByBookingId.values().stream().distinct().toList();
+        Map<UUID, String> titleByTaskId = taskRepository.findAllById(taskIds).stream()
+                .collect(Collectors.toMap(Task::getId, Task::getTitle));
+        return withdrawals.stream()
+                .map(w -> {
+                    UUID taskId = w.bookingId() != null ? taskIdByBookingId.get(w.bookingId()) : null;
+                    return new EarningLedgerEntryResponse(w.id(), w.bookingId(), taskId,
+                            taskId != null ? titleByTaskId.get(taskId) : null, w.bankAccountId(), w.amount(),
+                            w.status(), w.failureReason(), w.retryCount(), w.nextRetryAt(), w.createdAt(),
+                            w.completedAt());
+                })
+                .toList();
+    }
+
+    /**
+     * Danh sach nghia vu nop phi nen tang CHUA tra cua chinh Tasker dang goi (luong "tra tien
+     * mat", quyet dinh nguoi dung 2026-10-15) - dung cho banner nhac no o FE
+     * (TaskerOverview/TaskerJobsPage), cung ky thuat ghep bookingId -> taskId voi
+     * listMyEarnings() o tren (PaymentFacade chi tra bookingId tho, khong duoc goi nguoc len
+     * Booking/Task). Rong neu Tasker khong co khoan nao con PENDING/OVERDUE.
+     */
+    @Transactional(readOnly = true)
+    public List<MyPlatformFeeObligationResponse> listMyPlatformFeeObligations(UUID taskerId) {
+        List<PlatformFeeObligationSummary> obligations = paymentFacade.findUnpaidFeeObligations(taskerId);
+        if (obligations.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, UUID> taskIdByBookingId = new HashMap<>();
+        for (PlatformFeeObligationSummary o : obligations) {
+            bookingFacade.findById(o.bookingId()).ifPresent(b -> taskIdByBookingId.put(o.bookingId(), b.taskId()));
+        }
+        List<UUID> taskIds = taskIdByBookingId.values().stream().distinct().toList();
+        Map<UUID, String> titleByTaskId = taskRepository.findAllById(taskIds).stream()
+                .collect(Collectors.toMap(Task::getId, Task::getTitle));
+        return obligations.stream()
+                .map(o -> {
+                    UUID taskId = taskIdByBookingId.get(o.bookingId());
+                    return new MyPlatformFeeObligationResponse(o.bookingId(), taskId,
+                            taskId != null ? titleByTaskId.get(taskId) : null, o.amount(), o.status(), o.dueAt());
                 })
                 .toList();
     }
@@ -581,6 +670,41 @@ public class TaskApplicationService {
                 .map(summary -> summary.heldAmount()).orElse(0L);
         return new ConfirmApplicationResponse(toApplicationResponse(target), booking.id(), feeBase,
                 booking.paymentMethod(), escrowHeldAmount, platformFee, payoutEstimate, null);
+    }
+
+    /**
+     * Xin lai (hoac tao moi neu lan truoc PayOS loi) link thanh toan cho escrow dang PENDING cua
+     * application nay (Checkpoint 10, bu khoang trong "chua co endpoint xin lai link khi
+     * checkoutUrl null" - ConfirmApplicationResponse.checkoutUrl chi tra 1 LAN duy nhat luc vua
+     * confirm() xong, tai lai trang ThanhToanTamGiuPage.tsx sau do khong co cach nao lay lai).
+     * Uy quyen hoan toan cho BookingFacade.requestEscrowCheckoutLink() (da idempotent - da co
+     * checkoutUrl thi tra nguyen, khong tao link moi/khong goi PayOS them). KHONG @Transactional
+     * o day (goi PayOS ben trong, cam giu transaction DB mo trong luc goi API ben ngoai - cung
+     * quy tac voi confirm()/topUpExtraCost()). Nem TASK_NOT_FOUND neu posterId khong so huu task,
+     * APPLICATION_NOT_FOUND neu applicationId khong thuoc task nay.
+     */
+    public BookingSummary requestEscrowCheckoutLink(UUID posterId, UUID taskId, UUID applicationId) {
+        requireOwnedTask(posterId, taskId);
+        applicationRepository.findByIdAndTaskId(applicationId, taskId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_NOT_FOUND));
+        return bookingFacade.requestEscrowCheckoutLink(applicationId);
+    }
+
+    /**
+     * Tra nguoc bookingId -> taskId/applicationId (Checkpoint 10) - dung boi trang landing FE bat
+     * PayOS dieu huong ve sau khi thanh toan/huy (returnUrl/cancelUrl, xem Javadoc
+     * PaymentFacadeImpl) vi PayOS chi gui kem duoc bookingId, khong biet gi ve URL that cua
+     * TaskConnect. Nem BOOKING_NOT_FOUND neu bookingId khong ton tai, FORBIDDEN neu posterId
+     * khong phai chu booking nay (tranh 1 Poster do URL bookingId cua nguoi khac).
+     */
+    @Transactional(readOnly = true)
+    public BookingRedirectResponse resolveBookingRedirect(UUID posterId, UUID bookingId) {
+        BookingSummary booking = bookingFacade.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        if (!booking.posterId().equals(posterId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        return new BookingRedirectResponse(booking.taskId(), booking.applicationId());
     }
 
     /**
@@ -736,13 +860,64 @@ public class TaskApplicationService {
      * Tu 2026-10-07, BookingFacade cung da giai ngan THAT trong cung loi goi - gui them 1 SYSTEM
      * message cho Tasker bao so tien thuc su da vao vi (taskerNetAmount), cung nguyen tac voi
      * startBookingMoving() (goi tiep ChatFacade sau khi BookingFacade tra ve).
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - FEE_ONLY_ESCROW (luong "tra tien mat")
+     * KHONG co taskerNetAmount nao de bao (BookingFacade.confirmCompletion() tra ve null cho
+     * truong nay - KHONG duoc goi ChatSystemMessages.paymentReleased(long) truc tiep, se NPE luc
+     * tu-unbox Long null). Doc lai nghia vu nop phi nen tang vua tao qua PaymentFacade (Task ->
+     * Payment, da cho phep san) de bao dung so tien/han chot cho Tasker. Doc approvedExtraTotal
+     * qua TaskExtraCostService TRUOC khi goi BookingFacade - batch chi phi phat sinh song o module
+     * Task, Booking khong duoc doc nguoc (xem Javadoc BookingFacade.confirmCompletion()); so nay
+     * chi thuc su duoc dung ben trong cho nhanh FEE_ONLY_ESCROW, FULL_ESCROW bo qua.
      */
     @Transactional
     public BookingSummary confirmBookingCompletion(UUID applicationId, UUID actingPosterId) {
-        BookingSummary summary = bookingFacade.confirmCompletion(applicationId, actingPosterId);
-        chatFacade.postSystemMessageIfOpen(applicationId,
-                ChatSystemMessages.paymentReleased(summary.taskerNetAmount()));
+        long approvedExtraTotal = extraCostService.getApprovedExtraTotal(applicationId);
+        BookingSummary summary = bookingFacade.confirmCompletion(applicationId, actingPosterId, approvedExtraTotal);
+        if (summary.paymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
+            PlatformFeeObligationSummary obligation = bookingFacade.findByApplicationId(applicationId)
+                    .flatMap(booking -> paymentFacade.findFeeObligation(booking.id()))
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Application " + applicationId + " vua confirmCompletion() xong nhung khong tao duoc nghia vu phi nen tang."));
+            chatFacade.postSystemMessageIfOpen(applicationId,
+                    ChatSystemMessages.platformFeeObligationCreated(obligation.amount(), obligation.dueAt()));
+        } else {
+            chatFacade.postSystemMessageIfOpen(applicationId,
+                    ChatSystemMessages.paymentReleased(summary.taskerNetAmount()));
+        }
         return summary;
+    }
+
+    /**
+     * Tasker xem nghia vu nop phi nen tang (luong "tra tien mat", quyet dinh nguoi dung
+     * 2026-10-15) gan voi booking cua application nay - rong neu booking do la FULL_ESCROW (chua
+     * tung tao nghia vu nao) hoac chua den luc confirmCompletion() tao ra. Nem BOOKING_NOT_FOUND
+     * neu application chua tung co booking, FORBIDDEN neu actingTaskerId khong phai tasker cua
+     * booking nay.
+     */
+    @Transactional(readOnly = true)
+    public Optional<PlatformFeeObligationSummary> getPlatformFeeObligation(UUID applicationId, UUID actingTaskerId) {
+        BookingSummary booking = bookingFacade.findByApplicationId(applicationId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        if (!booking.taskerId().equals(actingTaskerId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        return paymentFacade.findFeeObligation(booking.id());
+    }
+
+    /**
+     * Tasker bam "Thanh toan" cho nghia vu phi nen tang - xin checkoutUrl PayOS, cung gate quyen
+     * voi getPlatformFeeObligation(). KHONG @Transactional - goi PayOS qua
+     * PaymentFacade.requestFeeObligationCheckoutLink().
+     */
+    public Optional<PlatformFeeObligationSummary> requestPlatformFeeObligationCheckoutLink(UUID applicationId,
+            UUID actingTaskerId) {
+        BookingSummary booking = bookingFacade.findByApplicationId(applicationId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        if (!booking.taskerId().equals(actingTaskerId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        return paymentFacade.requestFeeObligationCheckoutLink(booking.id());
     }
 
     /** Kiem tra task ton tai va thuoc ve dung Poster - gop 403/404 thanh TASK_NOT_FOUND, cung pattern voi TaskService.getTaskForOwner. */
@@ -761,6 +936,27 @@ public class TaskApplicationService {
                 poster != null ? poster.avatarUrl() : null, task.getCreatedAt());
     }
 
+    /**
+     * "hasBooking" dung nghia - BUG DA SUA (bao cao nguoi dung 2026-10-15): truoc day CHI kiem tra
+     * booking.isPresent(), nghia la ngay khi Poster bam "Chon nguoi nay" (TaskApplicationService.
+     * confirm() tao Booking PENDING_ESCROW DONG BO, truoc khi biet co thanh toan thanh cong hay
+     * khong - xem Javadoc confirm()), hasBooking da tra true ngay lap tuc: FE phia Tasker (dua
+     * hoan toan vao hasBooking de quyet dinh hien PostAssignmentFlow) nhay thang sang "Dang thuc
+     * hien" trong khi phia Poster van dung o "Ghep viec" (task.status con OPEN cho den khi webhook
+     * PayOS xac nhan, xem finalizeAfterEscrowHeld()) - 2 ben lech trang thai. Te hon: neu Poster
+     * thanh toan that bai (cancelAfterEscrowFailed() chi doi Booking.status -> CANCELLED, KHONG
+     * dong cham Task/TaskApplication), hasBooking kieu cu VAN LA true mai mai - Tasker ket vinh
+     * vien o PostAssignmentFlow voi 1 booking da chet, khong co duong nao roi lai duoc. Dinh nghia
+     * lai: CHI tinh la "co booking" khi booking THAT SU dang song (khac PENDING_ESCROW - chua
+     * thanh toan xong, va khac CANCELLED - da huy) - PENDING_ESCROW/CANCELLED coi nhu "chua duoc
+     * chon" tu goc nhin FE, dung dong bo voi task.status con OPEN trong ca 2 truong hop do.
+     */
+    private boolean isActiveBooking(Optional<BookingSummary> booking) {
+        return booking.map(BookingSummary::status)
+                .filter(status -> status != BookingStatus.PENDING_ESCROW && status != BookingStatus.CANCELLED)
+                .isPresent();
+    }
+
     private TaskApplicationResponse toApplicationResponse(TaskApplication application) {
         String taskerName = resolveDisplayName(application.getTaskerId());
         String taskerAvatarUrl = userFacade.findProfile(application.getTaskerId()).map(UserProfileSummary::avatarUrl)
@@ -771,7 +967,7 @@ public class TaskApplicationService {
                 taskerAvatarUrl, application.getProposedArrivalText(), application.getMessage(),
                 application.getStatus(), application.getInitiatedBy(), application.getExpiresAt(),
                 application.getCreatedAt(), application.getRespondedAt(), price.agreedAmount(), price.pendingAmount(),
-                price.pendingProposalProposedBy(), booking.isPresent(), booking.map(BookingSummary::status).orElse(null),
+                price.pendingProposalProposedBy(), isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
                 toEventResponses(application));
     }
 

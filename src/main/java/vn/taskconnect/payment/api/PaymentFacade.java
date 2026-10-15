@@ -6,6 +6,7 @@ import java.util.UUID;
 import vn.taskconnect.payment.api.dto.BankAccountSummary;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
+import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.payment.api.dto.WalletSummary;
 import vn.taskconnect.payment.api.dto.WalletTransactionSummary;
 import vn.taskconnect.payment.api.dto.WithdrawRequestSummary;
@@ -40,6 +41,15 @@ public interface PaymentFacade {
 
     /** Doc ban ghi tam giu theo bookingId, rong neu booking do chua tung duoc giu tien. */
     Optional<EscrowHoldSummary> findEscrowSummary(UUID bookingId);
+
+    /**
+     * Phien "Nap" chi phi phat sinh moi nhat cua booking nay (bat ke trang thai) da FAILED han
+     * chua - dung de Task module tu revert lazy batch APPROVED lien quan ve EXPIRED khi doc lai
+     * tong hop tien (xem TaskExtraCostService.buildSummary(), dong OPEN-QUESTIONS.md "Het han
+     * thanh toan chi phi phat sinh"). False neu chua tung "Nap" lan nao, hoac lan gan nhat con
+     * PENDING/da PAID (khong phai da het han).
+     */
+    boolean latestTopupExpired(UUID bookingId);
 
     /**
      * checkoutUrl cua phien topup chi phi phat sinh dang PENDING gan nhat cua booking nay, rong
@@ -118,20 +128,87 @@ public interface PaymentFacade {
     List<BankAccountSummary> listBankAccounts(UUID accountId);
 
     /**
-     * Tao 1 yeu cau rut tien va goi PayOS payout API that (Checkpoint 7). Giu cho (tru balance)
-     * NGAY trong 1 transaction DB truoc khi goi PayOS (cam goi API ben ngoai trong transaction
-     * dang mo) - goi PayOS that bai thi hoan lai ngay trong 1 transaction NGAN rieng va nem lai
-     * loi cho FE biet; goi thanh cong thi chuyen PROCESSING, cho
-     * PaymentWithdrawReconciliationJob xac nhan hoan tat sau (PayOS khong tra ve ket qua cuoi
-     * cung ngay trong response tao payout). idempotencyKey UNIQUE theo accountId - goi lai dung
-     * key (double-click/mat mang) tra ve NGUYEN ket qua lan dau, khong tru tien lan 2. Nem
-     * BusinessException(PAY-404-BANK_ACCOUNT_NOT_FOUND) neu bankAccountId khong ton tai hoac
-     * khong thuoc ve accountId nay, BusinessException(PAY-409-BANK_ACCOUNT_NOT_VERIFIED) neu tai
-     * khoan ngan hang do chua VERIFIED, BusinessException(PAY-402-INSUFFICIENT_BALANCE) neu
-     * balance hien tai khong du, BusinessException(PAY-503-PAYOS_UNAVAILABLE) neu goi PayOS loi.
+     * Tasker chu dong kich hoat lai 1 yeu cau chi trai da FAILED HAN (het nguong 6 lan tu dong
+     * cua PayoutRetryPolicy) - Checkpoint 9, thay the hoan toan {@code requestWithdrawal()} cu
+     * (Checkpoint 7, DA XOA - xem ghi chu breaking change trong docs/PROGRESS-PAYMENT-MODULE.md).
+     * KHAC BIET MAU CHOT: Tasker KHONG duoc tu chon so tien hay tai khoan ngan hang - luon dung
+     * DUNG amount/bankAccountId cua chinh withdrawRequestId do, tranh tro thanh "rut tien tu do
+     * theo y muon" (dinh nghia cot loi cua vi dien tu). Giu cho lai balance (tru lan 2) NGAY
+     * trong 1 transaction truoc khi goi PayOS (cam goi API ben ngoai trong transaction dang mo).
+     * Nem BusinessException(PAY-404-WITHDRAW_REQUEST_NOT_FOUND) neu withdrawRequestId khong ton
+     * tai hoac khong thuoc ve accountId nay, BusinessException(PAY-409-WITHDRAW_REQUEST_NOT_FAILED)
+     * neu yeu cau do khong con FAILED (dang PENDING/PROCESSING/da COMPLETED), BusinessException
+     * (PAY-402-INSUFFICIENT_BALANCE) neu balance hien tai khong du (khong nen xay ra - balance da
+     * hoan lai dung so nay luc FAILED han, tru khi balance bi tieu vao viec khac truoc do).
      */
-    WithdrawRequestSummary requestWithdrawal(UUID accountId, UUID bankAccountId, long amount, String idempotencyKey);
+    WithdrawRequestSummary retryFailedPayout(UUID accountId, UUID withdrawRequestId);
 
     /** Danh sach yeu cau rut tien cua 1 tai khoan, moi nhat truoc. */
     List<WithdrawRequestSummary> listWithdrawals(UUID accountId);
+
+    /**
+     * Co it nhat 1 tai khoan ngan hang VERIFIED khong (Checkpoint 8) - dung cho gate "Tasker
+     * phai lien ket tai khoan ngan hang dung ten KYC truoc khi duoc nhan viec", goi tu 3 noi:
+     * Task (TaskApplicationService.apply(), ung tuyen), Matching (TaskerInviteService.accept(),
+     * nhan loi moi truc tiep), Booking (BookingFacadeImpl.createFromApplication(), lop chan
+     * phong thu thu 2 ngay truoc khi tao booking that su - bat loi 2 noi tren neu co sai sot).
+     */
+    boolean hasVerifiedBankAccount(UUID accountId);
+
+    /**
+     * Tu dong chi tra NGAY cho Tasker qua PayOS payout sau khi {@link #release} da chuyen hold
+     * sang RELEASED (Checkpoint 8 - thay mo hinh "Tasker tu rut tien luc nao thich" bang "he
+     * thong tu tra ngay khi Poster xac nhan hoan tat", de khong bao gio ton tai so du Tasker tu
+     * quyet dinh giu/rut - tranh bi xem la vi dien tu). Goi SAU khi release() da commit (controller
+     * goi 2 buoc lien tiep, KHONG cung 1 transaction - cam goi API ben ngoai trong transaction
+     * dang mo, cung ly do voi holdInitial/requestCheckoutLink). Idempotent theo bookingId - goi
+     * lai tra ve dung trang thai hien tai, khong goi PayOS/tao yeu cau lan 2. Nem
+     * IllegalStateException neu release() chua tung duoc goi cho bookingId nay (bat bien he
+     * thong).
+     *
+     * <p>Addendum (Checkpoint 9, quyet dinh nguoi dung ve lich retry cu the) - lan goi PayOS DAU
+     * TIEN that bai (vd PayOS tam thoi khong kha dung) KHONG con nem BusinessException(PAY-503-
+     * PAYOS_UNAVAILABLE) ngay nhu truoc nua: balance van GIU NGUYEN (chua hoan lai, dang "trong
+     * qua trinh thu lai"), chuyen sang cho {@code PaymentPayoutRetryJob} tu dong thu lai theo
+     * {@code PayoutRetryPolicy} (1/5/15/30/60 phut, toi da 6 lan ke ca lan nay). Chi khi het ca
+     * 6 lan van loi moi thuc su hoan lai balance va chuyen FAILED han (Tasker tu kich hoat lai
+     * qua {@link #retryFailedPayout}) - method nay vi vay KHONG CON nem BusinessException nao o
+     * nhanh loi PayOS, chi tra ve WithdrawRequestSummary voi status PENDING + nextRetryAt.
+     */
+    WithdrawRequestSummary payoutReleasedEarnings(UUID bookingId);
+
+    /**
+     * Tao nghia vu nop phi nen tang cho 1 booking tra tien mat (PaymentMethod.FEE_ONLY_ESCROW,
+     * quyet dinh nguoi dung 2026-10-15) - goi DUY NHAT tu BookingFacadeImpl.confirmCompletion()
+     * ngay sau khi Poster "Xac nhan hoan tat", CUNG transaction (khong goi PayOS o day, xem
+     * requestFeeObligationCheckoutLink). An toan goi lai (idempotent) - da co nghia vu cho
+     * bookingId nay thi tra ve nguyen, khong tao them (UNIQUE(booking_id)). dueAt = luc tao + 3
+     * ngay, co dinh.
+     */
+    PlatformFeeObligationSummary createFeeObligation(UUID bookingId, UUID taskerId, long amount);
+
+    /**
+     * Buoc 2 cua nop phi nen tang - goi PayOsClient.createPaymentLink() NGOAI transaction roi gan
+     * checkoutUrl vao ban ghi da co (transaction RIENG, ngan). An toan goi lai nhieu lan - da co
+     * checkoutUrl thi tra ve nguyen. Rong neu bookingId chua tung co nghia vu nao (vd booking nay
+     * la FULL_ESCROW). Nem BusinessException(PAY-503-PAYOS_UNAVAILABLE) neu goi PayOS that bai.
+     */
+    Optional<PlatformFeeObligationSummary> requestFeeObligationCheckoutLink(UUID bookingId);
+
+    /** Nghia vu nop phi nen tang cua 1 booking, rong neu booking do khong tra tien mat (khong tung tao nghia vu nao). */
+    Optional<PlatformFeeObligationSummary> findFeeObligation(UUID bookingId);
+
+    /**
+     * Danh sach nghia vu phi nen tang CHUA tra (PENDING/OVERDUE) cua 1 Tasker, han gan nhat truoc -
+     * dung cho banner nhac no o FE (TaskerOverview/TaskerJobsPage, quyet dinh nguoi dung
+     * 2026-10-15) de Tasker thay ngay ca khi khong mo dung trang chi tiet cong viec lien quan.
+     */
+    List<PlatformFeeObligationSummary> findUnpaidFeeObligations(UUID taskerId);
+
+    /**
+     * Tasker nay co nghia vu phi nen tang nao dang OVERDUE khong - dung cho gate
+     * TaskApplicationService.apply() chan ung tuyen viec moi cho den khi tra xong (quyet dinh
+     * nguoi dung 2026-10-15).
+     */
+    boolean hasOverdueFeeObligation(UUID taskerId);
 }

@@ -23,6 +23,7 @@ import vn.taskconnect.matching.dto.response.MyInviteResponse;
 import vn.taskconnect.matching.dto.response.TaskerInviteResponse;
 import vn.taskconnect.matching.entity.TaskerInvite;
 import vn.taskconnect.matching.repository.TaskerInviteRepository;
+import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.task.api.TaskFacade;
 import vn.taskconnect.task.api.TaskStatus;
 import vn.taskconnect.task.api.dto.TaskSummary;
@@ -52,18 +53,20 @@ public class TaskerInviteService {
     private final AiSuggestionService aiSuggestionService;
     private final ChatFacade chatFacade;
     private final BookingFacade bookingFacade;
+    private final PaymentFacade paymentFacade;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public TaskerInviteService(TaskerInviteRepository inviteRepository, TaskFacade taskFacade, UserFacade userFacade,
             AiSuggestionService aiSuggestionService, ChatFacade chatFacade, BookingFacade bookingFacade,
-            ApplicationEventPublisher eventPublisher, Clock clock) {
+            PaymentFacade paymentFacade, ApplicationEventPublisher eventPublisher, Clock clock) {
         this.inviteRepository = inviteRepository;
         this.taskFacade = taskFacade;
         this.userFacade = userFacade;
         this.aiSuggestionService = aiSuggestionService;
         this.chatFacade = chatFacade;
         this.bookingFacade = bookingFacade;
+        this.paymentFacade = paymentFacade;
         this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
@@ -118,9 +121,16 @@ public class TaskerInviteService {
      * TaskApplicationService.confirm() - booking chi PENDING_ESCROW, cho webhook PayOS xac nhan).
      * Controller goi tiep BookingFacade.requestEscrowCheckoutLink() ngay sau method nay de lay
      * checkoutUrl, cung pattern voi TaskApplicationController.confirm().
+     *
+     * <p>Addendum (Checkpoint 8, quyet dinh nguoi dung) - cung gate voi TaskApplicationService.apply():
+     * Tasker PHAI co tai khoan ngan hang VERIFIED truoc khi nhan loi moi, de he thong tu dong chi
+     * tra NGAY khi viec hoan tat (khong con mo hinh Tasker tu rut tien luc nao thich).
      */
     @Transactional
     public TaskerInviteResponse accept(UUID taskerId, UUID taskId, UUID inviteId) {
+        if (!paymentFacade.hasVerifiedBankAccount(taskerId)) {
+            throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED_FOR_INVITE);
+        }
         TaskerInvite invite = requireOwnedPendingInvite(taskerId, taskId, inviteId);
         TaskSummary task = taskFacade.findTask(taskId).orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
         if (task.budgetAmount() == null) {

@@ -208,13 +208,17 @@ public enum ErrorCode {
             "Chỉ có thể đăng chi phí phát sinh khi công việc đã được giao."),
     EXTRA_COST_NOT_ALLOWED_FOR_PAYMENT_METHOD("TSK-409-EXTRA_COST_NOT_ALLOWED_FOR_PAYMENT_METHOD",
             HttpStatus.CONFLICT,
-            "Công việc này không giữ toàn bộ tiền qua hệ thống nên không dùng được chi phí phát sinh."),
+            "Công việc này trả tiền mặt nên không cần nạp qua hệ thống - chi phí phát sinh đã cộng thẳng vào tổng tiền mặt."),
     EXTRA_COST_BATCH_PENDING("TSK-409-EXTRA_COST_BATCH_PENDING", HttpStatus.CONFLICT,
             "Đang có một khoản chi phí phát sinh chờ xử lý, cần giải quyết xong trước khi đăng thêm."),
     EXTRA_COST_BATCH_NOT_FOUND("TSK-404-EXTRA_COST_BATCH_NOT_FOUND", HttpStatus.NOT_FOUND,
             "Không tìm thấy khoản chi phí phát sinh này."),
     EXTRA_COST_BATCH_NOT_PENDING("TSK-409-EXTRA_COST_BATCH_NOT_PENDING", HttpStatus.CONFLICT,
             "Khoản chi phí phát sinh này đã được xử lý."),
+    BANK_ACCOUNT_NOT_VERIFIED_FOR_APPLY("TSK-409-BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
+            "Bạn cần liên kết tài khoản ngân hàng đã xác minh trước khi ứng tuyển công việc."),
+    PLATFORM_FEE_OVERDUE("TSK-409-PLATFORM_FEE_OVERDUE", HttpStatus.CONFLICT,
+            "Bạn còn một khoản phí nền tảng quá hạn chưa nộp. Hãy thanh toán khoản đó trước khi ứng tuyển việc mới."),
 
     // --- MATCH ---
     NO_TASKER_FOUND("MATCH-404-NO_TASKER_FOUND", HttpStatus.NOT_FOUND,
@@ -227,6 +231,8 @@ public enum ErrorCode {
             "Lời mời này đã được xử lý."),
     CANNOT_INVITE_SELF("MATCH-403-CANNOT_INVITE_SELF", HttpStatus.FORBIDDEN,
             "Không thể mời chính bạn làm công việc do bạn đăng."),
+    BANK_ACCOUNT_NOT_VERIFIED_FOR_INVITE("MATCH-409-BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
+            "Bạn cần liên kết tài khoản ngân hàng đã xác minh trước khi nhận lời mời làm việc."),
 
     // --- AI ---
     // Khong phai loi cung chan response - AiFacade khong bao gio nem exception (xem Javadoc
@@ -251,6 +257,8 @@ public enum ErrorCode {
             "Bước di chuyển không đúng thứ tự, vui lòng tải lại trang."),
     ESCROW_PAYMENT_IN_PROGRESS("BKG-409-ESCROW_PAYMENT_IN_PROGRESS", HttpStatus.CONFLICT,
             "Công việc này đang chờ một ứng viên khác thanh toán, vui lòng thử lại sau."),
+    BANK_ACCOUNT_NOT_VERIFIED_FOR_BOOKING("BKG-409-BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
+            "Tasker này chưa liên kết tài khoản ngân hàng đã xác minh, không thể tạo booking."),
 
     // --- RVW ---
     TASK_NOT_COMPLETED("RVW-409-TASK_NOT_COMPLETED", HttpStatus.CONFLICT,
@@ -281,6 +289,10 @@ public enum ErrorCode {
             "Không tìm thấy tài khoản ngân hàng này."),
     BANK_ACCOUNT_NOT_VERIFIED("PAY-409-BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
             "Tài khoản ngân hàng này chưa được xác minh, không thể dùng để rút tiền."),
+    WITHDRAW_REQUEST_NOT_FOUND("PAY-404-WITHDRAW_REQUEST_NOT_FOUND", HttpStatus.NOT_FOUND,
+            "Không tìm thấy yêu cầu chi trả này."),
+    WITHDRAW_REQUEST_NOT_FAILED("PAY-409-WITHDRAW_REQUEST_NOT_FAILED", HttpStatus.CONFLICT,
+            "Chỉ có thể thử lại một yêu cầu chi trả đã thất bại."),
 
     // --- CHT ---
     FORBIDDEN_CHANNEL("CHT-403-FORBIDDEN_CHANNEL", HttpStatus.FORBIDDEN,

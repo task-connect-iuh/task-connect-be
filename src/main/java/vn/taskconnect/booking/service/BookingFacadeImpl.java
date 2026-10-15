@@ -20,6 +20,7 @@ import vn.taskconnect.booking.infrastructure.BookingRealtimePublisher;
 import vn.taskconnect.booking.repository.BookingRepository;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
@@ -77,19 +78,33 @@ class BookingFacadeImpl implements BookingFacade {
     }
 
     /**
+     * Doc booking theo chinh id cua no (Checkpoint 11, quyet dinh nguoi dung cho phep Task ghep
+     * ten viec vao so thu nhap Tasker) - dung de Task tu bookingId (suy tu idempotencyKey cua
+     * PaymentWithdrawRequest, xem PaymentFacadeImpl.parseBookingId()) tra ra taskId, roi Task tu
+     * tra ten viec bang chinh TaskRepository cua no (khong goi nguoc qua Payment - Payment chi
+     * tra bookingId tho, khong duoc biet gi ve Task/Booking).
+     */
+    @Override
+    public Optional<BookingSummary> findById(UUID bookingId) {
+        return bookingRepository.findById(bookingId).map(this::toSummary);
+    }
+
+    /**
      * Tao booking-lite moi - UNIQUE(application_id) o V31 tu chan tao trung neu bi goi lai
      * nham cho cung 1 application. Khong goi nguoc lai Task/Chat o day (tranh circular bean
      * dependency da gap va sua o Round B3, xem docs/PROGRESS-CHAT-MODULE.md) - moi thong tin
-     * can thiet do TaskApplicationService truyen vao san. Tu 2026-10-02: tinh holdAmount theo
-     * paymentMethod (FULL_ESCROW giu nguyen feeBaseAmount, FEE_ONLY_ESCROW chi giu 8% phi nen
-     * tang - lam tron XUONG, cung quy tac voi TaskApplicationService.computePlatformFee) roi goi
-     * PaymentFacade.holdInitial() giu tien that - neu buoc giu tien loi, @Transactional rollback
-     * ca Booking (GUARDRAIL 2 CLAUDE.md). Booking duoc save() (enqueue insert) TRUOC khi goi
-     * holdInitial() - PaymentEscrowHold.bookingId la cot UUID thuong, KHONG phai quan he JPA
-     * (@ManyToOne) toi Booking, nen Hibernate khong biet thu tu FK phu thuoc va flush insert theo
-     * dung thu tu duoc enqueue; neu holdInitial() enqueue truoc, flush se insert payment_escrow_holds
-     * truoc booking_bookings va vi pham FK (da gap khi auto-flush boi 1 SELECT sau do trong cung
-     * transaction, xem BookingFacadeImpl.getEscrowBreakdown()).
+     * can thiet do TaskApplicationService truyen vao san.
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - FEE_ONLY_ESCROW tach han khoi FULL_ESCROW
+     * tu day, khong con "giu truoc 8% qua PayOS" nhu cu: day la luong "tra tien mat" THAT SU,
+     * booking tao THANG CONFIRMED (Booking.createConfirmedForCashPayment()), KHONG goi
+     * paymentFacade.holdInitial() - NGOAI LE CO CHU DICH cua GUARDRAIL 2 CLAUDE.md, CHI danh cho
+     * payment method nay (xem Javadoc Booking.createConfirmedForCashPayment()). Khong can gate
+     * hasVerifiedBankAccount o day nua cho nhanh nay - khong co giai ngan/payout tu dong nao xay
+     * ra cho booking tien mat (xem confirmCompletion()/payoutReleasedEarnings() ben duoi), tai
+     * khoan ngan hang khong lien quan. FULL_ESCROW giu nguyen hanh vi cu: giu truoc toan bo
+     * feeBaseAmount qua PayOS, booking bat dau PENDING_ESCROW cho den khi webhook xac nhan
+     * (GUARDRAIL 2 thoa man binh thuong).
      */
     @Override
     @Transactional
@@ -105,7 +120,25 @@ class BookingFacadeImpl implements BookingFacade {
         }
         Instant now = clock.instant();
         UUID bookingId = UUID.randomUUID();
-        long holdAmount = computeHoldAmount(feeBaseAmount, paymentMethod);
+        if (paymentMethod == PaymentMethod.FEE_ONLY_ESCROW) {
+            Booking cashBooking = Booking.createConfirmedForCashPayment(bookingId, applicationId, taskId, posterId,
+                    taskerId, feeBaseAmount, initialScheduledAt, now);
+            try {
+                bookingRepository.saveAndFlush(cashBooking);
+            } catch (DataIntegrityViolationException e) {
+                throw new BusinessException(ErrorCode.ESCROW_PAYMENT_IN_PROGRESS);
+            }
+            return toSummary(cashBooking);
+        }
+        // Lop chan phong thu thu 2 (Checkpoint 8, quyet dinh nguoi dung) - Task/Matching da chan
+        // o ung tuyen/nhan loi moi roi, nhung van kiem tra lai o day truoc khi tao booking that su,
+        // phong truong hop logic goi tu noi khac sau nay quen chan. Tasker PHAI co san tai khoan
+        // ngan hang VERIFIED tu luc nay, de release() sau co the tu dong chi tra ngay (khong con
+        // mo hinh "giu tien cho Tasker tu rut luc nao thich" - tranh bi xem la vi dien tu). CHI
+        // ap dung cho FULL_ESCROW - nhanh FEE_ONLY_ESCROW o tren khong bao gio tu dong payout.
+        if (!paymentFacade.hasVerifiedBankAccount(taskerId)) {
+            throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED_FOR_BOOKING);
+        }
         Booking booking = Booking.createFromApplication(bookingId, applicationId, taskId, posterId, taskerId,
                 feeBaseAmount, paymentMethod, initialScheduledAt, now);
         try {
@@ -116,18 +149,28 @@ class BookingFacadeImpl implements BookingFacade {
         } catch (DataIntegrityViolationException e) {
             throw new BusinessException(ErrorCode.ESCROW_PAYMENT_IN_PROGRESS);
         }
-        paymentFacade.holdInitial(bookingId, posterId, taskerId, holdAmount);
+        paymentFacade.holdInitial(bookingId, posterId, taskerId, feeBaseAmount);
         return toSummary(booking);
     }
 
     /**
-     * Buoc 2 (moi) cua UC11 - xem Javadoc BookingFacade.requestEscrowCheckoutLink(). Goi
-     * PaymentFacade.requestCheckoutLink() NGOAI transaction nay that ra KHONG dung - method nay
-     * van @Transactional vi chinh no khong ghi gi ca (paymentFacade.requestCheckoutLink() tu lo
-     * viec tach transaction rieng cho buoc goi PayOS, xem Javadoc PaymentFacadeImpl).
+     * Buoc 2 (moi) cua UC11 - xem Javadoc BookingFacade.requestEscrowCheckoutLink(). BUG DA SUA
+     * (Checkpoint 10, phat hien qua test tay PayOS that) - truoc day method nay danh dau
+     * {@code @Transactional(readOnly = true)} voi gia dinh SAI la "khong sao vi chinh no khong
+     * ghi gi ca". Thuc te: paymentFacade.requestCheckoutLink() goi PayOS thanh cong roi dung
+     * TransactionTemplate() rieng de ghi payosOrderCode/checkoutUrl - nhung TransactionTemplate
+     * mac dinh PROPAGATION_REQUIRED se THAM GIA transaction readOnly=true dang mo o day thay vi
+     * tu mo transaction moi, khien Hibernate bo qua flush (session readOnly khong ghi duoc),
+     * ban ghi PENDING vinh vien khong bao gio luu duoc payosOrderCode/checkoutUrl that su (chi
+     * dung duoc trong response HTTP 1 lan luc do, FE/Poster thay link that su hoat dong binh
+     * thuong nen khong phat hien ra). He qua: webhook PayOS gui ve dung orderCode nhung
+     * tra cuu theo payos_order_code trong DB khong khop ban ghi nao (vi la NULL), bi bo qua im
+     * lang - escrow khong bao gio chuyen PENDING -> HELD du Poster da thanh toan that. KHONG con
+     * @Transactional nua - dung voi moi method khac trong class nay gui PayOS (vd confirmEscrowHeld
+     * khong lien quan, nhung requestEscrowCheckoutLink phai giong requestCheckoutLink/
+     * requestTopupCheckoutLink ben PaymentFacadeImpl, deu KHONG @Transactional).
      */
     @Override
-    @Transactional(readOnly = true)
     public BookingSummary requestEscrowCheckoutLink(UUID applicationId) {
         Booking booking = requireBooking(applicationId);
         EscrowHoldSummary hold = paymentFacade.requestCheckoutLink(booking.getId());
@@ -156,20 +199,33 @@ class BookingFacadeImpl implements BookingFacade {
 
     /**
      * Ghep feeBaseAmount/paymentMethod cua Booking voi heldAmount/status that cua Payment - rong
-     * neu application chua tung co booking. Khong nen xay ra truong hop co booking ma khong co
+     * neu application chua tung co booking. Khong nen xay ra truong hop FULL_ESCROW ma khong co
      * escrow hold (holdInitial() luon goi truoc khi Booking duoc luu, xem createFromApplication)
-     * nen escrow hold thieu la loi bat bien he thong (IllegalStateException).
+     * nen escrow hold thieu la loi bat bien he thong (IllegalStateException) CHO RIENG nhanh nay.
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - FEE_ONLY_ESCROW (luong "tra tien mat")
+     * KHONG BAO GIO co escrow hold (createFromApplication() khong con goi holdInitial() cho
+     * payment method nay) - day la binh thuong, KHONG phai loi bat bien, tra heldAmount=0/
+     * status=PENDING (dung nghia "chua giu gi ca") thay vi nem IllegalStateException. Goi
+     * nay dung cho ca TaskExtraCostService.requireFullEscrow()/buildSummary() - PHAI khong
+     * nem loi cho FEE_ONLY_ESCROW de 2 noi do con doc duoc paymentMethod va tu chan tinh nang
+     * chi phi phat sinh dung cach, thay vi crash 500 truoc khi kip tu choi.
      */
     @Override
     @Transactional(readOnly = true)
     public Optional<BookingEscrowSummary> getEscrowBreakdown(UUID applicationId) {
         return bookingRepository.findByApplicationId(applicationId).map(booking -> {
+            if (booking.getPaymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
+                return new BookingEscrowSummary(booking.getId(), booking.getFeeBaseAmount(),
+                        booking.getPaymentMethod(), 0L, EscrowHoldStatus.PENDING, null, false);
+            }
             EscrowHoldSummary hold = paymentFacade.findEscrowSummary(booking.getId())
                     .orElseThrow(() -> new IllegalStateException(
                             "Booking " + booking.getId() + " chưa từng được giữ tiền."));
             String pendingTopupCheckoutUrl = paymentFacade.findPendingTopupCheckoutUrl(booking.getId()).orElse(null);
+            boolean latestTopupExpired = paymentFacade.latestTopupExpired(booking.getId());
             return new BookingEscrowSummary(booking.getId(), booking.getFeeBaseAmount(), booking.getPaymentMethod(),
-                    hold.heldAmount(), hold.status(), pendingTopupCheckoutUrl);
+                    hold.heldAmount(), hold.status(), pendingTopupCheckoutUrl, latestTopupExpired);
         });
     }
 
@@ -183,7 +239,7 @@ class BookingFacadeImpl implements BookingFacade {
                 .orElseThrow(() -> new IllegalStateException(
                         "Booking " + booking.getId() + " chưa từng được giữ tiền."));
         return new BookingEscrowSummary(booking.getId(), booking.getFeeBaseAmount(), booking.getPaymentMethod(),
-                hold.heldAmount(), hold.status(), topup.map(EscrowTopupSummary::checkoutUrl).orElse(null));
+                hold.heldAmount(), hold.status(), topup.map(EscrowTopupSummary::checkoutUrl).orElse(null), false);
     }
 
     /** Buoc 2 cua "Nap" chi phi phat sinh - xem Javadoc BookingFacade.requestTopupCheckoutLink(), uy quyen cho PaymentFacade. KHONG @Transactional - goi PayOS. */
@@ -191,20 +247,6 @@ class BookingFacadeImpl implements BookingFacade {
     public void requestTopupCheckoutLink(UUID applicationId) {
         Booking booking = requireBooking(applicationId);
         paymentFacade.requestTopupCheckoutLink(booking.getId());
-    }
-
-    /**
-     * So tien phai giu that luc tao booking, theo phuong thuc thanh toan da chon (quyet dinh
-     * nguoi dung 2026-10-02): FULL_ESCROW giu nguyen fee_base; FEE_ONLY_ESCROW chi giu phi nen
-     * tang (fee_base x ty le, lam tron XUONG ve dong nguyen - cung quy tac lam tron voi
-     * TaskApplicationService.computePlatformFee(), phan du thuoc ve Tasker).
-     */
-    private long computeHoldAmount(long feeBaseAmount, PaymentMethod paymentMethod) {
-        if (paymentMethod == PaymentMethod.FULL_ESCROW) {
-            return feeBaseAmount;
-        }
-        BigDecimal feeRate = adminFacade.getPlatformFeeRate();
-        return BigDecimal.valueOf(feeBaseAmount).multiply(feeRate).setScale(0, RoundingMode.DOWN).longValueExact();
     }
 
     /**
@@ -340,18 +382,25 @@ class BookingFacadeImpl implements BookingFacade {
      * Poster xac nhan hoan tat - xem Javadoc BookingFacade.confirmCompletion(). Goi
      * taskFacade.completeTask() NGAY SAU khi booking chuyen COMPLETED, trong cung transaction -
      * khong duoc de Booking COMPLETED ma Task con ASSIGNED (GUARDRAIL 2 CLAUDE.md). Tu
-     * 2026-10-07 (quyet dinh nguoi dung) giai ngan THAT ngay trong cung transaction: tinh phi
-     * nen tang tren SO TIEN DANG GIU THAT (paymentFacade.findEscrowSummary().heldAmount(), KHONG
-     * phai feeBaseAmount - 2 so nay khac nhau neu co chi phi phat sinh da duyet), lam tron
-     * XUONG ve dong nguyen (cung quy tac voi computeHoldAmount()/TaskApplicationService.
-     * computePlatformFee()), phan con lai cong het vao vi Tasker qua paymentFacade.release().
-     * Dot nay KHONG tao vi/but toan rieng cho phan phi nen tang - chi tru ra khoi so cong vao
-     * vi Tasker, chua co noi "nhan" khoan phi do (gioi han pham vi hop ly cho mo phong giai
-     * ngan, xem docs/PROGRESS-BOOKING-MODULE.md).
+     * 2026-10-07 (quyet dinh nguoi dung) giai ngan THAT ngay trong cung transaction cho FULL_ESCROW:
+     * tinh phi nen tang tren SO TIEN DANG GIU THAT (paymentFacade.findEscrowSummary().heldAmount(),
+     * KHONG phai feeBaseAmount - 2 so nay khac nhau neu co chi phi phat sinh da duyet), lam tron
+     * XUONG ve dong nguyen, phan con lai cong het vao vi Tasker qua paymentFacade.release().
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - FEE_ONLY_ESCROW (luong "tra tien mat") RE
+     * NHANH HOAN TOAN KHAC o day: khong co escrow hold nao de doc/giai ngan (booking tao thang
+     * CONFIRMED, khong qua holdInitial() - xem createFromApplication()), nen KHONG goi
+     * paymentFacade.findEscrowSummary()/release() - thay vao do tao 1 nghia vu nop phi nen tang
+     * (paymentFacade.createFeeObligation()) = (feeBaseAmount + approvedExtraTotal) x ty le phi,
+     * lam tron XUONG, Tasker tu thanh toan khoan nay SAU, ngoai pham vi method nay (xem
+     * TaskApplicationService, endpoint rieng cho Tasker xin checkoutUrl). taskerNetAmount tra ve
+     * null - khong co gi duoc giai ngan ngay luc nay. approvedExtraTotal (tham so moi, xem Javadoc
+     * BookingFacade.confirmCompletion()) chi dung o nhanh nay - FULL_ESCROW bo qua, da co
+     * heldAmount THAT gom san phan phat sinh.
      */
     @Override
     @Transactional
-    public BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId) {
+    public BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId, long approvedExtraTotal) {
         Booking booking = requireBooking(applicationId);
         if (!booking.getPosterId().equals(actingPosterId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
@@ -363,6 +412,15 @@ class BookingFacadeImpl implements BookingFacade {
         booking.confirmCompletion(now);
         taskFacade.completeTask(booking.getTaskId());
 
+        if (booking.getPaymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
+            long cashTotal = booking.getFeeBaseAmount() + approvedExtraTotal;
+            long obligationAmount = BigDecimal.valueOf(cashTotal)
+                    .multiply(adminFacade.getPlatformFeeRate()).setScale(0, RoundingMode.DOWN).longValueExact();
+            paymentFacade.createFeeObligation(booking.getId(), booking.getTaskerId(), obligationAmount);
+            realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+            return toSummary(booking, obligationAmount, null);
+        }
+
         long heldAmount = paymentFacade.findEscrowSummary(booking.getId())
                 .orElseThrow(() -> new IllegalStateException("Booking " + booking.getId() + " chưa từng được giữ tiền."))
                 .heldAmount();
@@ -373,6 +431,24 @@ class BookingFacadeImpl implements BookingFacade {
         realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
 
         return toSummary(booking, platformFee, taskerNetAmount);
+    }
+
+    /**
+     * Buoc 2 cua "Xac nhan hoan tat" (Checkpoint 8) - xem Javadoc BookingFacade.payoutReleasedEarnings().
+     * KHONG @Transactional - goi PayOS. Addendum (2026-10-15) - KHONG lam gi (return som) neu
+     * booking la FEE_ONLY_ESCROW (luong tien mat): confirmCompletion() o tren khong bao gio goi
+     * paymentFacade.release() cho payment method nay, nen goi payoutReleasedEarnings() se nem
+     * IllegalStateException ("release() chua tung duoc goi") - loi ky thuat, KHONG phai
+     * BusinessException, se KHONG bi bat boi try/catch o TaskApplicationController, lam hong
+     * response "da xac nhan hoan tat" von da thanh cong that su.
+     */
+    @Override
+    public void payoutReleasedEarnings(UUID applicationId) {
+        Booking booking = requireBooking(applicationId);
+        if (booking.getPaymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
+            return;
+        }
+        paymentFacade.payoutReleasedEarnings(booking.getId());
     }
 
     /** Booking phai ton tai cho application nay - BOOKING_NOT_FOUND neu UC11 chua tung chon ung vien nay. */

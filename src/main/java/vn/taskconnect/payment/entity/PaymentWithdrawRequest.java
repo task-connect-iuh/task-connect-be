@@ -14,9 +14,17 @@ import vn.taskconnect.payment.api.WithdrawRequestStatus;
 
 /**
  * Mot yeu cau rut tien Tasker qua PayOS payout API (payment_withdraw_requests) - xem V67. Noi
- * logic goi PayOS tu Checkpoint 7 (PaymentFacadeImpl.requestWithdrawal(),
- * PaymentWithdrawReconciliationJob). idempotencyKey UNIQUE theo accountId - client goi lai cung
- * key (mat mang/timeout) phai tra ve ket qua cua lan dau, khong tao yeu cau moi.
+ * logic goi PayOS tu Checkpoint 7 (PaymentFacadeImpl.payoutReleasedEarnings(),
+ * PaymentWithdrawReconciliationJob). idempotencyKey UNIQUE theo accountId - goi lai dung key
+ * (mat mang/timeout) phai tra ve ket qua cua lan dau, khong tao yeu cau moi.
+ *
+ * <p>Checkpoint 9 (quyet dinh nguoi dung) - them retryCount/nextRetryAt de PaymentPayoutRetryJob
+ * tu dong thu lai payout PayOS loi theo lich co dinh (xem PayoutRetryPolicy), KHONG hoan lai
+ * balance ngay lan dau loi (van PENDING trong luc dang thu lai) - chi hoan lai that su khi het
+ * nguong so lan thu (markFailed()). Sau khi FAILED, Tasker co the chu dong kich hoat lai qua
+ * {@link #reopenForRetry} (PaymentFacade.retryFailedPayout(), KHONG the tu chon so tien/tai
+ * khoan khac - luon dung so tien/tai khoan cua chinh yeu cau nay, tranh tro thanh "rut tien tu do"
+ * gan voi dinh nghia vi dien tu).
  */
 @Entity
 @Table(name = "payment_withdraw_requests")
@@ -49,6 +57,12 @@ public class PaymentWithdrawRequest {
     @Column(name = "payos_payout_id", length = 100)
     private String payosPayoutId;
 
+    @Column(name = "retry_count", nullable = false)
+    private int retryCount;
+
+    @Column(name = "next_retry_at")
+    private Instant nextRetryAt;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private WithdrawRequestStatus status;
@@ -77,13 +91,15 @@ public class PaymentWithdrawRequest {
         request.amount = amount;
         request.idempotencyKey = idempotencyKey;
         request.status = WithdrawRequestStatus.PENDING;
+        request.retryCount = 0;
         request.createdAt = now;
         return request;
     }
 
     /**
      * Goi PayOS thanh cong - PENDING -> PROCESSING, gan payosPayoutId de doi soat sau (xem
-     * PaymentWithdrawReconciliationJob). Nem IllegalStateException neu khong dang PENDING.
+     * PaymentWithdrawReconciliationJob). Xoa lich retry (khong con can). Nem
+     * IllegalStateException neu khong dang PENDING.
      */
     public void markProcessing(String payosPayoutId, Instant now) {
         if (status != WithdrawRequestStatus.PENDING) {
@@ -91,6 +107,7 @@ public class PaymentWithdrawRequest {
         }
         this.status = WithdrawRequestStatus.PROCESSING;
         this.payosPayoutId = payosPayoutId;
+        this.nextRetryAt = null;
     }
 
     /** PayOS xac nhan payout da hoan tat - PROCESSING -> COMPLETED. Nem IllegalStateException neu khong dang PROCESSING. */
@@ -103,13 +120,50 @@ public class PaymentWithdrawRequest {
     }
 
     /**
-     * That bai - tu PENDING (goi PayOS loi ngay) hoac PROCESSING (doi soat xac nhan payout bi
-     * tu choi/huy) deu chuyen sang FAILED, ghi lai ly do.
+     * That bai HAN - tu PENDING (het nguong so lan thu, xem PayoutRetryPolicy) hoac PROCESSING
+     * (doi soat xac nhan payout bi tu choi/huy) deu chuyen sang FAILED, ghi lai ly do, xoa lich
+     * retry. Day la diem balance THAT SU duoc hoan lai (goi boi PaymentFacadeImpl/
+     * PaymentPayoutRetryJob truoc khi goi method nay) - cac lan thu lai that bai TRUOC do (con
+     * duoi nguong) KHONG goi method nay, chi goi scheduleRetry().
      */
     public void markFailed(String failureReason, Instant now) {
         this.status = WithdrawRequestStatus.FAILED;
         this.failureReason = failureReason;
+        this.nextRetryAt = null;
         this.completedAt = now;
+    }
+
+    /**
+     * Ghi nhan 1 lan thu payout PayOS that bai nhung VAN con duoi nguong so lan thu - KHONG doi
+     * status (van PENDING, balance KHONG hoan lai, dang "trong qua trinh thu lai"). Nem
+     * IllegalStateException neu khong dang PENDING.
+     */
+    public void scheduleRetry(String failureReason, int retryCount, Instant nextRetryAt) {
+        if (status != WithdrawRequestStatus.PENDING) {
+            throw new IllegalStateException("Yeu cau rut tien " + id + " khong o trang thai PENDING.");
+        }
+        this.failureReason = failureReason;
+        this.retryCount = retryCount;
+        this.nextRetryAt = nextRetryAt;
+    }
+
+    /**
+     * Tasker chu dong kich hoat lai 1 yeu cau da FAILED han (het nguong tu dong) - FAILED ->
+     * PENDING, reset retryCount/nextRetryAt de bat dau 1 chu ky thu moi, giu NGUYEN amount/
+     * bankAccountId cua chinh yeu cau nay (KHONG cho chon lai - xem Javadoc class). Caller
+     * (PaymentFacadeImpl.retryFailedPayout()) phai tru lai balance TRUOC khi goi method nay (giu
+     * cho lai, cung tinh than voi luc tao yeu cau lan dau). Nem IllegalStateException neu khong
+     * dang FAILED.
+     */
+    public void reopenForRetry(Instant now) {
+        if (status != WithdrawRequestStatus.FAILED) {
+            throw new IllegalStateException("Yeu cau rut tien " + id + " khong o trang thai FAILED.");
+        }
+        this.status = WithdrawRequestStatus.PENDING;
+        this.retryCount = 0;
+        this.nextRetryAt = null;
+        this.failureReason = null;
+        this.completedAt = null;
     }
 
     /** Id noi bo cua yeu cau nay. */
@@ -145,6 +199,16 @@ public class PaymentWithdrawRequest {
     /** Ma payout PayOS tra ve sau khi goi thanh cong, null neu chua goi/chua co. */
     public String getPayosPayoutId() {
         return payosPayoutId;
+    }
+
+    /** So lan da thu goi PayOS, ke ca lan dau - xem PayoutRetryPolicy. */
+    public int getRetryCount() {
+        return retryCount;
+    }
+
+    /** Moc gio PaymentPayoutRetryJob se nhat len de thu lai, null neu khong co lich (chua tung loi, hoac da xong/da FAILED han). */
+    public Instant getNextRetryAt() {
+        return nextRetryAt;
     }
 
     /** Trang thai hien tai. */

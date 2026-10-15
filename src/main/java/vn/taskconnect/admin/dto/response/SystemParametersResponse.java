@@ -21,6 +21,7 @@ public record SystemParametersResponse(
         int chatFileMaxCountPerMessage,
         long chatFileMaxSizeMb,
         long chatVoiceMaxDurationSeconds,
-        long chatVoiceMaxSizeMb
+        long chatVoiceMaxSizeMb,
+        long escrowPaymentTimeoutMinutes
 ) {
 }

@@ -12,8 +12,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -188,7 +190,7 @@ class PaymentFacadeImplTest {
                 500_000L, FIXED_NOW);
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
         PaymentEscrowTopup existingPending = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L,
-                FIXED_NOW);
+                FIXED_NOW, FIXED_NOW);
         when(escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(),
                 EscrowTopupStatus.PENDING)).thenReturn(Optional.of(existingPending));
 
@@ -207,7 +209,7 @@ class PaymentFacadeImplTest {
                 500_000L, FIXED_NOW);
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
         PaymentEscrowTopup winningPending = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L,
-                FIXED_NOW);
+                FIXED_NOW, FIXED_NOW);
         when(escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(),
                 EscrowTopupStatus.PENDING)).thenReturn(Optional.empty(), Optional.of(winningPending));
         when(escrowTopupRepository.saveAndFlush(any(PaymentEscrowTopup.class)))
@@ -224,7 +226,8 @@ class PaymentFacadeImplTest {
         PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
                 500_000L, FIXED_NOW);
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
-        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), 220_000L, FIXED_NOW,
+                FIXED_NOW);
         when(escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(),
                 EscrowTopupStatus.PENDING)).thenReturn(Optional.of(topup));
         when(escrowTopupRepository.findById(topup.getId())).thenReturn(Optional.of(topup));
@@ -262,12 +265,16 @@ class PaymentFacadeImplTest {
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
         PaymentWallet taskerWallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
         when(walletRepository.findByAccountId(TASKER_ID)).thenReturn(Optional.of(taskerWallet));
+        stubVerifiedBankAccountFor(TASKER_ID);
 
         EscrowHoldSummary summary = facade.release(BOOKING_ID, 460_000L);
 
         assertThat(summary.status()).isEqualTo(EscrowHoldStatus.RELEASED);
-        assertThat(taskerWallet.getBalance()).isEqualTo(460_000L);
-        verify(transactionRepository, times(1)).save(any());
+        // Checkpoint 8: release() cong ESCROW_RELEASE roi tru lai NGAY qua WITHDRAW_HOLD de tu
+        // dong chi tra - balance ve lai 0 trong CUNG 1 lan goi, khong con dong lai cho Tasker tu rut.
+        assertThat(taskerWallet.getBalance()).isEqualTo(0L);
+        verify(transactionRepository, times(2)).save(any());
+        verify(withdrawRequestRepository).save(any(PaymentWithdrawRequest.class));
     }
 
     @Test
@@ -277,10 +284,164 @@ class PaymentFacadeImplTest {
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
         when(walletRepository.findByAccountId(TASKER_ID)).thenReturn(Optional.empty());
         when(walletRepository.save(any(PaymentWallet.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        stubVerifiedBankAccountFor(TASKER_ID);
 
         facade.release(BOOKING_ID, 460_000L);
 
         verify(walletRepository, times(1)).save(any(PaymentWallet.class));
+    }
+
+    @Test
+    void should_throwIllegalState_when_releaseCalledButTaskerHasNoVerifiedBankAccount() {
+        // Khong nen xay ra thuc te (gate o Task/Matching/Booking da chan tu luc nhan viec) - vi
+        // pham bat bien he thong, nem IllegalStateException de lo ro, khong am tham bo qua.
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        PaymentWallet taskerWallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
+        when(walletRepository.findByAccountId(TASKER_ID)).thenReturn(Optional.of(taskerWallet));
+        when(bankAccountRepository.findByAccountIdOrderByCreatedAtDesc(TASKER_ID)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> facade.release(BOOKING_ID, 460_000L)).isInstanceOf(IllegalStateException.class);
+        verify(withdrawRequestRepository, never()).save(any());
+    }
+
+    private void stubVerifiedBankAccountFor(UUID accountId) {
+        PaymentBankAccount account = PaymentBankAccount.pendingVerification(UUID.randomUUID(), accountId, "970436",
+                "enc".getBytes(), "hash", "NGUYEN VAN DUC", FIXED_NOW);
+        account.verify(FIXED_NOW);
+        when(bankAccountRepository.findByAccountIdOrderByCreatedAtDesc(accountId)).thenReturn(List.of(account));
+    }
+
+    @Test
+    void should_returnTrue_when_accountHasVerifiedBankAccount() {
+        when(bankAccountRepository.existsByAccountIdAndStatus(TASKER_ID, BankAccountStatus.VERIFIED))
+                .thenReturn(true);
+
+        assertThat(facade.hasVerifiedBankAccount(TASKER_ID)).isTrue();
+    }
+
+    @Test
+    void should_returnFalse_when_accountHasNoVerifiedBankAccount() {
+        when(bankAccountRepository.existsByAccountIdAndStatus(TASKER_ID, BankAccountStatus.VERIFIED))
+                .thenReturn(false);
+
+        assertThat(facade.hasVerifiedBankAccount(TASKER_ID)).isFalse();
+    }
+
+    @Test
+    void should_callPayOsAndMarkProcessing_when_payoutReleasedEarningsCalledOnPendingRequest() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        UUID bankAccountId = UUID.randomUUID();
+        PaymentBankAccount bankAccount = PaymentBankAccount.pendingVerification(bankAccountId, TASKER_ID, "970436",
+                "enc".getBytes(), "hash", "NGUYEN VAN DUC", FIXED_NOW);
+        bankAccount.verify(FIXED_NOW);
+        PaymentWithdrawRequest request = PaymentWithdrawRequest.pending(UUID.randomUUID(), UUID.randomUUID(),
+                bankAccountId, TASKER_ID, 460_000L, "release:" + BOOKING_ID, FIXED_NOW);
+        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "release:" + BOOKING_ID))
+                .thenReturn(Optional.of(request));
+        when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.of(bankAccount));
+        when(encryptionService.decrypt(any())).thenReturn("0123456789");
+        when(payOsClient.createPayout(any(), eq(460_000L), any(), eq("970436"), eq("0123456789"), any()))
+                .thenReturn(new PayOsClient.Payout("payout-1", null, null, "PROCESSING", null));
+        stubTransactionTemplateToRunCallback();
+        when(withdrawRequestRepository.findById(request.getId())).thenReturn(Optional.of(request));
+
+        WithdrawRequestSummary summary = facade.payoutReleasedEarnings(BOOKING_ID);
+
+        assertThat(summary.status()).isEqualTo(WithdrawRequestStatus.PROCESSING);
+    }
+
+    @Test
+    void should_returnExistingStatus_when_payoutReleasedEarningsCalledTwice() {
+        // Idempotent: da goi PayOS roi (khong con PENDING) - goi lai KHONG duoc goi PayOS lan 2.
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        PaymentWithdrawRequest request = PaymentWithdrawRequest.pending(UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), TASKER_ID, 460_000L, "release:" + BOOKING_ID, FIXED_NOW);
+        request.markProcessing("payout-1", FIXED_NOW);
+        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "release:" + BOOKING_ID))
+                .thenReturn(Optional.of(request));
+
+        WithdrawRequestSummary summary = facade.payoutReleasedEarnings(BOOKING_ID);
+
+        assertThat(summary.status()).isEqualTo(WithdrawRequestStatus.PROCESSING);
+        verify(payOsClient, never()).createPayout(any(), anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void should_scheduleFirstRetry_when_payoutReleasedEarningsPayOsCallFailsOnFirstAttempt() {
+        // Checkpoint 9: lan dau loi KHONG con hoan lai/nem loi ngay - hen gio thu lai (+1 phut,
+        // xem PayoutRetryPolicy), balance VAN giu nguyen (dang "trong qua trinh thu lai").
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        UUID bankAccountId = UUID.randomUUID();
+        PaymentBankAccount bankAccount = PaymentBankAccount.pendingVerification(bankAccountId, TASKER_ID, "970436",
+                "enc".getBytes(), "hash", "NGUYEN VAN DUC", FIXED_NOW);
+        bankAccount.verify(FIXED_NOW);
+        PaymentWithdrawRequest request = PaymentWithdrawRequest.pending(UUID.randomUUID(), UUID.randomUUID(),
+                bankAccountId, TASKER_ID, 460_000L, "release:" + BOOKING_ID, FIXED_NOW);
+        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "release:" + BOOKING_ID))
+                .thenReturn(Optional.of(request));
+        when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.of(bankAccount));
+        when(encryptionService.decrypt(any())).thenReturn("0123456789");
+        when(payOsClient.createPayout(any(), anyLong(), any(), any(), any(), any()))
+                .thenThrow(new PayOsApiException("createPayout", "01", "loi"));
+        stubTransactionTemplateToRunCallback();
+        when(withdrawRequestRepository.findById(request.getId())).thenReturn(Optional.of(request));
+
+        WithdrawRequestSummary summary = facade.payoutReleasedEarnings(BOOKING_ID);
+
+        assertThat(summary.status()).isEqualTo(WithdrawRequestStatus.PENDING);
+        assertThat(summary.retryCount()).isEqualTo(1);
+        assertThat(summary.nextRetryAt()).isEqualTo(FIXED_NOW.plus(Duration.ofMinutes(1)));
+        verify(walletRepository, never()).findByAccountIdForUpdate(any());
+    }
+
+    @Test
+    void should_reverseBalanceAndFailPermanently_when_payoutReleasedEarningsFailsOnFinalAttempt() {
+        // Lan thu thu 6 (MAX_ATTEMPTS) that bai - het nguong, hoan lai balance THAT SU va FAILED han.
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        UUID bankAccountId = UUID.randomUUID();
+        PaymentBankAccount bankAccount = PaymentBankAccount.pendingVerification(bankAccountId, TASKER_ID, "970436",
+                "enc".getBytes(), "hash", "NGUYEN VAN DUC", FIXED_NOW);
+        bankAccount.verify(FIXED_NOW);
+        PaymentWithdrawRequest request = PaymentWithdrawRequest.pending(UUID.randomUUID(), UUID.randomUUID(),
+                bankAccountId, TASKER_ID, 460_000L, "release:" + BOOKING_ID, FIXED_NOW);
+        when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.of(bankAccount));
+        when(encryptionService.decrypt(any())).thenReturn("0123456789");
+        when(payOsClient.createPayout(any(), anyLong(), any(), any(), any(), any()))
+                .thenThrow(new PayOsApiException("createPayout", "01", "loi"));
+        stubTransactionTemplateToRunCallback();
+        PaymentWallet wallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
+        when(walletRepository.findByAccountIdForUpdate(TASKER_ID)).thenReturn(Optional.of(wallet));
+        when(withdrawRequestRepository.findById(request.getId())).thenReturn(Optional.of(request));
+
+        // attemptsSoFar=5 nghia la lan nay la lan thu thu 6 (MAX_ATTEMPTS) - goi truc tiep
+        // attemptPayout() (package-private) de mo phong dung tinh huong PaymentPayoutRetryJob goi
+        // o lan thu cuoi, khong can dung lai het 5 lan truoc.
+        WithdrawRequestSummary summary = facade.attemptPayout(request, TASKER_ID, 5);
+
+        assertThat(summary.status()).isEqualTo(WithdrawRequestStatus.FAILED);
+        assertThat(wallet.getBalance()).isEqualTo(460_000L);
+        assertThat(request.getStatus()).isEqualTo(WithdrawRequestStatus.FAILED);
+    }
+
+    @Test
+    void should_throwIllegalState_when_payoutReleasedEarningsCalledWithoutPriorRelease() {
+        PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "release:" + BOOKING_ID))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> facade.payoutReleasedEarnings(BOOKING_ID)).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -408,43 +569,41 @@ class PaymentFacadeImplTest {
     }
 
     @Test
-    void should_returnExistingResult_when_requestWithdrawalCalledTwiceWithSameIdempotencyKey() {
-        PaymentWithdrawRequest existing = PaymentWithdrawRequest.pending(UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), TASKER_ID, 100_000L, "idem-1", FIXED_NOW);
-        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
-                .thenReturn(Optional.of(existing));
+    void should_throwWithdrawRequestNotFound_when_retryTargetsUnknownOrForeignRequest() {
+        UUID requestId = UUID.randomUUID();
+        when(withdrawRequestRepository.findByIdAndAccountId(requestId, TASKER_ID)).thenReturn(Optional.empty());
 
-        WithdrawRequestSummary summary = facade.requestWithdrawal(TASKER_ID, UUID.randomUUID(), 100_000L, "idem-1");
-
-        assertThat(summary.id()).isEqualTo(existing.getId());
-        verify(bankAccountRepository, never()).findByIdAndAccountId(any(), any());
-    }
-
-    @Test
-    void should_throwBankAccountNotFound_when_withdrawalTargetsUnknownOrForeignBankAccount() {
-        UUID bankAccountId = UUID.randomUUID();
-        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
-                .thenReturn(Optional.empty());
-        when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> facade.requestWithdrawal(TASKER_ID, bankAccountId, 100_000L, "idem-1"))
+        assertThatThrownBy(() -> facade.retryFailedPayout(TASKER_ID, requestId))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BANK_ACCOUNT_NOT_FOUND);
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.WITHDRAW_REQUEST_NOT_FOUND);
     }
 
     @Test
-    void should_throwInsufficientBalance_when_walletBalanceTooLow() {
+    void should_throwWithdrawRequestNotFailed_when_retryTargetsNonFailedRequest() {
+        PaymentWithdrawRequest request = PaymentWithdrawRequest.pending(UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), TASKER_ID, 100_000L, "release:" + BOOKING_ID, FIXED_NOW);
+        request.markProcessing("payout-1", FIXED_NOW);
+        when(withdrawRequestRepository.findByIdAndAccountId(request.getId(), TASKER_ID))
+                .thenReturn(Optional.of(request));
+
+        assertThatThrownBy(() -> facade.retryFailedPayout(TASKER_ID, request.getId()))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.WITHDRAW_REQUEST_NOT_FAILED);
+        verify(walletRepository, never()).findByAccountIdForUpdate(any());
+    }
+
+    @Test
+    void should_throwInsufficientBalance_when_walletBalanceTooLowOnRetry() {
         UUID bankAccountId = UUID.randomUUID();
-        PaymentBankAccount bankAccount = verifiedBankAccount(bankAccountId);
-        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
-                .thenReturn(Optional.empty());
-        when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.of(bankAccount));
+        PaymentWithdrawRequest request = failedRequest(bankAccountId, 100_000L);
+        when(withdrawRequestRepository.findByIdAndAccountId(request.getId(), TASKER_ID))
+                .thenReturn(Optional.of(request));
         stubTransactionTemplateToRunCallback();
         PaymentWallet wallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
         wallet.deposit(50_000L, FIXED_NOW);
         when(walletRepository.findByAccountIdForUpdate(TASKER_ID)).thenReturn(Optional.of(wallet));
 
-        assertThatThrownBy(() -> facade.requestWithdrawal(TASKER_ID, bankAccountId, 100_000L, "idem-1"))
+        assertThatThrownBy(() -> facade.retryFailedPayout(TASKER_ID, request.getId()))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INSUFFICIENT_BALANCE);
         assertThat(wallet.getBalance()).isEqualTo(50_000L);
@@ -452,64 +611,66 @@ class PaymentFacadeImplTest {
     }
 
     @Test
-    void should_debitWalletAndMarkProcessing_when_payoutCallSucceeds() {
+    void should_debitWalletAgainAndMarkProcessing_when_retryPayoutCallSucceeds() {
         UUID bankAccountId = UUID.randomUUID();
         PaymentBankAccount bankAccount = verifiedBankAccount(bankAccountId);
-        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
-                .thenReturn(Optional.empty());
+        PaymentWithdrawRequest request = failedRequest(bankAccountId, 100_000L);
+        when(withdrawRequestRepository.findByIdAndAccountId(request.getId(), TASKER_ID))
+                .thenReturn(Optional.of(request));
+        when(withdrawRequestRepository.findById(request.getId())).thenReturn(Optional.of(request));
         when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.of(bankAccount));
         when(encryptionService.decrypt(any())).thenReturn("0123456789");
         stubTransactionTemplateToRunCallback();
         PaymentWallet wallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
         wallet.deposit(200_000L, FIXED_NOW);
         when(walletRepository.findByAccountIdForUpdate(TASKER_ID)).thenReturn(Optional.of(wallet));
-        when(withdrawRequestRepository.saveAndFlush(any(PaymentWithdrawRequest.class)))
-                .thenAnswer(invocation -> {
-                    lastSavedRequest = invocation.getArgument(0);
-                    return lastSavedRequest;
-                });
-        when(payOsClient.createPayout(any(), eq(100_000L), any(), eq("970436"), eq("0123456789"), eq("idem-1")))
+        when(payOsClient.createPayout(any(), eq(100_000L), any(), eq("970436"), eq("0123456789"), any()))
                 .thenReturn(new PayOsClient.Payout("payout-1", null, null, "PROCESSING", null));
-        when(withdrawRequestRepository.findById(any())).thenAnswer(invocation ->
-                Optional.of(lastSavedRequest));
 
-        WithdrawRequestSummary summary = facade.requestWithdrawal(TASKER_ID, bankAccountId, 100_000L, "idem-1");
+        WithdrawRequestSummary summary = facade.retryFailedPayout(TASKER_ID, request.getId());
 
         assertThat(wallet.getBalance()).isEqualTo(100_000L);
         assertThat(summary.status()).isEqualTo(WithdrawRequestStatus.PROCESSING);
-        verify(transactionRepository, times(1)).save(any());
+        assertThat(request.getStatus()).isEqualTo(WithdrawRequestStatus.PROCESSING);
     }
 
     @Test
-    void should_reverseBalanceAndThrowPayOsUnavailable_when_payoutCallFails() {
+    void should_scheduleRetry_when_retryPayoutCallFailsAgain() {
+        // Thu lai thu cong cung chi la 1 "lan thu dau" cua 1 chu ky moi - loi lan nay thi quay
+        // lai y nguyen co che hen gio tu dong (PaymentPayoutRetryJob se nhat len), KHONG hoan lai
+        // balance ngay (giong hanh vi lan dau tien o payoutReleasedEarnings()).
         UUID bankAccountId = UUID.randomUUID();
         PaymentBankAccount bankAccount = verifiedBankAccount(bankAccountId);
-        when(withdrawRequestRepository.findByAccountIdAndIdempotencyKey(TASKER_ID, "idem-1"))
-                .thenReturn(Optional.empty());
+        PaymentWithdrawRequest request = failedRequest(bankAccountId, 100_000L);
+        when(withdrawRequestRepository.findByIdAndAccountId(request.getId(), TASKER_ID))
+                .thenReturn(Optional.of(request));
+        when(withdrawRequestRepository.findById(request.getId())).thenReturn(Optional.of(request));
         when(bankAccountRepository.findByIdAndAccountId(bankAccountId, TASKER_ID)).thenReturn(Optional.of(bankAccount));
         when(encryptionService.decrypt(any())).thenReturn("0123456789");
         stubTransactionTemplateToRunCallback();
         PaymentWallet wallet = PaymentWallet.createEmpty(UUID.randomUUID(), TASKER_ID, FIXED_NOW);
         wallet.deposit(200_000L, FIXED_NOW);
         when(walletRepository.findByAccountIdForUpdate(TASKER_ID)).thenReturn(Optional.of(wallet));
-        when(withdrawRequestRepository.saveAndFlush(any(PaymentWithdrawRequest.class)))
-                .thenAnswer(invocation -> {
-                    lastSavedRequest = invocation.getArgument(0);
-                    return lastSavedRequest;
-                });
-        when(payOsClient.createPayout(any(), eq(100_000L), any(), any(), any(), any()))
+        when(payOsClient.createPayout(any(), anyLong(), any(), any(), any(), any()))
                 .thenThrow(new PayOsApiException("createPayout", "01", "loi"));
-        when(withdrawRequestRepository.findById(any())).thenAnswer(invocation -> Optional.of(lastSavedRequest));
 
-        assertThatThrownBy(() -> facade.requestWithdrawal(TASKER_ID, bankAccountId, 100_000L, "idem-1"))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PAYOS_UNAVAILABLE);
-        // Da tru 100_000 luc giu cho, roi hoan lai du khi PayOS loi - ve lai dung 200_000 ban dau.
-        assertThat(wallet.getBalance()).isEqualTo(200_000L);
-        assertThat(lastSavedRequest.getStatus()).isEqualTo(WithdrawRequestStatus.FAILED);
+        WithdrawRequestSummary summary = facade.retryFailedPayout(TASKER_ID, request.getId());
+
+        assertThat(summary.status()).isEqualTo(WithdrawRequestStatus.PENDING);
+        assertThat(summary.retryCount()).isEqualTo(1);
+        assertThat(wallet.getBalance()).isEqualTo(100_000L);
     }
 
-    private PaymentWithdrawRequest lastSavedRequest;
+    /** 1 yeu cau chi tra da FAILED han (het nguong tu dong) - dung lam fixture cho cac test retryFailedPayout(). */
+    private PaymentWithdrawRequest failedRequest(UUID bankAccountId, long amount) {
+        PaymentWithdrawRequest request = PaymentWithdrawRequest.pending(UUID.randomUUID(), UUID.randomUUID(),
+                bankAccountId, TASKER_ID, amount, "release:" + BOOKING_ID, FIXED_NOW);
+        for (int i = 0; i < 5; i++) {
+            request.scheduleRetry("loi", i + 1, FIXED_NOW);
+        }
+        request.markFailed("loi han", FIXED_NOW);
+        return request;
+    }
 
     private PaymentBankAccount verifiedBankAccount(UUID id) {
         PaymentBankAccount account = PaymentBankAccount.pendingVerification(id, TASKER_ID, "970436",

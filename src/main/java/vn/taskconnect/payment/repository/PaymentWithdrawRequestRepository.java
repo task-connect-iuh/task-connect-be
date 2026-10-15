@@ -1,5 +1,6 @@
 package vn.taskconnect.payment.repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,4 +22,10 @@ public interface PaymentWithdrawRequestRepository extends JpaRepository<PaymentW
 
     /** Danh sach yeu cau dang PROCESSING - PaymentWithdrawReconciliationJob quet dinh ky de doi soat voi PayOS. */
     List<PaymentWithdrawRequest> findByStatus(WithdrawRequestStatus status);
+
+    /** Danh sach yeu cau dang cho thu lai (PENDING, da den hoac qua moc nextRetryAt) - PaymentPayoutRetryJob quet dinh ky. */
+    List<PaymentWithdrawRequest> findByStatusAndNextRetryAtLessThanEqual(WithdrawRequestStatus status, Instant now);
+
+    /** Kiem tra so huu truoc khi cho Tasker tu kich hoat lai 1 yeu cau da FAILED - xem PaymentFacade.retryFailedPayout(). */
+    Optional<PaymentWithdrawRequest> findByIdAndAccountId(UUID id, UUID accountId);
 }

@@ -2,9 +2,11 @@ package vn.taskconnect.payment.controller;
 
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -16,14 +18,21 @@ import vn.taskconnect.payment.api.dto.WalletSummary;
 import vn.taskconnect.payment.api.dto.WalletTransactionSummary;
 import vn.taskconnect.payment.api.dto.WithdrawRequestSummary;
 import vn.taskconnect.payment.dto.request.LinkBankAccountRequest;
-import vn.taskconnect.payment.dto.request.RequestWithdrawalRequest;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 
 /**
- * UC12/UC13 phia Tasker (Checkpoint 7, tich hop PayOS payout thuc) - xem vi, lich su giao dich,
- * lien ket tai khoan ngan hang, rut tien. Chi Tasker dung ({@code hasRole('TASKER')}) - Poster
- * khong co khai niem vi/rut tien trong mo hinh thanh toan theo tung giao dich (xem Javadoc
- * PaymentFacadeImpl).
+ * UC12/UC13 phia Tasker - xem vi, lich su giao dich, lien ket tai khoan ngan hang. Chi Tasker
+ * dung ({@code hasRole('TASKER')}) - Poster khong co khai niem vi/rut tien trong mo hinh thanh
+ * toan theo tung giao dich (xem Javadoc PaymentFacadeImpl).
+ *
+ * <p>Addendum (Checkpoint 9, quyet dinh nguoi dung - BREAKING CHANGE) - endpoint
+ * {@code POST /withdrawals} (Checkpoint 7, rut tien tu do: Tasker tu chon so tien + tai khoan,
+ * goi bat cu luc nao) DA XOA. Checkpoint 8 doi sang mo hinh he thong tu dong chi tra ngay khi
+ * Poster xac nhan hoan tat (xem BookingFacadeImpl.payoutReleasedEarnings()), nen khong con can
+ * Tasker tu "rut" nua - endpoint cu de lai se la 1 lo compliance (rut tien tu do, dung dinh
+ * nghia vi dien tu). Thay bang {@code POST /withdrawals/{withdrawRequestId}/retry} - CHI cho
+ * phep kich hoat lai DUNG 1 yeu cau da FAILED han (het 6 lan retry tu dong, xem PayoutRetryPolicy),
+ * Tasker KHONG duoc chon lai so tien/tai khoan.
  */
 @RestController
 @RequestMapping("/api/v1/payment")
@@ -68,15 +77,13 @@ public class WalletController {
         return ApiResponse.ok(paymentFacade.listBankAccounts(principal.accountId()));
     }
 
-    /** Tao 1 yeu cau rut tien qua PayOS payout - xem Javadoc PaymentFacade.requestWithdrawal(). */
-    @PostMapping("/withdrawals")
+    /** Kich hoat lai DUNG 1 yeu cau chi tra da FAILED han - xem Javadoc class va PaymentFacade.retryFailedPayout(). */
+    @PostMapping("/withdrawals/{withdrawRequestId}/retry")
     @PreAuthorize("hasRole('TASKER')")
-    public ApiResponse<WithdrawRequestSummary> requestWithdrawal(
-            @AuthenticationPrincipal AuthenticatedPrincipal principal,
-            @Valid @RequestBody RequestWithdrawalRequest request) {
-        WithdrawRequestSummary summary = paymentFacade.requestWithdrawal(principal.accountId(),
-                request.bankAccountId(), request.amount(), request.idempotencyKey());
-        return ApiResponse.ok(summary, "Đã gửi yêu cầu rút tiền.");
+    public ApiResponse<WithdrawRequestSummary> retryFailedPayout(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID withdrawRequestId) {
+        WithdrawRequestSummary summary = paymentFacade.retryFailedPayout(principal.accountId(), withdrawRequestId);
+        return ApiResponse.ok(summary, "Đã thử chi trả lại.");
     }
 
     /** Lich su yeu cau rut tien cua chinh Tasker dang goi, moi nhat truoc. */

@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -27,9 +29,11 @@ import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.EscrowTopupStatus;
 import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.payment.api.WithdrawRequestStatus;
+import vn.taskconnect.payment.api.PlatformFeeObligationStatus;
 import vn.taskconnect.payment.api.dto.BankAccountSummary;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
+import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.payment.api.dto.WalletSummary;
 import vn.taskconnect.payment.api.dto.WalletTransactionSummary;
 import vn.taskconnect.payment.api.dto.WithdrawRequestSummary;
@@ -39,6 +43,7 @@ import vn.taskconnect.payment.entity.PaymentEscrowTopup;
 import vn.taskconnect.payment.entity.PaymentWallet;
 import vn.taskconnect.payment.entity.PaymentWalletTransaction;
 import vn.taskconnect.payment.entity.PaymentWithdrawRequest;
+import vn.taskconnect.payment.entity.PlatformFeeObligation;
 import vn.taskconnect.payment.infrastructure.PayOsApiException;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.repository.PaymentBankAccountRepository;
@@ -47,6 +52,7 @@ import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWalletRepository;
 import vn.taskconnect.payment.repository.PaymentWalletTransactionRepository;
 import vn.taskconnect.payment.repository.PaymentWithdrawRequestRepository;
+import vn.taskconnect.payment.repository.PlatformFeeObligationRepository;
 import vn.taskconnect.user.api.UserFacade;
 import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
 
@@ -69,12 +75,20 @@ import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
 @Service
 class PaymentFacadeImpl implements PaymentFacade {
 
+    // Them 2026-10-15 (bao cao nguoi dung: retry payout im lang, khong tim duoc log loi o dau) -
+    // truoc do KHONG co Logger nao trong ca module Payment, failureReason CHI duoc ghi vao cot DB
+    // payment_withdraw_requests.failure_reason, khong bao gio in ra console/log file. Log o day
+    // (khong phai o PayOsClient) vi day la noi DUY NHAT biet du ngu canh nghiep vu (requestId,
+    // attemptNumber, so tien) de log co ich, PayOsClient chi biet loi HTTP/signature tho.
+    private static final Logger log = LoggerFactory.getLogger(PaymentFacadeImpl.class);
+
     private final PaymentWalletRepository walletRepository;
     private final PaymentWalletTransactionRepository transactionRepository;
     private final PaymentEscrowHoldRepository escrowHoldRepository;
     private final PaymentEscrowTopupRepository escrowTopupRepository;
     private final PaymentBankAccountRepository bankAccountRepository;
     private final PaymentWithdrawRequestRepository withdrawRequestRepository;
+    private final PlatformFeeObligationRepository feeObligationRepository;
     private final PayOsClient payOsClient;
     private final AdminFacade adminFacade;
     private final UserFacade userFacade;
@@ -83,11 +97,15 @@ class PaymentFacadeImpl implements PaymentFacade {
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
 
+    /** Han nop phi nen tang (luong tien mat) - co dinh, chua lam cau hinh duoc qua admin.system_parameters (xem Javadoc PlatformFeeObligation). */
+    private static final Duration PLATFORM_FEE_PAYMENT_DEADLINE = Duration.ofDays(3);
+
     PaymentFacadeImpl(PaymentWalletRepository walletRepository,
             PaymentWalletTransactionRepository transactionRepository,
             PaymentEscrowHoldRepository escrowHoldRepository, PaymentEscrowTopupRepository escrowTopupRepository,
             PaymentBankAccountRepository bankAccountRepository,
-            PaymentWithdrawRequestRepository withdrawRequestRepository, PayOsClient payOsClient,
+            PaymentWithdrawRequestRepository withdrawRequestRepository,
+            PlatformFeeObligationRepository feeObligationRepository, PayOsClient payOsClient,
             AdminFacade adminFacade, UserFacade userFacade, AesEncryptionService encryptionService,
             AppFrontendProperties frontendProperties, PlatformTransactionManager transactionManager, Clock clock) {
         this.walletRepository = walletRepository;
@@ -96,6 +114,7 @@ class PaymentFacadeImpl implements PaymentFacade {
         this.escrowTopupRepository = escrowTopupRepository;
         this.bankAccountRepository = bankAccountRepository;
         this.withdrawRequestRepository = withdrawRequestRepository;
+        this.feeObligationRepository = feeObligationRepository;
         this.payOsClient = payOsClient;
         this.adminFacade = adminFacade;
         this.userFacade = userFacade;
@@ -192,7 +211,9 @@ class PaymentFacadeImpl implements PaymentFacade {
         if (delta <= 0) {
             return Optional.empty();
         }
-        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), delta, clock.instant());
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(Duration.ofMinutes(adminFacade.getEscrowPaymentTimeoutMinutes()));
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), delta, expiresAt, now);
         try {
             escrowTopupRepository.saveAndFlush(topup);
         } catch (DataIntegrityViolationException e) {
@@ -252,11 +273,29 @@ class PaymentFacadeImpl implements PaymentFacade {
                 .map(PaymentEscrowTopup::getCheckoutUrl);
     }
 
+    /** Phien "Nap" moi nhat da FAILED han chua - xem Javadoc PaymentFacade.latestTopupExpired(). */
+    @Override
+    @Transactional(readOnly = true)
+    public boolean latestTopupExpired(UUID bookingId) {
+        return escrowHoldRepository.findByBookingId(bookingId)
+                .flatMap(hold -> escrowTopupRepository.findFirstByEscrowHoldIdOrderByCreatedAtDesc(hold.getId()))
+                .map(topup -> topup.getStatus() == EscrowTopupStatus.FAILED)
+                .orElse(false);
+    }
+
     /**
-     * Giai ngan (2026-10-07) - xem Javadoc PaymentFacade.release(). Cong taskerNetAmount (gia
-     * lap) vao vi Tasker roi ghi 1 dong ESCROW_RELEASE, cuoi cung chuyen ban ghi tam giu sang
-     * RELEASED - CUNG 1 transaction, dung thu tu voi holdInitial() (deposit truoc, doi trang
-     * thai sau).
+     * Giai ngan (2026-10-07) - xem Javadoc PaymentFacade.release(). Cong taskerNetAmount vao vi
+     * Tasker (ESCROW_RELEASE) roi chuyen ban ghi tam giu sang RELEASED - CUNG 1 transaction,
+     * dung thu tu voi holdInitial() (deposit truoc, doi trang thai sau).
+     *
+     * <p>Addendum (Checkpoint 8, quyet dinh nguoi dung) - tu dong chi tra NGAY, khong con cho
+     * Tasker tu bam "Rut tien": NGAY sau khi cong vao vi, tao luon 1 {@code PaymentWithdrawRequest}
+     * PENDING + ghi WITHDRAW_HOLD (tru lai dung so tien do) trong CUNG transaction nay - dung
+     * tai khoan ngan hang VERIFIED cua Tasker (BAT BUOC phai co san tu luc nhan viec, xem
+     * hasVerifiedBankAccount() va 3 gate o Task/Matching/Booking). Khong goi PayOS o day - buoc
+     * do tach rieng o {@link #payoutReleasedEarnings}, cam goi API ben ngoai trong transaction
+     * dang mo. idempotencyKey = "release:" + bookingId (deterministic) de payoutReleasedEarnings()
+     * doc lai dung 1 yeu cau duy nhat cho booking nay, khong tao trung neu goi lai.
      */
     @Override
     @Transactional
@@ -273,7 +312,117 @@ class PaymentFacadeImpl implements PaymentFacade {
                 PaymentWalletTransaction.escrowRelease(UUID.randomUUID(), taskerWallet.getId(), taskerNetAmount,
                         bookingId, now));
         hold.markReleased(now);
+
+        PaymentBankAccount bankAccount = bankAccountRepository.findByAccountIdOrderByCreatedAtDesc(hold.getTaskerId())
+                .stream()
+                .filter(account -> account.getStatus() == BankAccountStatus.VERIFIED)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Tasker " + hold.getTaskerId()
+                        + " khong co tai khoan ngan hang VERIFIED luc giai ngan - vi pham bat bien he thong "
+                        + "(gate bat buoc lien ket tai khoan da chan tu luc nhan viec)."));
+        taskerWallet.withdraw(taskerNetAmount, now);
+        PaymentWithdrawRequest payoutRequest = PaymentWithdrawRequest.pending(UUID.randomUUID(), taskerWallet.getId(),
+                bankAccount.getId(), hold.getTaskerId(), taskerNetAmount, releaseIdempotencyKey(bookingId), now);
+        withdrawRequestRepository.save(payoutRequest);
+        transactionRepository.save(PaymentWalletTransaction.withdrawHold(UUID.randomUUID(), taskerWallet.getId(),
+                taskerNetAmount, payoutRequest.getId(), now));
+
         return toSummary(hold);
+    }
+
+    /**
+     * Buoc 2 cua tu dong chi tra ngay (Checkpoint 8) - xem Javadoc PaymentFacade.payoutReleasedEarnings().
+     * Goi PayOS payout THAT NGOAI transaction cho yeu cau PENDING da tao trong release(). Goi lai
+     * (idempotent) tren 1 yeu cau da qua lan dau (retryCount > 0) hoac khong con PENDING chi tra
+     * ve nguyen trang thai hien tai, KHONG goi PayOS lan 2 - de PaymentPayoutRetryJob toan quyen
+     * phu trach cac lan thu sau (Checkpoint 9).
+     */
+    @Override
+    public WithdrawRequestSummary payoutReleasedEarnings(UUID bookingId) {
+        PaymentEscrowHold hold = escrowHoldRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+        PaymentWithdrawRequest request = withdrawRequestRepository
+                .findByAccountIdAndIdempotencyKey(hold.getTaskerId(), releaseIdempotencyKey(bookingId))
+                .orElseThrow(() -> new IllegalStateException("Booking " + bookingId
+                        + " chua tung tao yeu cau chi tra tu dong - release() chua duoc goi truoc do."));
+        if (request.getStatus() != WithdrawRequestStatus.PENDING || request.getRetryCount() > 0) {
+            return toWithdrawSummary(request);
+        }
+        return attemptPayout(request, hold.getTaskerId(), 0);
+    }
+
+    /**
+     * Thuc hien 1 lan goi PayOS payout that cho 1 yeu cau PENDING - package-private (khong
+     * private) de PaymentPayoutRetryJob (cung package payment.service) tai su dung TRUC TIEP cho
+     * cac lan thu sau, tranh lap lai y nguyen logic goi PayOS/xu ly ket qua o 2 noi (chi
+     * payoutReleasedEarnings() goi voi attemptsSoFar=0, job goi voi attemptsSoFar=request.getRetryCount()).
+     * Goi PayOS thanh cong thi chuyen PROCESSING; that bai thi uy quyen PayoutRetryPolicy quyet
+     * dinh hen gio thu lai hay FAILED han (xem recordFailedAttempt()).
+     */
+    WithdrawRequestSummary attemptPayout(PaymentWithdrawRequest request, UUID taskerId, int attemptsSoFar) {
+        PaymentBankAccount bankAccount = bankAccountRepository
+                .findByIdAndAccountId(request.getBankAccountId(), taskerId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Tai khoan ngan hang " + request.getBankAccountId() + " khong ton tai."));
+        String bankAccountNumber = encryptionService.decrypt(bankAccount.getBankAccountNumberEnc());
+        PayOsClient.Payout payout;
+        try {
+            // BUG DA SUA (bao cao nguoi dung 2026-10-15, PayOS tra ve code=605 "Idempotency key
+            // khong dung dinh dang") - truoc day truyen THANG request.getIdempotencyKey() (dang
+            // "release:{bookingId}", chi la khoa tra cuu NOI BO de payoutReleasedEarnings() tim
+            // lai dung 1 yeu cau, xem Javadoc releaseIdempotencyKey()) lam header x-idempotency-key
+            // gui cho PayOS - PayOS BAT BUOC gia tri nay phai dung dinh dang UUID. Dung
+            // request.getId() (UUID that, KHONG doi qua cac lan thu lai vi cung 1 ban ghi
+            // PaymentWithdrawRequest duoc tai su dung) - vua dung dinh dang PayOS yeu cau, vua giu
+            // dung ngu nghia idempotent (cung 1 yeu cau logic luon gui cung 1 key).
+            // BUG DA SUA (bao cao nguoi dung 2026-10-15, PayOS tra ve code=20 "Mo ta toi da 25 ky
+            // tu") - chuoi mo ta cu "TaskConnect tra cong hoan thanh cong viec" dai 41 ky tu, vuot
+            // gioi han PayOS. Rut gon con 20 ky tu, van du ro nghia.
+            payout = payOsClient.createPayout(request.getId().toString(), request.getAmount(),
+                    "TaskConnect tra cong", bankAccount.getBankBin(), bankAccountNumber,
+                    request.getId().toString());
+        } catch (PayOsApiException e) {
+            log.warn("PayOS payout that bai (lan thu {}/{}) cho withdrawRequestId={}, accountId={}, amount={}: {}",
+                    attemptsSoFar + 1, PayoutRetryPolicy.MAX_ATTEMPTS, request.getId(), taskerId, request.getAmount(),
+                    e.getMessage());
+            return recordFailedAttempt(request.getId(), taskerId, request.getAmount(), attemptsSoFar + 1,
+                    truncateFailureReason(e.getMessage()));
+        }
+        return markProcessing(request.getId(), payout.id());
+    }
+
+    /**
+     * Ghi nhan 1 lan thu payout PayOS that bai, lan thu thu attemptNumber (1-based) vua xong -
+     * xem Javadoc PayoutRetryPolicy. Con duoi nguong thi hen gio thu lai (PaymentPayoutRetryJob se
+     * nhat len dung luc, KHONG hoan lai balance - van "trong qua trinh thu"); het nguong thi hoan
+     * lai balance THAT SU va chuyen FAILED han.
+     */
+    private WithdrawRequestSummary recordFailedAttempt(UUID requestId, UUID accountId, long amount,
+            int attemptNumber, String failureReason) {
+        if (PayoutRetryPolicy.isExhausted(attemptNumber)) {
+            reverseWithdrawal(requestId, accountId, amount, failureReason);
+            return toWithdrawSummary(withdrawRequestRepository.findById(requestId)
+                    .orElseThrow(() -> new IllegalStateException("Yeu cau rut tien " + requestId + " khong ton tai.")));
+        }
+        Instant nextRetryAt = clock.instant().plus(PayoutRetryPolicy.delayAfter(attemptNumber));
+        return new TransactionTemplate(transactionManager).execute(status -> {
+            PaymentWithdrawRequest request = withdrawRequestRepository.findById(requestId)
+                    .orElseThrow(() -> new IllegalStateException("Yeu cau rut tien " + requestId + " khong ton tai."));
+            request.scheduleRetry(failureReason, attemptNumber, nextRetryAt);
+            return toWithdrawSummary(request);
+        });
+    }
+
+    /** Co it nhat 1 tai khoan ngan hang VERIFIED khong - xem Javadoc PaymentFacade.hasVerifiedBankAccount(). */
+    @Override
+    @Transactional(readOnly = true)
+    public boolean hasVerifiedBankAccount(UUID accountId) {
+        return bankAccountRepository.existsByAccountIdAndStatus(accountId, BankAccountStatus.VERIFIED);
+    }
+
+    /** Khoa idempotency DETERMINISTIC cho yeu cau chi tra tu dong gan voi 1 bookingId - dung chung giua release()/payoutReleasedEarnings(). */
+    private String releaseIdempotencyKey(UUID bookingId) {
+        return "release:" + bookingId;
     }
 
     /**
@@ -366,41 +515,24 @@ class PaymentFacadeImpl implements PaymentFacade {
     }
 
     /**
-     * Rut tien qua PayOS payout - xem Javadoc PaymentFacade.requestWithdrawal(). KHONG
-     * @Transactional ca method (goi PayOS giua 2 buoc DB) - xem debitWalletAndCreateRequest()/
-     * reverseWithdrawal()/markProcessing() tu mo transaction RIENG, NGAN cho tung buoc.
+     * Checkpoint 9 - thay the hoan toan requestWithdrawal() cu (Checkpoint 7, DA XOA - xem
+     * Javadoc PaymentFacade.retryFailedPayout()). Giu cho lai balance (reholdForRetry(), cung
+     * transaction rieng) roi goi lai dung PaymentFacadeImpl.attemptPayout() - TAI SU DUNG y
+     * nguyen logic goi PayOS/xu ly ket qua voi lan dau tien, khac la attemptsSoFar=0 (coi nhu
+     * mot chu ky retry MOI, khong tiep tuc dem tu lan truoc).
      */
     @Override
-    public WithdrawRequestSummary requestWithdrawal(UUID accountId, UUID bankAccountId, long amount,
-            String idempotencyKey) {
-        Optional<PaymentWithdrawRequest> existing = withdrawRequestRepository
-                .findByAccountIdAndIdempotencyKey(accountId, idempotencyKey);
-        if (existing.isPresent()) {
-            return toWithdrawSummary(existing.get());
+    public WithdrawRequestSummary retryFailedPayout(UUID accountId, UUID withdrawRequestId) {
+        PaymentWithdrawRequest request = withdrawRequestRepository.findByIdAndAccountId(withdrawRequestId, accountId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.WITHDRAW_REQUEST_NOT_FOUND));
+        if (request.getStatus() != WithdrawRequestStatus.FAILED) {
+            throw new BusinessException(ErrorCode.WITHDRAW_REQUEST_NOT_FAILED);
         }
-        PaymentBankAccount bankAccount = bankAccountRepository.findByIdAndAccountId(bankAccountId, accountId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_FOUND));
-        if (bankAccount.getStatus() != BankAccountStatus.VERIFIED) {
-            throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED);
-        }
-        WithdrawCreationResult creation = debitWalletAndCreateRequest(accountId, bankAccount.getId(), amount,
-                idempotencyKey);
-        if (!creation.created()) {
-            // Thua dua tao yeu cau (2 request CUNG idempotencyKey toi gan dong thoi) - KHONG goi
-            // PayOS lan 2 cho dung 1 yeu cau, tra ve nguyen trang thai hien tai cua ben da thang.
-            return toWithdrawSummary(creation.request());
-        }
-        PaymentWithdrawRequest request = creation.request();
-        String bankAccountNumber = encryptionService.decrypt(bankAccount.getBankAccountNumberEnc());
-        PayOsClient.Payout payout;
-        try {
-            payout = payOsClient.createPayout(request.getId().toString(), amount, "Rut tien TaskConnect",
-                    bankAccount.getBankBin(), bankAccountNumber, idempotencyKey);
-        } catch (PayOsApiException e) {
-            reverseWithdrawal(request.getId(), accountId, amount, truncateFailureReason(e.getMessage()));
-            throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
-        }
-        return markProcessing(request.getId(), payout.id());
+        reholdForRetry(request.getId(), accountId, request.getAmount());
+        PaymentWithdrawRequest reloaded = withdrawRequestRepository.findById(withdrawRequestId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Yeu cau rut tien " + withdrawRequestId + " khong ton tai."));
+        return attemptPayout(reloaded, accountId, 0);
     }
 
     /** Danh sach yeu cau rut tien - xem Javadoc PaymentFacade.listWithdrawals(). */
@@ -413,41 +545,34 @@ class PaymentFacadeImpl implements PaymentFacade {
     }
 
     /**
-     * Buoc 1 cua rut tien - khoa dong vi (PESSIMISTIC_WRITE, chong TOCTOU khi 2 yeu cau rut gan
-     * dong thoi), kiem tra du so du, tru balance NGAY (WITHDRAW_HOLD) va tao ban ghi PENDING -
-     * tat ca trong 1 transaction NGAN rieng, TRUOC khi goi PayOS (cam goi API ben ngoai trong
-     * transaction dang mo). Thua UNIQUE(account_id, idempotency_key) thi TOAN BO transaction nay
-     * (ke ca tru balance) tu dong ROLLBACK (TransactionTemplate lan truyen exception), khong mat
-     * tien oan - doc lai dung ban ghi cua ben da thang.
+     * Giu cho lai balance (tru lan 2, giong luc tao yeu cau lan dau) va dua yeu cau tu FAILED ve
+     * lai PENDING (xem PaymentWithdrawRequest.reopenForRetry()) - trong 1 transaction rieng,
+     * TRUOC khi goi PayOS (cam goi API ben ngoai trong transaction dang mo). Khoa dong vi
+     * (PESSIMISTIC_WRITE) cung ly do voi luc tao yeu cau rut lan dau - chong TOCTOU neu Tasker
+     * bam "Thu lai" ngay luc balance dang bi dong khac.
      */
-    private WithdrawCreationResult debitWalletAndCreateRequest(UUID accountId, UUID bankAccountId, long amount,
-            String idempotencyKey) {
-        try {
-            PaymentWithdrawRequest request = new TransactionTemplate(transactionManager).execute(status -> {
-                PaymentWallet wallet = walletRepository.findByAccountIdForUpdate(accountId)
-                        .orElseThrow(() -> new BusinessException(ErrorCode.INSUFFICIENT_BALANCE));
-                if (wallet.getBalance() < amount) {
-                    throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE);
-                }
-                Instant now = clock.instant();
-                wallet.withdraw(amount, now);
-                PaymentWithdrawRequest newRequest = PaymentWithdrawRequest.pending(UUID.randomUUID(), wallet.getId(),
-                        bankAccountId, accountId, amount, idempotencyKey, now);
-                withdrawRequestRepository.saveAndFlush(newRequest);
-                transactionRepository.save(PaymentWalletTransaction.withdrawHold(UUID.randomUUID(), wallet.getId(),
-                        amount, newRequest.getId(), now));
-                return newRequest;
-            });
-            return new WithdrawCreationResult(true, request);
-        } catch (DataIntegrityViolationException e) {
-            return withdrawRequestRepository.findByAccountIdAndIdempotencyKey(accountId, idempotencyKey)
-                    .map(request -> new WithdrawCreationResult(false, request))
-                    .orElseThrow(() -> e);
-        }
+    private void reholdForRetry(UUID requestId, UUID accountId, long amount) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            PaymentWallet wallet = walletRepository.findByAccountIdForUpdate(accountId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.INSUFFICIENT_BALANCE));
+            if (wallet.getBalance() < amount) {
+                throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE);
+            }
+            Instant now = clock.instant();
+            wallet.withdraw(amount, now);
+            transactionRepository.save(PaymentWalletTransaction.withdrawHold(UUID.randomUUID(), wallet.getId(),
+                    amount, requestId, now));
+            PaymentWithdrawRequest request = withdrawRequestRepository.findById(requestId)
+                    .orElseThrow(() -> new IllegalStateException("Yeu cau rut tien " + requestId + " khong ton tai."));
+            request.reopenForRetry(now);
+        });
     }
 
     /** Goi PayOS that bai - hoan lai balance (WITHDRAW_REVERSED) va danh dau FAILED, trong 1 transaction NGAN rieng. */
     private void reverseWithdrawal(UUID requestId, UUID accountId, long amount, String failureReason) {
+        log.error("PayOS payout that bai HAN ({} lan) withdrawRequestId={}, accountId={}, amount={} - da hoan lai "
+                + "vao vi, Tasker can tu kich hoat lai qua retryFailedPayout(). Ly do lan cuoi: {}",
+                PayoutRetryPolicy.MAX_ATTEMPTS, requestId, accountId, amount, failureReason);
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             PaymentWallet wallet = walletRepository.findByAccountIdForUpdate(accountId)
                     .orElseThrow(() -> new IllegalStateException(
@@ -470,10 +595,6 @@ class PaymentFacadeImpl implements PaymentFacade {
             request.markProcessing(payosPayoutId, clock.instant());
             return toWithdrawSummary(request);
         });
-    }
-
-    /** Ket qua debitWalletAndCreateRequest() - created=false nghia la thua dua, request la ban ghi cua ben thang. */
-    private record WithdrawCreationResult(boolean created, PaymentWithdrawRequest request) {
     }
 
     /** Cat gon ly do loi PayOS cho vua cot failure_reason (VARCHAR(255)). */
@@ -521,10 +642,26 @@ class PaymentFacadeImpl implements PaymentFacade {
                 account.getAccountHolderName(), account.getStatus(), account.getCreatedAt());
     }
 
+    /** Tien to idempotencyKey cua yeu cau chi tra tu dong tao boi payoutReleasedEarnings() - xem releaseIdempotencyKey(). */
+    private static final String RELEASE_IDEMPOTENCY_PREFIX = "release:";
+
     /** Anh xa entity PaymentWithdrawRequest sang DTO cong khai WithdrawRequestSummary. */
     private WithdrawRequestSummary toWithdrawSummary(PaymentWithdrawRequest request) {
-        return new WithdrawRequestSummary(request.getId(), request.getAmount(), request.getStatus(),
-                request.getFailureReason(), request.getCreatedAt(), request.getCompletedAt());
+        return new WithdrawRequestSummary(request.getId(), parseBookingId(request.getIdempotencyKey()),
+                request.getBankAccountId(), request.getAmount(), request.getStatus(), request.getFailureReason(),
+                request.getRetryCount(), request.getNextRetryAt(), request.getCreatedAt(), request.getCompletedAt());
+    }
+
+    /** Suy bookingId tu idempotencyKey dang "release:{uuid}", null neu khong dung dinh dang nay. */
+    private UUID parseBookingId(String idempotencyKey) {
+        if (idempotencyKey == null || !idempotencyKey.startsWith(RELEASE_IDEMPOTENCY_PREFIX)) {
+            return null;
+        }
+        try {
+            return UUID.fromString(idempotencyKey.substring(RELEASE_IDEMPOTENCY_PREFIX.length()));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /** Lay vi hien co cua 1 tai khoan, hoac tao moi (so du 0) neu day la lan dau can toi vi. */
@@ -544,5 +681,94 @@ class PaymentFacadeImpl implements PaymentFacade {
     private EscrowTopupSummary toTopupSummary(PaymentEscrowTopup topup) {
         return new EscrowTopupSummary(topup.getId(), topup.getEscrowHoldId(), topup.getDeltaAmount(),
                 topup.getStatus(), topup.getCheckoutUrl());
+    }
+
+    /**
+     * Tao nghia vu nop phi nen tang cho luong tien mat - xem Javadoc PaymentFacade.createFeeObligation().
+     * Idempotent qua UNIQUE(booking_id): da co nghia vu cho bookingId nay thi tra ve nguyen (tranh
+     * tao trung neu confirmCompletion() vo tinh duoc goi lai).
+     */
+    @Override
+    @Transactional
+    public PlatformFeeObligationSummary createFeeObligation(UUID bookingId, UUID taskerId, long amount) {
+        Optional<PlatformFeeObligation> existing = feeObligationRepository.findByBookingId(bookingId);
+        if (existing.isPresent()) {
+            return toFeeObligationSummary(existing.get());
+        }
+        Instant now = clock.instant();
+        PlatformFeeObligation obligation = PlatformFeeObligation.pending(UUID.randomUUID(), bookingId, taskerId,
+                amount, now.plus(PLATFORM_FEE_PAYMENT_DEADLINE), now);
+        try {
+            feeObligationRepository.saveAndFlush(obligation);
+        } catch (DataIntegrityViolationException e) {
+            // Da co 1 nghia vu khac duoc tao gan dong thoi - doc lai dung ban ghi da thang UNIQUE constraint.
+            return feeObligationRepository.findByBookingId(bookingId).map(this::toFeeObligationSummary)
+                    .orElseThrow(() -> e);
+        }
+        return toFeeObligationSummary(obligation);
+    }
+
+    /**
+     * Buoc 2 cua nop phi nen tang - xem Javadoc PaymentFacade.requestFeeObligationCheckoutLink().
+     * Cung pattern voi requestTopupCheckoutLink(): goi PayOS NGOAI transaction, gan ket qua trong
+     * 1 transaction NGAN RIENG.
+     */
+    @Override
+    public Optional<PlatformFeeObligationSummary> requestFeeObligationCheckoutLink(UUID bookingId) {
+        Optional<PlatformFeeObligation> maybeObligation = feeObligationRepository.findByBookingId(bookingId);
+        if (maybeObligation.isEmpty()) {
+            return Optional.empty();
+        }
+        PlatformFeeObligation obligation = maybeObligation.get();
+        if (obligation.getCheckoutUrl() != null) {
+            return Optional.of(toFeeObligationSummary(obligation));
+        }
+        long orderCode = payOsClient.generateOrderCode();
+        String cancelUrl = frontendProperties.frontendBaseUrl() + "/payment/platform-fee-cancel?bookingId=" + bookingId;
+        String returnUrl = frontendProperties.frontendBaseUrl() + "/payment/platform-fee-return?bookingId=" + bookingId;
+        PayOsClient.PaymentLink link;
+        try {
+            link = payOsClient.createPaymentLink(orderCode, obligation.getAmount(), "TCF" + orderCode, cancelUrl,
+                    returnUrl);
+        } catch (PayOsApiException e) {
+            throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
+        }
+        UUID obligationId = obligation.getId();
+        return new TransactionTemplate(transactionManager).execute(status -> {
+            PlatformFeeObligation reloaded = feeObligationRepository.findById(obligationId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+            reloaded.attachCheckoutUrl(String.valueOf(orderCode), link.checkoutUrl());
+            return Optional.of(toFeeObligationSummary(reloaded));
+        });
+    }
+
+    /** Doc nghia vu nop phi nen tang theo bookingId - xem Javadoc PaymentFacade.findFeeObligation(). */
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<PlatformFeeObligationSummary> findFeeObligation(UUID bookingId) {
+        return feeObligationRepository.findByBookingId(bookingId).map(this::toFeeObligationSummary);
+    }
+
+    /** Tasker co nghia vu phi nen tang nao dang OVERDUE khong - xem Javadoc PaymentFacade.hasOverdueFeeObligation(). */
+    @Override
+    @Transactional(readOnly = true)
+    public boolean hasOverdueFeeObligation(UUID taskerId) {
+        return feeObligationRepository.existsByTaskerIdAndStatus(taskerId, PlatformFeeObligationStatus.OVERDUE);
+    }
+
+    /** Danh sach nghia vu phi nen tang chua tra cua 1 Tasker - xem Javadoc PaymentFacade.findUnpaidFeeObligations(). */
+    @Override
+    @Transactional(readOnly = true)
+    public List<PlatformFeeObligationSummary> findUnpaidFeeObligations(UUID taskerId) {
+        return feeObligationRepository
+                .findByTaskerIdAndStatusInOrderByDueAtAsc(taskerId,
+                        List.of(PlatformFeeObligationStatus.PENDING, PlatformFeeObligationStatus.OVERDUE))
+                .stream().map(this::toFeeObligationSummary).toList();
+    }
+
+    /** Anh xa entity PlatformFeeObligation sang DTO cong khai PlatformFeeObligationSummary. */
+    private PlatformFeeObligationSummary toFeeObligationSummary(PlatformFeeObligation obligation) {
+        return new PlatformFeeObligationSummary(obligation.getId(), obligation.getBookingId(),
+                obligation.getAmount(), obligation.getStatus(), obligation.getDueAt(), obligation.getCheckoutUrl());
     }
 }

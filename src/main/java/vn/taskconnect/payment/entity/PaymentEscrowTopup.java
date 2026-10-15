@@ -52,17 +52,22 @@ public class PaymentEscrowTopup {
     @Column(name = "paid_at")
     private Instant paidAt;
 
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
     protected PaymentEscrowTopup() {
         // JPA
     }
 
     /** Tao 1 phien thanh toan chi phi phat sinh moi - luon bat dau PENDING, chua co payosOrderCode/checkoutUrl (gan sau khi goi PayOsClient). */
-    public static PaymentEscrowTopup pending(UUID id, UUID escrowHoldId, long deltaAmount, Instant now) {
+    public static PaymentEscrowTopup pending(UUID id, UUID escrowHoldId, long deltaAmount, Instant expiresAt,
+            Instant now) {
         PaymentEscrowTopup topup = new PaymentEscrowTopup();
         topup.id = id;
         topup.escrowHoldId = escrowHoldId;
         topup.deltaAmount = deltaAmount;
         topup.status = EscrowTopupStatus.PENDING;
+        topup.expiresAt = expiresAt;
         topup.createdAt = now;
         return topup;
     }
@@ -84,6 +89,17 @@ public class PaymentEscrowTopup {
         }
         this.status = EscrowTopupStatus.PAID;
         this.paidAt = now;
+    }
+
+    /**
+     * Het han thanh toan (job quet dinh ky PaymentEscrowTopupExpiryJob, quyet dinh nguoi dung
+     * 2026-10-14) - PENDING -> FAILED. Nem IllegalStateException neu khong dang PENDING.
+     */
+    public void markFailed(Instant now) {
+        if (status != EscrowTopupStatus.PENDING) {
+            throw new IllegalStateException("Escrow topup " + id + " khong o trang thai PENDING.");
+        }
+        this.status = EscrowTopupStatus.FAILED;
     }
 
     /** Id noi bo cua phien thanh toan nay. */
@@ -124,5 +140,10 @@ public class PaymentEscrowTopup {
     /** Thoi diem webhook xac nhan PAID, null neu chua thanh toan. */
     public Instant getPaidAt() {
         return paidAt;
+    }
+
+    /** Han thanh toan, null cho du lieu tao truoc 2026-10-14 (chua co khai niem het han). */
+    public Instant getExpiresAt() {
+        return expiresAt;
     }
 }

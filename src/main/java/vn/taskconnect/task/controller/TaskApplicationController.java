@@ -3,6 +3,8 @@ package vn.taskconnect.task.controller;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,8 +16,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.taskconnect.booking.api.BookingFacade;
+import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.booking.api.dto.BookingSummary;
+import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.response.ApiResponse;
+import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 import vn.taskconnect.task.dto.request.ApplyToTaskRequest;
 import vn.taskconnect.task.dto.request.ConfirmApplicationRequest;
@@ -24,10 +29,13 @@ import vn.taskconnect.task.dto.request.InquireRequest;
 import vn.taskconnect.task.dto.request.InviteTaskerRequest;
 import vn.taskconnect.task.dto.request.SubmitExtraCostBatchRequest;
 import vn.taskconnect.task.dto.request.UpdateBookingLocationRequest;
+import vn.taskconnect.task.dto.response.BookingRedirectResponse;
 import vn.taskconnect.task.dto.response.ConfirmApplicationResponse;
+import vn.taskconnect.task.dto.response.EarningLedgerEntryResponse;
 import vn.taskconnect.task.dto.response.ExtraCostImageUploadUrlResponse;
 import vn.taskconnect.task.dto.response.ExtraCostMoneySummaryResponse;
 import vn.taskconnect.task.dto.response.MyApplicationResponse;
+import vn.taskconnect.task.dto.response.MyPlatformFeeObligationResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationResponse;
 import vn.taskconnect.task.dto.response.TaskFeedItemResponse;
 import vn.taskconnect.task.dto.response.TaskPriceHistoryEntryResponse;
@@ -46,6 +54,8 @@ import vn.taskconnect.task.service.TaskExtraCostService;
 @RestController
 @RequestMapping("/api/v1/tasks")
 public class TaskApplicationController {
+
+    private static final Logger log = LoggerFactory.getLogger(TaskApplicationController.class);
 
     private final TaskApplicationService applicationService;
     private final TaskExtraCostService extraCostService;
@@ -139,6 +149,26 @@ public class TaskApplicationController {
         return ApiResponse.ok(applicationService.listMyApplications(principal.accountId()));
     }
 
+    /** So thu nhap (danh sach yeu cau chi tra kem ten viec) cua chinh Tasker dang goi - man "Thu nhap của tôi". */
+    @GetMapping("/applications/my-earnings")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<List<EarningLedgerEntryResponse>> getMyEarnings(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal) {
+        return ApiResponse.ok(applicationService.listMyEarnings(principal.accountId()));
+    }
+
+    /**
+     * Danh sach nghia vu nop phi nen tang CHUA tra cua chinh Tasker dang goi (luong "tra tien
+     * mat", quyet dinh nguoi dung 2026-10-15) - dung cho banner nhac no o TaskerOverview/
+     * TaskerJobsPage, de Tasker thay ngay ca khi khong mo dung trang chi tiet cong viec lien quan.
+     */
+    @GetMapping("/applications/my-platform-fee-obligations")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<List<MyPlatformFeeObligationResponse>> getMyPlatformFeeObligations(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal) {
+        return ApiResponse.ok(applicationService.listMyPlatformFeeObligations(principal.accountId()));
+    }
+
     /**
      * Toan bo lich su gia (chi ghi them) cua 1 application - dung cho man "Lich su gia". Ca
      * Poster va Tasker cua don do xem duoc (khong @PreAuthorize theo role, kiem tra quyen o
@@ -179,6 +209,11 @@ public class TaskApplicationController {
      * BookingFacade.requestEscrowCheckoutLink()). task.assignTo()/cascade REJECTED_AUTO cac ung
      * vien con lai CHUA xay ra o day nua - doi den khi Poster thanh toan xong that (webhook PayOS,
      * xem TaskApplicationService.finalizeAfterEscrowHeld()).
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - CHI goi requestEscrowCheckoutLink() cho
+     * FULL_ESCROW. FEE_ONLY_ESCROW (luong "tra tien mat") booking da CONFIRMED thang, KHONG co
+     * escrow hold nao de xin link - goi se nem BusinessException(PAY-404-ESCROW_NOT_FOUND) va lam
+     * hong ca response du phan "Chon nguoi nay" da thanh cong that su.
      */
     @PostMapping("/{taskId}/applications/{applicationId}/confirm")
     @PreAuthorize("hasRole('TASK_POSTER')")
@@ -187,9 +222,37 @@ public class TaskApplicationController {
             @Valid @RequestBody ConfirmApplicationRequest request) {
         ConfirmApplicationResponse result = applicationService.confirm(principal.accountId(), taskId, applicationId,
                 request.paymentMethod());
+        if (result.paymentMethod() != PaymentMethod.FULL_ESCROW) {
+            return ApiResponse.ok(result, "Đã giao việc cho Tasker này.");
+        }
         String checkoutUrl = bookingFacade.requestEscrowCheckoutLink(applicationId).checkoutUrl();
         return ApiResponse.ok(result.withCheckoutUrl(checkoutUrl),
                 "Vui lòng thanh toán để xác nhận chọn Tasker này.");
+    }
+
+    /**
+     * Poster xin lai link thanh toan PayOS cho escrow dang PENDING cua application nay - dung khi
+     * checkoutUrl tra ve luc confirm() bi null (loi tam thoi PayOS) hoac Poster tai lai trang,
+     * thoat roi quay lai sau. Idempotent, an toan goi nhieu lan.
+     */
+    @PostMapping("/{taskId}/applications/{applicationId}/escrow-checkout-link")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingSummary> requestEscrowCheckoutLink(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID taskId,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.requestEscrowCheckoutLink(principal.accountId(), taskId, applicationId));
+    }
+
+    /**
+     * Tra nguoc bookingId -> taskId/applicationId - dung boi trang landing FE bat PayOS dieu
+     * huong ve sau thanh toan/huy (chi co bookingId trong query string, xem Javadoc
+     * TaskApplicationService.resolveBookingRedirect()).
+     */
+    @GetMapping("/applications/by-booking/{bookingId}")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingRedirectResponse> resolveBookingRedirect(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID bookingId) {
+        return ApiResponse.ok(applicationService.resolveBookingRedirect(principal.accountId(), bookingId));
     }
 
     /** Poster tu choi mot ung vien. */
@@ -284,7 +347,7 @@ public class TaskApplicationController {
                 "Đã từ chối khoản chi phí phát sinh.");
     }
 
-    /** Poster bam "Nap" de nap them (gia lap) cho du so phai tra sau khi cac batch da duyet tang len. */
+    /** Poster bam "Nap" - tao phien PayOS that cho du so phai tra sau khi cac batch da duyet tang len. */
     @PostMapping("/applications/{applicationId}/extra-costs/top-up")
     @PreAuthorize("hasRole('TASK_POSTER')")
     public ApiResponse<ExtraCostMoneySummaryResponse> topUpExtraCost(
@@ -353,15 +416,50 @@ public class TaskApplicationController {
     /**
      * Poster xac nhan cong viec da hoan tat (2026-10-05) - Booking VA Task cung chuyen
      * COMPLETED, dong thoi giai ngan THAT cho Tasker (2026-10-07, xem Javadoc
-     * BookingFacade.confirmCompletion()). Danh gia hai chieu van ngoai pham vi - xem
-     * PostAssignmentFlow.tsx.
+     * BookingFacade.confirmCompletion()). Tu Checkpoint 8 (2026-10-12, quyet dinh nguoi dung) goi
+     * them BUOC 2 ngay sau: BookingFacade.payoutReleasedEarnings() - tu dong chi tra THAT cho
+     * Tasker qua PayOS payout ngay luc nay, KHONG con cho Tasker tu bam "Rut tien" (tranh giu so
+     * du de Tasker tu quyet dinh rut luc nao - diem mau chot de khong bi xem la vi dien tu). Loi
+     * o buoc 2 (PayOS tam thoi khong kha dung) bi BAT va CHI log canh bao - KHONG duoc chan phan
+     * hoi thanh cong cho Poster, vi viec "xac nhan hoan tat" cua HO da thuc su xong; tien da duoc
+     * PaymentFacadeImpl.payoutReleasedEarnings() hoan lai an toan vao vi Tasker, co the thu lai
+     * sau qua PaymentWithdrawReconciliationJob hoac goi lai endpoint rut tien thu cong. Danh gia
+     * hai chieu van ngoai pham vi - xem PostAssignmentFlow.tsx.
      */
     @PostMapping("/applications/{applicationId}/booking/confirm-complete")
     @PreAuthorize("hasRole('TASK_POSTER')")
     public ApiResponse<BookingSummary> confirmBookingCompletion(
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
-        return ApiResponse.ok(applicationService.confirmBookingCompletion(applicationId, principal.accountId()),
-                "Đã xác nhận hoàn tất công việc.");
+        BookingSummary summary = applicationService.confirmBookingCompletion(applicationId, principal.accountId());
+        try {
+            bookingFacade.payoutReleasedEarnings(applicationId);
+        } catch (BusinessException e) {
+            log.warn("Chi tra tu dong cho Tasker loi sau khi xac nhan hoan tat applicationId={}: {}", applicationId,
+                    e.getMessage());
+        }
+        return ApiResponse.ok(summary, "Đã xác nhận hoàn tất công việc.");
+    }
+
+    /**
+     * Tasker xem nghia vu nop phi nen tang cho booking tra tien mat (PaymentMethod.FEE_ONLY_ESCROW,
+     * quyet dinh nguoi dung 2026-10-15) - rong (tra null) neu booking nay la FULL_ESCROW hoac chua
+     * nghiem thu xong, xem Javadoc TaskApplicationService.getPlatformFeeObligation().
+     */
+    @GetMapping("/applications/{applicationId}/booking/platform-fee")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<PlatformFeeObligationSummary> getPlatformFeeObligation(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
+        return ApiResponse.ok(
+                applicationService.getPlatformFeeObligation(applicationId, principal.accountId()).orElse(null));
+    }
+
+    /** Tasker bam "Thanh toan" cho nghia vu phi nen tang - xin checkoutUrl PayOS, xem Javadoc TaskApplicationService.requestPlatformFeeObligationCheckoutLink(). */
+    @PostMapping("/applications/{applicationId}/booking/platform-fee/checkout-link")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<PlatformFeeObligationSummary> requestPlatformFeeObligationCheckoutLink(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService
+                .requestPlatformFeeObligationCheckoutLink(applicationId, principal.accountId()).orElse(null));
     }
 
     /** Xin presigned URL de Tasker tu tai 1 anh minh chung chi phi phat sinh len S3. */

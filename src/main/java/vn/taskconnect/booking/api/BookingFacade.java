@@ -27,6 +27,14 @@ public interface BookingFacade {
     Optional<BookingSummary> findByTaskId(UUID taskId);
 
     /**
+     * Booking theo chinh id cua no, rong neu khong ton tai (Checkpoint 11) - dung de Task ghep
+     * ten viec vao so thu nhap Tasker tu bookingId tho ma Payment tra ve (PaymentFacade khong
+     * duoc goi nguoc len Booking/Task nen khong tu ghep duoc, xem Javadoc
+     * WithdrawRequestSummary.bookingId phia Payment).
+     */
+    Optional<BookingSummary> findById(UUID bookingId);
+
+    /**
      * Tao 1 booking-lite ngay sau khi Poster chon xong 1 ung vien o UC11 VA giu tien thanh cong
      * qua PaymentFacade (xem BookingFacadeImpl) - luon CONFIRMED (GUARDRAIL 2 CLAUDE.md da thoa
      * man that su tu 2026-10-02, khac PENDING_ESCROW truoc day khi Payment chua ton tai). Chi
@@ -148,6 +156,24 @@ public interface BookingFacade {
      * FORBIDDEN neu actingPosterId khong phai poster cua booking nay,
      * BOOKING_NOT_AWAITING_CONFIRMATION neu Tasker chua bao hoan tat. Danh gia hai chieu van
      * ngoai pham vi - xem PostAssignmentFlow.tsx.
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - tham so approvedExtraTotal (tong cac batch
+     * chi phi phat sinh da duyet, 0 neu khong co) CHI co y nghia voi FEE_ONLY_ESCROW (luong "tra
+     * tien mat") - FULL_ESCROW bo qua tham so nay (da co heldAmount THAT tu Payment, da gom san
+     * phan phat sinh neu Poster da "Nap" du). Nghia vu phi nen tang cho booking tien mat tinh tren
+     * (feeBaseAmount + approvedExtraTotal), khong chi feeBaseAmount - xem
+     * TaskApplicationService.confirmBookingCompletion() (noi doc approvedExtraTotal qua
+     * TaskExtraCostService, Booking khong duoc doc nguoc module Task).
      */
-    BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId);
+    BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId, long approvedExtraTotal);
+
+    /**
+     * Buoc 2 (Checkpoint 8, quyet dinh nguoi dung) cua "Xac nhan hoan tat" - goi PayOS payout
+     * THAT NGAY cho Tasker, uy quyen PaymentFacade.payoutReleasedEarnings(). Goi SAU khi
+     * confirmCompletion() da commit (controller goi 2 buoc lien tiep, KHONG cung 1 transaction -
+     * cam goi API ben ngoai trong transaction dang mo). KHONG @Transactional. Idempotent theo
+     * applicationId/bookingId - goi lai an toan. Nem BOOKING_NOT_FOUND neu application chua tung
+     * duoc chon o UC11.
+     */
+    void payoutReleasedEarnings(UUID applicationId);
 }

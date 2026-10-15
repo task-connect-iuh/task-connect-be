@@ -17,6 +17,11 @@ public record BookingEscrowSummary(
         PaymentMethod paymentMethod,
         long heldAmount,
         EscrowHoldStatus status,
-        String pendingTopupCheckoutUrl
+        String pendingTopupCheckoutUrl,
+        // Them 2026-10-14 - phien "Nap" moi nhat da het han ma Poster chua thanh toan, dung de
+        // TaskExtraCostService.buildSummary() tu revert lazy batch APPROVED lien quan ve EXPIRED
+        // (xem Javadoc PaymentFacade.latestTopupExpired(), dong OPEN-QUESTIONS.md "Het han thanh
+        // toan chi phi phat sinh").
+        boolean latestTopupExpired
 ) {
 }

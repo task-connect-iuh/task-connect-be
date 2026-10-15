@@ -95,7 +95,7 @@ class TaskExtraCostServiceTest {
         when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
         when(bookingFacade.getEscrowBreakdown(APPLICATION_ID)).thenReturn(Optional.of(
                 new BookingEscrowSummary(UUID.randomUUID(), 500_000L, PaymentMethod.FEE_ONLY_ESCROW, 40_000L,
-                        EscrowHoldStatus.HELD, null)));
+                        EscrowHoldStatus.HELD, null, false)));
 
         assertThatThrownBy(() -> service.submit(TASKER_ID, APPLICATION_ID, null, oneItem()))
                 .isInstanceOf(BusinessException.class)
@@ -110,7 +110,7 @@ class TaskExtraCostServiceTest {
         when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
         when(bookingFacade.getEscrowBreakdown(APPLICATION_ID)).thenReturn(Optional.of(
                 new BookingEscrowSummary(UUID.randomUUID(), 500_000L, PaymentMethod.FULL_ESCROW, 500_000L,
-                        EscrowHoldStatus.HELD, null)));
+                        EscrowHoldStatus.HELD, null, false)));
         when(batchRepository.existsByApplicationIdAndStatus(APPLICATION_ID, ExtraCostBatchStatus.PENDING)).thenReturn(true);
 
         assertThatThrownBy(() -> service.submit(TASKER_ID, APPLICATION_ID, null, oneItem()))
@@ -126,7 +126,7 @@ class TaskExtraCostServiceTest {
         when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
         when(bookingFacade.getEscrowBreakdown(APPLICATION_ID)).thenReturn(Optional.of(
                 new BookingEscrowSummary(UUID.randomUUID(), 500_000L, PaymentMethod.FULL_ESCROW, 500_000L,
-                        EscrowHoldStatus.HELD, null)));
+                        EscrowHoldStatus.HELD, null, false)));
         when(batchRepository.existsByApplicationIdAndStatus(APPLICATION_ID, ExtraCostBatchStatus.PENDING)).thenReturn(false);
         when(batchRepository.countByApplicationId(APPLICATION_ID)).thenReturn(0);
         when(batchRepository.save(any(TaskExtraCostBatch.class))).thenAnswer(invocation -> invocation.getArgument(0));
