@@ -294,7 +294,11 @@ public enum ErrorCode {
 
     // --- MAP ---
     MAP_PROVIDER_ERROR("MAP-502-PROVIDER_ERROR", HttpStatus.BAD_GATEWAY,
-            "Không kết nối được dịch vụ bản đồ (VietMap), vui lòng thử lại sau.");
+            "Không kết nối được dịch vụ bản đồ (VietMap), vui lòng thử lại sau."),
+
+    // --- NTF ---
+    NOTIFICATION_NOT_FOUND("NTF-404-NOTIFICATION_NOT_FOUND", HttpStatus.NOT_FOUND,
+            "Không tìm thấy thông báo này.");
 
     private final String code;
     private final HttpStatus status;

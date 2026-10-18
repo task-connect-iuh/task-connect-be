@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.user.api.UserFacade;
 import vn.taskconnect.user.api.dto.ServiceCategorySummary;
+import vn.taskconnect.user.api.dto.TaskerLocationSummary;
 import vn.taskconnect.user.api.dto.TaskerMatchCandidateSummary;
 import vn.taskconnect.user.api.dto.UserProfileSummary;
 import vn.taskconnect.user.entity.TaskerSkillProfile;
@@ -129,5 +130,16 @@ class UserFacadeImpl implements UserFacade {
                     profile.getPreferredRadiusKm(), profile.getBio(), slots));
         }
         return candidates;
+    }
+
+    /**
+     * Doc toa do vi tri da khai bao cua Tasker. Rong neu chua co ho so, hoac co ho so nhung
+     * location_lat/location_lng con null (tai khoan cu chua tung khai bao toa do).
+     */
+    @Override
+    public Optional<TaskerLocationSummary> findOwnLocation(UUID accountId) {
+        return profileRepository.findByAccountId(accountId)
+                .filter(profile -> profile.getLocationLat() != null && profile.getLocationLng() != null)
+                .map(profile -> new TaskerLocationSummary(profile.getLocationLat(), profile.getLocationLng()));
     }
 }

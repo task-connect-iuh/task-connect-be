@@ -214,4 +214,16 @@ public class ChatController {
         return ApiResponse.ok(chatService.withdrawRescheduleProposal(applicationId, messageId, principal.accountId()),
                 "Đã thu hồi đề xuất đổi lịch.");
     }
+
+    /**
+     * De xuat doi lich dang PROPOSED cua 1 application (null neu khong co) - FE (PostAssignmentFlow.tsx)
+     * goi khi vao man chi tiet viec de khoi tao card thong bao, truoc khi co cap nhat realtime qua
+     * WebSocket "/topic/booking/{applicationId}/reschedule-proposal".
+     */
+    @GetMapping("/applications/{applicationId}/reschedule-proposals/pending")
+    public ApiResponse<ChatMessageResponse> getPendingRescheduleProposal(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
+        return ApiResponse.ok(
+                chatService.findPendingRescheduleProposal(applicationId, principal.accountId()).orElse(null));
+    }
 }

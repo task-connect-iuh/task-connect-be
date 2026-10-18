@@ -115,4 +115,15 @@ public interface BookingFacade {
      * ngoai pham vi - xem PostAssignmentFlow.tsx.
      */
     BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId);
+
+    /**
+     * Dong Task gan voi application nay sau khi CA HAI ben da cong khai danh gia (UC15,
+     * 2026-10-14, quyet dinh nguoi dung) - goi tu ReviewFacadeImpl.submit() ngay sau khi phat
+     * hien danh gia cua ca hai ben vua duoc publish() cung luc. Booking dong vai tro cau noi vi
+     * Review chi duoc phep goi Booking (xem 10-module-boundary.md), khong duoc goi thang Task -
+     * cung tinh than voi confirmCompletion() goi taskFacade.completeTask(). Khong tu kiem tra
+     * "da du 2 danh gia chua" o day - Review da tu dam bao dieu kien do truoc khi goi toi day.
+     * Nem BOOKING_NOT_FOUND neu application chua tung co booking.
+     */
+    void closeTaskAfterReviews(UUID applicationId);
 }

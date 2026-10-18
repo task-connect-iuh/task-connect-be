@@ -235,14 +235,32 @@ public class Task {
      * BookingFacadeImpl.confirmCompletion() ngay sau khi Booking chuyen COMPLETED (cung
      * transaction - xem Javadoc Booking.confirmCompletion()). Nem IllegalStateException neu
      * khong dang ASSIGNED, cung convention bao ve invariant voi assignTo()/cancelByPoster().
-     * CLOSED (buoc luu tru sau danh gia hai chieu) van ngoai pham vi dot nay - module Review
-     * chua ton tai.
+     * Giai ngan that cung xay ra trong cung transaction nay (xem Javadoc
+     * BookingFacadeImpl.confirmCompletion()) - tai thoi diem status chuyen COMPLETED, tien da
+     * giai ngan xong. CLOSED (buoc luu tru sau danh gia hai chieu) la transition rieng, xem
+     * close() ben duoi.
      */
     public void markCompleted(Instant now) {
         if (status != TaskStatus.ASSIGNED) {
             throw new IllegalStateException("Task " + id + " khong o trang thai ASSIGNED.");
         }
         this.status = TaskStatus.COMPLETED;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Dong cong viec sau khi CA HAI ben da cong khai danh gia (UC15, 2026-10-14, quyet dinh
+     * nguoi dung) - COMPLETED -> CLOSED, buoc luu tru cuoi cung cua vong doi. Goi tu
+     * TaskFacadeImpl.closeTask(), duoc kich hoat boi BookingFacadeImpl.closeTaskAfterReviews()
+     * <- ReviewFacadeImpl.submit() ngay khi phat hien danh gia cua ca hai ben vua duoc cong khai
+     * cung luc. Nem IllegalStateException neu khong dang COMPLETED, cung convention voi
+     * markCompleted().
+     */
+    public void close(Instant now) {
+        if (status != TaskStatus.COMPLETED) {
+            throw new IllegalStateException("Task " + id + " khong o trang thai COMPLETED.");
+        }
+        this.status = TaskStatus.CLOSED;
         this.updatedAt = now;
     }
 

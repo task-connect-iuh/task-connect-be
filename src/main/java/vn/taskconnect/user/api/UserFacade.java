@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import vn.taskconnect.user.api.dto.ServiceCategorySummary;
+import vn.taskconnect.user.api.dto.TaskerLocationSummary;
 import vn.taskconnect.user.api.dto.TaskerMatchCandidateSummary;
 import vn.taskconnect.user.api.dto.UserProfileSummary;
 
@@ -59,4 +60,12 @@ public interface UserFacade {
      * nghiep vu cua module goi.
      */
     List<TaskerMatchCandidateSummary> findMatchCandidates(UUID categoryId);
+
+    /**
+     * Toa do vi tri da khai bao cua chinh Tasker dang goi (user_profiles.location_lat/
+     * location_lng), dung de module khac tu tinh khoang cach (vd Task hien khoang cach toi
+     * dia diem cong viec o the "Viec cua toi"). Rong neu chua tung tao ho so, hoac da co ho
+     * so nhung chua khai bao toa do (tai khoan cu truoc khi form Ho so bat buoc chon dia chi).
+     */
+    Optional<TaskerLocationSummary> findOwnLocation(UUID accountId);
 }

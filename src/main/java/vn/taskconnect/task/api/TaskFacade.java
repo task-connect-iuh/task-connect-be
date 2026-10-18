@@ -114,4 +114,14 @@ public interface TaskFacade {
      * ra tu luong hop le - xem Javadoc Task.markCompleted()).
      */
     void completeTask(UUID taskId);
+
+    /**
+     * Dong Task sang CLOSED sau khi ca hai ben da danh gia xong (UC15, 2026-10-14, quyet dinh
+     * nguoi dung) - COMPLETED -> CLOSED, buoc luu tru cuoi cung cua vong doi. Dung boi
+     * BookingFacadeImpl.closeTaskAfterReviews(), cung convention voi completeTask() (Booking la
+     * noi goi, khong tu kiem tra quyen o day - Review/Booking da tu xac dinh dieu kien hop le
+     * truoc khi goi toi day). Nem IllegalStateException neu task khong dang COMPLETED (khong nen
+     * xay ra tu luong hop le - xem Javadoc Task.close()).
+     */
+    void closeTask(UUID taskId);
 }
