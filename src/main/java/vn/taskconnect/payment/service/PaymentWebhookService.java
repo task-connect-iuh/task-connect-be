@@ -177,9 +177,19 @@ public class PaymentWebhookService {
      * Webhook khop 1 phien topup chi phi phat sinh - PENDING -> PAID, cong deltaAmount vao
      * held_amount cua escrow hold tuong ung. KHONG publish outbox - khong co module khac can
      * bao bat dong bo (FE doc lai qua GET summary, khong co state machine nao khac phai doi).
+     *
+     * <p>Addendum (bao cao nguoi dung - fix "duyet nhieu lan chi tinh lan dau", xem Javadoc
+     * PaymentFacadeImpl.topUpToTarget()) - topup nay co the da bi SIEU (FAILED) boi 1 lan "Nap"
+     * sau do (Poster duyet them batch moi trong luc link PayOS cu van con PENDING chua tra), NHUNG
+     * Poster van tra tien dung link CU that su (vd tab cu con mo, khong biet da co link moi). Webhook
+     * cho link cu nay VAN la tien that da ve - KHONG duoc coi "topup da chet thi webhook la rac"
+     * roi return im lang (se mat tien that cua Poster). Nhanh FAILED rieng: cong thang
+     * webhookAmount vao held_amount, GIU NGUYEN status FAILED cua ban ghi nay (no da "chet" ve mat
+     * nghiep vu tu lau, phien PENDING moi hon moi la nguon su that FE dang doc) - chi can dam bao
+     * tien khong bien mat. PAID that su (dung luc) van la nhanh binh thuong ben duoi.
      */
     private void handleTopupPayment(PaymentEscrowTopup topup, long webhookAmount) {
-        if (topup.getStatus() != EscrowTopupStatus.PENDING) {
+        if (topup.getStatus() == EscrowTopupStatus.PAID) {
             return;
         }
         if (webhookAmount != topup.getDeltaAmount()) {
@@ -189,6 +199,15 @@ public class PaymentWebhookService {
                 .orElseThrow(() -> new IllegalStateException(
                         "Escrow topup " + topup.getId() + " tro toi escrow hold khong ton tai."));
         Instant now = clock.instant();
+        if (topup.getStatus() == EscrowTopupStatus.FAILED) {
+            hold.increaseHeldAmount(webhookAmount, now);
+            try {
+                escrowHoldRepository.saveAndFlush(hold);
+            } catch (OptimisticLockingFailureException e) {
+                throw e;
+            }
+            return;
+        }
         topup.markPaid(now);
         hold.increaseHeldAmount(topup.getDeltaAmount(), now);
         try {

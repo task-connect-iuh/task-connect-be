@@ -25,6 +25,15 @@ import vn.taskconnect.payment.api.WithdrawRequestStatus;
  * {@link #reopenForRetry} (PaymentFacade.retryFailedPayout(), KHONG the tu chon so tien/tai
  * khoan khac - luon dung so tien/tai khoan cua chinh yeu cau nay, tranh tro thanh "rut tien tu do"
  * gan voi dinh nghia vi dien tu).
+ *
+ * <p>Addendum (bao cao nguoi dung - retry 6/6 lan deu loi 606 "Idempotency key da ton tai", xem
+ * V85) - payosAttemptKey TACH RIENG khoi id/idempotencyKey, la UUID thuc su gui PayOS qua header
+ * x-idempotency-key (PaymentFacadeImpl.attemptPayout()). 6 lan thu TU DONG trong 1 chu ky (PENDING,
+ * attempt 1..6) dung CHUNG 1 payosAttemptKey (dung muc dich idempotent that: PayOS tra loi an toan
+ * "da xu ly" neu 1 lan truoc that ra da toi noi ma minh mat ket noi khong biet). Nhung reopenForRetry()
+ * (Tasker chu dong "Thu lai" sau khi FAILED han) PHAI sinh payosAttemptKey MOI - neu giu nguyen
+ * UUID cu va key do da tung toi PayOS tu chu ky truoc, moi lan thu trong chu ky moi se bi PayOS tu
+ * choi 606 vinh vien, khong co cach nao thoat.
  */
 @Entity
 @Table(name = "payment_withdraw_requests")
@@ -56,6 +65,9 @@ public class PaymentWithdrawRequest {
 
     @Column(name = "payos_payout_id", length = 100)
     private String payosPayoutId;
+
+    @Column(name = "payos_attempt_key", nullable = false, length = 36)
+    private String payosAttemptKey;
 
     @Column(name = "retry_count", nullable = false)
     private int retryCount;
@@ -90,6 +102,7 @@ public class PaymentWithdrawRequest {
         request.accountId = accountId;
         request.amount = amount;
         request.idempotencyKey = idempotencyKey;
+        request.payosAttemptKey = id.toString();
         request.status = WithdrawRequestStatus.PENDING;
         request.retryCount = 0;
         request.createdAt = now;
@@ -164,6 +177,9 @@ public class PaymentWithdrawRequest {
         this.nextRetryAt = null;
         this.failureReason = null;
         this.completedAt = null;
+        // Sinh key MOI cho chu ky retry nay - xem Javadoc class ve ly do (key cu co the da "chay"
+        // o PayOS tu chu ky truoc, gay 606 vinh vien neu dung lai).
+        this.payosAttemptKey = UUID.randomUUID().toString();
     }
 
     /** Id noi bo cua yeu cau nay. */
@@ -199,6 +215,14 @@ public class PaymentWithdrawRequest {
     /** Ma payout PayOS tra ve sau khi goi thanh cong, null neu chua goi/chua co. */
     public String getPayosPayoutId() {
         return payosPayoutId;
+    }
+
+    /**
+     * UUID gui PayOS qua header x-idempotency-key cho CHU KY retry hien tai (6 lan tu dong dung
+     * chung 1 gia tri) - KHAC id/idempotencyKey, xem Javadoc class.
+     */
+    public String getPayosAttemptKey() {
+        return payosAttemptKey;
     }
 
     /** So lan da thu goi PayOS, ke ca lan dau - xem PayoutRetryPolicy. */

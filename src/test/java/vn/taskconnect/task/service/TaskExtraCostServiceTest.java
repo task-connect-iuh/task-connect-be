@@ -87,17 +87,49 @@ class TaskExtraCostServiceTest {
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.TASK_NOT_ASSIGNED_FOR_EXTRA_COST);
     }
 
+    /**
+     * Addendum (quyet dinh nguoi dung 2026-10-15) - FEE_ONLY_ESCROW (luong "tra tien mat") TU DAY
+     * cung dung duoc chi phi phat sinh (truoc do bi chan hoan toan, xem test cu DA XOA
+     * should_throwNotAllowedForPaymentMethod_when_bookingIsFeeOnlyEscrow) - khac biet DUY NHAT voi
+     * FULL_ESCROW la khong can "Nap" (gate rieng chuyen sang topUp(), xem
+     * should_throwNotAllowedForPaymentMethod_when_topUpCalledOnFeeOnlyEscrow ben duoi).
+     */
     @Test
-    void should_throwNotAllowedForPaymentMethod_when_bookingIsFeeOnlyEscrow() {
+    void should_saveBatch_when_bookingIsFeeOnlyEscrow() {
         Task task = openTask();
         task.assignTo(FIXED_NOW);
         when(applicationRepository.findById(APPLICATION_ID)).thenReturn(Optional.of(applicationOf(TASKER_ID)));
         when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
         when(bookingFacade.getEscrowBreakdown(APPLICATION_ID)).thenReturn(Optional.of(
-                new BookingEscrowSummary(UUID.randomUUID(), 500_000L, PaymentMethod.FEE_ONLY_ESCROW, 40_000L,
-                        EscrowHoldStatus.HELD, null, false)));
+                new BookingEscrowSummary(UUID.randomUUID(), 500_000L, PaymentMethod.FEE_ONLY_ESCROW, 0L,
+                        EscrowHoldStatus.PENDING, null, false, null)));
+        when(batchRepository.existsByApplicationIdAndStatus(APPLICATION_ID, ExtraCostBatchStatus.PENDING)).thenReturn(false);
+        when(batchRepository.countByApplicationId(APPLICATION_ID)).thenReturn(0);
+        when(batchRepository.save(any(TaskExtraCostBatch.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(batchRepository.findByApplicationIdOrderByCreatedAtAsc(APPLICATION_ID)).thenReturn(List.of());
+        when(itemRepository.findByBatchIdInOrderBySortOrderAsc(any())).thenReturn(List.of());
+        when(userFacade.findProfile(any())).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.submit(TASKER_ID, APPLICATION_ID, null, oneItem()))
+        ExtraCostMoneySummaryResponse result = service.submit(TASKER_ID, APPLICATION_ID, null, oneItem());
+
+        verify(batchRepository).save(any(TaskExtraCostBatch.class));
+        // Tien mat: deltaNeeded luon = 0 (khong co khai niem "con thieu so voi tien dang giu qua
+        // PayOS" - xem Javadoc TaskExtraCostService.buildSummary()).
+        assertThat(result.deltaNeeded()).isZero();
+    }
+
+    /** Gate requireFullEscrow() chuyen tu submit() sang topUp() (quyet dinh nguoi dung 2026-10-15) - tien mat khong bao gio can "Nap". */
+    @Test
+    void should_throwNotAllowedForPaymentMethod_when_topUpCalledOnFeeOnlyEscrow() {
+        Task task = openTask();
+        task.assignTo(FIXED_NOW);
+        when(applicationRepository.findById(APPLICATION_ID)).thenReturn(Optional.of(applicationOf(TASKER_ID)));
+        when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
+        when(bookingFacade.getEscrowBreakdown(APPLICATION_ID)).thenReturn(Optional.of(
+                new BookingEscrowSummary(UUID.randomUUID(), 500_000L, PaymentMethod.FEE_ONLY_ESCROW, 0L,
+                        EscrowHoldStatus.PENDING, null, false, null)));
+
+        assertThatThrownBy(() -> service.topUp(POSTER_ID, APPLICATION_ID))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.EXTRA_COST_NOT_ALLOWED_FOR_PAYMENT_METHOD);
     }
@@ -110,7 +142,7 @@ class TaskExtraCostServiceTest {
         when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
         when(bookingFacade.getEscrowBreakdown(APPLICATION_ID)).thenReturn(Optional.of(
                 new BookingEscrowSummary(UUID.randomUUID(), 500_000L, PaymentMethod.FULL_ESCROW, 500_000L,
-                        EscrowHoldStatus.HELD, null, false)));
+                        EscrowHoldStatus.HELD, null, false, null)));
         when(batchRepository.existsByApplicationIdAndStatus(APPLICATION_ID, ExtraCostBatchStatus.PENDING)).thenReturn(true);
 
         assertThatThrownBy(() -> service.submit(TASKER_ID, APPLICATION_ID, null, oneItem()))
@@ -126,7 +158,7 @@ class TaskExtraCostServiceTest {
         when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
         when(bookingFacade.getEscrowBreakdown(APPLICATION_ID)).thenReturn(Optional.of(
                 new BookingEscrowSummary(UUID.randomUUID(), 500_000L, PaymentMethod.FULL_ESCROW, 500_000L,
-                        EscrowHoldStatus.HELD, null, false)));
+                        EscrowHoldStatus.HELD, null, false, null)));
         when(batchRepository.existsByApplicationIdAndStatus(APPLICATION_ID, ExtraCostBatchStatus.PENDING)).thenReturn(false);
         when(batchRepository.countByApplicationId(APPLICATION_ID)).thenReturn(0);
         when(batchRepository.save(any(TaskExtraCostBatch.class))).thenAnswer(invocation -> invocation.getArgument(0));

@@ -29,7 +29,10 @@ import vn.taskconnect.task.api.TaskApplicationStatus;
  * ly state cuc bo (xem PostAssignmentFlow.tsx). events them (2026-10-06, yeu cau nguoi dung) -
  * lich su cac moc dang chu y cua don nay (CREATED/WITHDRAWN/TIME_RECONFIRMED/
  * PRICE_PROPOSAL_ACCEPTED, xem TaskApplicationEventResponse), theo thu tu thoi gian tang dan, FE
- * tu suy ra banner thong bao nao dang hien tren the ung vien tu danh sach nay.
+ * tu suy ra banner thong bao nao dang hien tren the ung vien tu danh sach nay. escrowExpiresAt
+ * them (bao cao nguoi dung - FE tung tu uoc luong han chot tu respondedAt, nhung UC11 "Chon
+ * nguoi nay" khong doi respondedAt nen dem nguoc khong bao gio hien) - han chot that cua escrow
+ * hold khi bookingStatus = PENDING_ESCROW, null moi truong hop khac (xem BookingSummary.escrowExpiresAt).
  */
 public record TaskApplicationResponse(
         UUID id,
@@ -48,6 +51,7 @@ public record TaskApplicationResponse(
         TaskApplicationInitiator pendingProposalProposedBy,
         boolean hasBooking,
         BookingStatus bookingStatus,
+        Instant escrowExpiresAt,
         List<TaskApplicationEventResponse> events
 ) {
 }

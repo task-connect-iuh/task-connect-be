@@ -259,6 +259,8 @@ public enum ErrorCode {
             "Công việc này đang chờ một ứng viên khác thanh toán, vui lòng thử lại sau."),
     BANK_ACCOUNT_NOT_VERIFIED_FOR_BOOKING("BKG-409-BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
             "Tasker này chưa liên kết tài khoản ngân hàng đã xác minh, không thể tạo booking."),
+    EXTRA_COST_NOT_FULLY_PAID("BKG-409-EXTRA_COST_NOT_FULLY_PAID", HttpStatus.CONFLICT,
+            "Còn chi phí phát sinh đã duyệt chưa thanh toán, nạp đủ tiền trước khi xác nhận hoàn tất."),
 
     // --- RVW ---
     TASK_NOT_COMPLETED("RVW-409-TASK_NOT_COMPLETED", HttpStatus.CONFLICT,

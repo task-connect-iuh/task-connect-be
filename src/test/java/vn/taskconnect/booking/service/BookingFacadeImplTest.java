@@ -62,7 +62,7 @@ class BookingFacadeImplTest {
         when(paymentFacade.hasVerifiedBankAccount(TASKER_ID)).thenReturn(true);
         when(paymentFacade.holdInitial(any(), eq(POSTER_ID), eq(TASKER_ID), anyLong()))
                 .thenAnswer(invocation -> new EscrowHoldSummary(UUID.randomUUID(), invocation.getArgument(0),
-                        invocation.getArgument(3), EscrowHoldStatus.PENDING, FIXED_NOW, null));
+                        invocation.getArgument(3), EscrowHoldStatus.PENDING, FIXED_NOW, null, null));
     }
 
     /**
@@ -86,17 +86,24 @@ class BookingFacadeImplTest {
         assertThat(summary.feeBaseAmount()).isEqualTo(500_000L);
     }
 
+    /**
+     * FEE_ONLY_ESCROW (luong "tra tien mat", quyet dinh nguoi dung 2026-10-15) KHONG con giu
+     * truoc gi qua PayOS nua - booking tao THANG CONFIRMED, KHONG goi holdInitial()/
+     * hasVerifiedBankAccount() (khong co giai ngan tu dong cho payment method nay, xem Javadoc
+     * Booking.createConfirmedForCashPayment()). Test nay THAY THE
+     * should_holdOnlyPlatformFeeRoundedDown_when_paymentMethodIsFeeOnlyEscrow cu (kiem tra hanh
+     * vi giu truoc 8% qua PayOS - khong con dung tu khi doi sang tien mat).
+     */
     @Test
-    void should_holdOnlyPlatformFeeRoundedDown_when_paymentMethodIsFeeOnlyEscrow() {
-        stubHoldInitial();
-        when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
+    void should_confirmDirectlyWithoutHoldingAnything_when_paymentMethodIsFeeOnlyEscrow() {
         when(bookingRepository.saveAndFlush(any(Booking.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        // 333.333 x 8% = 26.666,64 -> phai lam tron XUONG ve 26.666 (khong lam tron len/gan nhat).
         BookingSummary summary = facade.createFromApplication(APPLICATION_ID, TASK_ID, POSTER_ID, TASKER_ID,
                 333_333L, PaymentMethod.FEE_ONLY_ESCROW, FIXED_NOW);
 
-        verify(paymentFacade).holdInitial(any(), eq(POSTER_ID), eq(TASKER_ID), eq(26_666L));
+        verify(paymentFacade, never()).holdInitial(any(), any(), any(), anyLong());
+        verify(paymentFacade, never()).hasVerifiedBankAccount(any());
+        assertThat(summary.status()).isEqualTo(BookingStatus.CONFIRMED);
         assertThat(summary.paymentMethod()).isEqualTo(PaymentMethod.FEE_ONLY_ESCROW);
         assertThat(summary.feeBaseAmount()).isEqualTo(333_333L);
     }
@@ -324,10 +331,10 @@ class BookingFacadeImplTest {
         booking.reportCompleted(FIXED_NOW);
         when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
         when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
-                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null)));
+                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null)));
         when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
 
-        BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID);
+        BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L);
 
         assertThat(summary.status()).isEqualTo(BookingStatus.COMPLETED);
         verify(taskFacade).completeTask(TASK_ID);
@@ -339,10 +346,10 @@ class BookingFacadeImplTest {
         booking.reportCompleted(FIXED_NOW);
         when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
         when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
-                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null)));
+                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null)));
         when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
 
-        BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID);
+        BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L);
 
         // 500.000 x 8% = 40.000 phi, 460.000 con lai cho Tasker - lam tron XUONG (khong co phan le o day).
         assertThat(summary.platformFee()).isEqualTo(40_000L);
@@ -356,7 +363,7 @@ class BookingFacadeImplTest {
         booking.reportCompleted(FIXED_NOW);
         when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
 
-        assertThatThrownBy(() -> facade.confirmCompletion(APPLICATION_ID, UUID.randomUUID()))
+        assertThatThrownBy(() -> facade.confirmCompletion(APPLICATION_ID, UUID.randomUUID(), 0L))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
         verify(taskFacade, never()).completeTask(any());
@@ -367,7 +374,7 @@ class BookingFacadeImplTest {
         Booking booking = workingBooking();
         when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
 
-        assertThatThrownBy(() -> facade.confirmCompletion(APPLICATION_ID, POSTER_ID))
+        assertThatThrownBy(() -> facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BOOKING_NOT_AWAITING_CONFIRMATION);
         verify(taskFacade, never()).completeTask(any());

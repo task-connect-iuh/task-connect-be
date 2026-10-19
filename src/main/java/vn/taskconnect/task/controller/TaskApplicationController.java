@@ -247,9 +247,14 @@ public class TaskApplicationController {
      * Tra nguoc bookingId -> taskId/applicationId - dung boi trang landing FE bat PayOS dieu
      * huong ve sau thanh toan/huy (chi co bookingId trong query string, xem Javadoc
      * TaskApplicationService.resolveBookingRedirect()).
+     *
+     * <p>Addendum (sua bug 2026-10-16) - mo them cho TASKER (truoc day chi TASK_POSTER) vi landing
+     * page phi nen tang (/payment/platform-fee-return, luong tra tien mat) do chinh Tasker thanh
+     * toan, khong phai Poster - ownership that su van duoc kiem lai trong service (posterId HOAC
+     * taskerId cua booking).
      */
     @GetMapping("/applications/by-booking/{bookingId}")
-    @PreAuthorize("hasRole('TASK_POSTER')")
+    @PreAuthorize("hasAnyRole('TASK_POSTER', 'TASKER')")
     public ApiResponse<BookingRedirectResponse> resolveBookingRedirect(
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID bookingId) {
         return ApiResponse.ok(applicationService.resolveBookingRedirect(principal.accountId(), bookingId));

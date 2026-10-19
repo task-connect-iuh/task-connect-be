@@ -217,15 +217,17 @@ class BookingFacadeImpl implements BookingFacade {
         return bookingRepository.findByApplicationId(applicationId).map(booking -> {
             if (booking.getPaymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
                 return new BookingEscrowSummary(booking.getId(), booking.getFeeBaseAmount(),
-                        booking.getPaymentMethod(), 0L, EscrowHoldStatus.PENDING, null, false);
+                        booking.getPaymentMethod(), 0L, EscrowHoldStatus.PENDING, null, false, null);
             }
             EscrowHoldSummary hold = paymentFacade.findEscrowSummary(booking.getId())
                     .orElseThrow(() -> new IllegalStateException(
                             "Booking " + booking.getId() + " chưa từng được giữ tiền."));
             String pendingTopupCheckoutUrl = paymentFacade.findPendingTopupCheckoutUrl(booking.getId()).orElse(null);
             boolean latestTopupExpired = paymentFacade.latestTopupExpired(booking.getId());
+            Instant pendingTopupExpiresAt = paymentFacade.findPendingTopupExpiresAt(booking.getId()).orElse(null);
             return new BookingEscrowSummary(booking.getId(), booking.getFeeBaseAmount(), booking.getPaymentMethod(),
-                    hold.heldAmount(), hold.status(), pendingTopupCheckoutUrl, latestTopupExpired);
+                    hold.heldAmount(), hold.status(), pendingTopupCheckoutUrl, latestTopupExpired,
+                    pendingTopupExpiresAt);
         });
     }
 
@@ -238,8 +240,10 @@ class BookingFacadeImpl implements BookingFacade {
         EscrowHoldSummary hold = paymentFacade.findEscrowSummary(booking.getId())
                 .orElseThrow(() -> new IllegalStateException(
                         "Booking " + booking.getId() + " chưa từng được giữ tiền."));
+        Instant pendingTopupExpiresAt = paymentFacade.findPendingTopupExpiresAt(booking.getId()).orElse(null);
         return new BookingEscrowSummary(booking.getId(), booking.getFeeBaseAmount(), booking.getPaymentMethod(),
-                hold.heldAmount(), hold.status(), topup.map(EscrowTopupSummary::checkoutUrl).orElse(null), false);
+                hold.heldAmount(), hold.status(), topup.map(EscrowTopupSummary::checkoutUrl).orElse(null), false,
+                pendingTopupExpiresAt);
     }
 
     /** Buoc 2 cua "Nap" chi phi phat sinh - xem Javadoc BookingFacade.requestTopupCheckoutLink(), uy quyen cho PaymentFacade. KHONG @Transactional - goi PayOS. */
@@ -397,6 +401,16 @@ class BookingFacadeImpl implements BookingFacade {
      * null - khong co gi duoc giai ngan ngay luc nay. approvedExtraTotal (tham so moi, xem Javadoc
      * BookingFacade.confirmCompletion()) chi dung o nhanh nay - FULL_ESCROW bo qua, da co
      * heldAmount THAT gom san phan phat sinh.
+     *
+     * <p>Addendum (bao cao nguoi dung - "tien 20.000 bien mat") - truoc day FULL_ESCROW khong he
+     * doi chieu heldAmount THAT voi requiredTotal (feeBaseAmount + approvedExtraTotal) truoc khi
+     * cho nghiem thu: Poster duyet 1 khoan phat sinh nhung KHONG bao gio bam "Nap" (topup van
+     * PENDING/FAILED, khong doi het han PaymentEscrowTopupExpiryJob) van xac nhan hoan tat binh
+     * thuong duoc, giai ngan tren heldAmount CU (chua gom phan phat sinh) - Tasker mat trang phan
+     * chua nap, khong con cach nao doi lai vi booking da COMPLETED. Them gate MOI: tu choi
+     * EXTRA_COST_NOT_FULLY_PAID neu heldAmount < requiredTotal, THUC HIEN TRUOC khi doi trang thai
+     * (booking.confirmCompletion()/taskFacade.completeTask()) de khong hoan tat nua voi mot booking
+     * con no tien.
      */
     @Override
     @Transactional
@@ -408,6 +422,18 @@ class BookingFacadeImpl implements BookingFacade {
         if (booking.getStatus() != BookingStatus.AWAITING_CONFIRMATION) {
             throw new BusinessException(ErrorCode.BOOKING_NOT_AWAITING_CONFIRMATION);
         }
+
+        Long heldAmount = null;
+        if (booking.getPaymentMethod() != PaymentMethod.FEE_ONLY_ESCROW) {
+            heldAmount = paymentFacade.findEscrowSummary(booking.getId())
+                    .orElseThrow(() -> new IllegalStateException("Booking " + booking.getId() + " chưa từng được giữ tiền."))
+                    .heldAmount();
+            long requiredTotal = booking.getFeeBaseAmount() + approvedExtraTotal;
+            if (heldAmount < requiredTotal) {
+                throw new BusinessException(ErrorCode.EXTRA_COST_NOT_FULLY_PAID);
+            }
+        }
+
         Instant now = clock.instant();
         booking.confirmCompletion(now);
         taskFacade.completeTask(booking.getTaskId());
@@ -421,9 +447,6 @@ class BookingFacadeImpl implements BookingFacade {
             return toSummary(booking, obligationAmount, null);
         }
 
-        long heldAmount = paymentFacade.findEscrowSummary(booking.getId())
-                .orElseThrow(() -> new IllegalStateException("Booking " + booking.getId() + " chưa từng được giữ tiền."))
-                .heldAmount();
         long platformFee = BigDecimal.valueOf(heldAmount).multiply(adminFacade.getPlatformFeeRate())
                 .setScale(0, RoundingMode.DOWN).longValueExact();
         long taskerNetAmount = heldAmount - platformFee;
@@ -467,11 +490,18 @@ class BookingFacadeImpl implements BookingFacade {
         return toSummary(booking, platformFee, taskerNetAmount, null);
     }
 
-    /** Day du nhat - CHI requestEscrowCheckoutLink() dung checkoutUrl khac null. */
+    /**
+     * Day du nhat - CHI requestEscrowCheckoutLink() dung checkoutUrl khac null. escrowExpiresAt
+     * (bao cao nguoi dung - dem nguoc FE khong hien) chi tra cuu them khi booking con
+     * PENDING_ESCROW (cua so ngan, 1 lan tra cuu re khong dang lo cho cac trang thai khac).
+     */
     private BookingSummary toSummary(Booking booking, Long platformFee, Long taskerNetAmount, String checkoutUrl) {
+        Instant escrowExpiresAt = booking.getStatus() == BookingStatus.PENDING_ESCROW
+                ? paymentFacade.findEscrowSummary(booking.getId()).map(EscrowHoldSummary::expiresAt).orElse(null)
+                : null;
         return new BookingSummary(booking.getId(), booking.getApplicationId(), booking.getTaskId(),
                 booking.getPosterId(), booking.getTaskerId(), booking.getFeeBaseAmount(),
                 booking.getPaymentMethod(), booking.getStatus(), booking.getScheduledAt(), platformFee,
-                taskerNetAmount, checkoutUrl);
+                taskerNetAmount, checkoutUrl, escrowExpiresAt);
     }
 }

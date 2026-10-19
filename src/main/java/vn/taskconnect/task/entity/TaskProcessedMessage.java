@@ -10,9 +10,10 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /**
- * Dedupe cho consumer RabbitMQ cua module Task (task_processed_messages, xem V74) - chi dung boi
- * PaymentEscrowEventConsumer dot nay. message_id = id dong payment_outbox_messages (xem
- * PaymentOutboxRelayJob), gan lam AMQP message-id luc gui.
+ * Dedupe cho viec xu ly su kien PaymentHeld/PaymentFailed cua module Task (task_processed_messages,
+ * xem V74) - dung boi PaymentEscrowEventPollingJob (truoc 2026-10-15 la PaymentEscrowEventConsumer
+ * dua tren RabbitMQ, da bo - xem Javadoc PaymentEscrowEventPollingJob). message_id = id dong
+ * payment_outbox_messages (module Payment, doc qua PaymentFacade.pollUnpublishedEscrowEvents()).
  */
 @Entity
 @Table(name = "task_processed_messages")

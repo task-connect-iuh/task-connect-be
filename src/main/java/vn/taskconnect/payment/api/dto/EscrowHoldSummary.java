@@ -15,6 +15,7 @@ public record EscrowHoldSummary(
         long heldAmount,
         EscrowHoldStatus status,
         Instant updatedAt,
-        String checkoutUrl
+        String checkoutUrl,
+        Instant expiresAt
 ) {
 }

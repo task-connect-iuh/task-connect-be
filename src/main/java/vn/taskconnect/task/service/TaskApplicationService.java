@@ -621,8 +621,8 @@ public class TaskApplicationService {
      * gia tri nay de tinh so tien phai giu that (gia lap) qua PaymentFacade, xem Javadoc
      * BookingFacade.createFromApplication().
      *
-     * <p>Addendum (quyet dinh nguoi dung) - tich hop PayOS thuc: method nay KHONG con
-     * task.assignTo()/cascade REJECTED_AUTO/chat notify ngay nua - booking chi tao o
+     * <p>Addendum (quyet dinh nguoi dung) - tich hop PayOS thuc: voi FULL_ESCROW method nay KHONG
+     * con task.assignTo()/cascade REJECTED_AUTO/chat notify ngay nua - booking chi tao o
      * PENDING_ESCROW (Poster CHUA thanh toan), cac buoc do doi den khi webhook PayOS xac nhan
      * (xem {@link #finalizeAfterEscrowHeld}, goi tu PaymentEscrowEventConsumer). Task van OPEN,
      * cac ung vien khac van PENDING binh thuong trong luc cho - tranh "khoa nham" cong viec neu
@@ -630,6 +630,13 @@ public class TaskApplicationService {
      * Controller goi tiep {@code bookingFacade.requestEscrowCheckoutLink()} NGAY SAU method nay
      * (2 buoc rieng, khong chung transaction - xem Javadoc BookingFacade.requestEscrowCheckoutLink())
      * de lay checkoutUrl truoc khi tra response cho FE.
+     *
+     * <p>Addendum 2 (sua bug 2026-10-16) - FEE_ONLY_ESCROW (tra tien mat) KHONG di qua webhook
+     * PayOS nao ca (booking tao THANG CONFIRMED, xem BookingFacadeImpl.createFromApplication()),
+     * nen khong the doi finalizeAfterEscrowHeld() nhu FULL_ESCROW - truoc day day la nguyen nhan
+     * Task.status ket OPEN vinh vien (Poster ket "Ghep viec") trong khi Booking.status da CONFIRMED
+     * tuc thi (Tasker thay "Dang thuc hien" ngay). Tu ban sua nay, nhanh FEE_ONLY_ESCROW goi
+     * finalizeAssignment() TRUC TIEP, dong bo, ngay trong transaction nay.
      */
     @Transactional
     public ConfirmApplicationResponse confirm(UUID posterId, UUID taskId, UUID applicationId,
@@ -659,6 +666,16 @@ public class TaskApplicationService {
 
         BookingSummary booking = bookingFacade.createFromApplication(applicationId, taskId, posterId,
                 target.getTaskerId(), feeBase, paymentMethod, task.getScheduledAt());
+
+        if (paymentMethod == PaymentMethod.FEE_ONLY_ESCROW) {
+            // Luong "tra tien mat" (quyet dinh nguoi dung 2026-10-15): booking da tao THANG
+            // CONFIRMED o BookingFacadeImpl.createFromApplication() (khong co holdInitial(), khong
+            // co webhook "PaymentHeld" nao se den de kich hoat finalizeAfterEscrowHeld()). Phai tu
+            // thuc hien NGAY phan orchestration (task.assignTo()/cascade/chat) o day, khong doi
+            // webhook khong bao gio toi - neu khong Task.status ket OPEN vinh vien, Poster ket o
+            // "Ghep viec" du Tasker da thay "Dang thuc hien" (Booking.status = CONFIRMED tuc thi).
+            finalizeAssignment(booking, task, target, clock.instant());
+        }
 
         long platformFee = computePlatformFee(feeBase);
         long payoutEstimate = feeBase - platformFee;
@@ -694,14 +711,20 @@ public class TaskApplicationService {
      * Tra nguoc bookingId -> taskId/applicationId (Checkpoint 10) - dung boi trang landing FE bat
      * PayOS dieu huong ve sau khi thanh toan/huy (returnUrl/cancelUrl, xem Javadoc
      * PaymentFacadeImpl) vi PayOS chi gui kem duoc bookingId, khong biet gi ve URL that cua
-     * TaskConnect. Nem BOOKING_NOT_FOUND neu bookingId khong ton tai, FORBIDDEN neu posterId
-     * khong phai chu booking nay (tranh 1 Poster do URL bookingId cua nguoi khac).
+     * TaskConnect. Nem BOOKING_NOT_FOUND neu bookingId khong ton tai, FORBIDDEN neu accountId
+     * khong lien quan gi den booking nay (tranh 1 nguoi dung do URL bookingId cua nguoi khac).
+     *
+     * <p>Addendum (sua bug 2026-10-16) - truoc day chi kiem tra posterId (dung cho 2 landing
+     * page escrow/top-up, ca 2 deu do Poster thanh toan). Phi nen tang (platform-fee-return/
+     * -cancel, xem PaymentFacadeImpl.requestPlatformFeeCheckoutLink()) lai do TASKER thanh toan -
+     * method nay nhan chung {@code accountId} (co the la posterId HOAC taskerId cua booking) de
+     * dung lai duoc cho ca 2 vai, tranh phai nhan doi logic tra nguoc bookingId.
      */
     @Transactional(readOnly = true)
-    public BookingRedirectResponse resolveBookingRedirect(UUID posterId, UUID bookingId) {
+    public BookingRedirectResponse resolveBookingRedirect(UUID accountId, UUID bookingId) {
         BookingSummary booking = bookingFacade.findById(bookingId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
-        if (!booking.posterId().equals(posterId)) {
+        if (!booking.posterId().equals(accountId) && !booking.taskerId().equals(accountId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         return new BookingRedirectResponse(booking.taskId(), booking.applicationId());
@@ -725,7 +748,16 @@ public class TaskApplicationService {
         TaskApplication target = applicationRepository.findById(booking.applicationId())
                 .orElseThrow(() -> new IllegalStateException(
                         "Application " + booking.applicationId() + " khong ton tai."));
-        Instant now = clock.instant();
+        finalizeAssignment(booking, task, target, clock.instant());
+    }
+
+    /**
+     * Phan orchestration dung chung khi 1 booking chinh thuc "chot" (du qua webhook PayOS cho
+     * FULL_ESCROW hay ngay lap tuc cho FEE_ONLY_ESCROW/tra tien mat) - tach rieng tu than
+     * finalizeAfterEscrowHeld() de confirm() co the goi truc tiep cho nhanh tra tien mat (xem
+     * addendum Javadoc confirm()), khong duoc doi webhook "PaymentHeld" khong bao gio phat sinh.
+     */
+    private void finalizeAssignment(BookingSummary booking, Task task, TaskApplication target, Instant now) {
         task.assignTo(now);
         chatFacade.notifyApplicationConfirmed(booking.applicationId(),
                 ChatSystemMessages.taskerConfirmed(resolveDisplayName(booking.posterId())), now);
@@ -968,7 +1000,7 @@ public class TaskApplicationService {
                 application.getStatus(), application.getInitiatedBy(), application.getExpiresAt(),
                 application.getCreatedAt(), application.getRespondedAt(), price.agreedAmount(), price.pendingAmount(),
                 price.pendingProposalProposedBy(), isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
-                toEventResponses(application));
+                booking.map(BookingSummary::escrowExpiresAt).orElse(null), toEventResponses(application));
     }
 
     /**

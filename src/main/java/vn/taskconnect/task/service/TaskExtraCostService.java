@@ -318,7 +318,7 @@ public class TaskExtraCostService {
                 : Math.max(0, requiredTotal - escrow.heldAmount());
         return new ExtraCostMoneySummaryResponse(escrow.feeBaseAmount(), escrow.paymentMethod(), escrow.heldAmount(),
                 approvedBatches, pendingBatch, approvedExtraTotal, requiredTotal, deltaNeeded,
-                escrow.pendingTopupCheckoutUrl());
+                escrow.pendingTopupCheckoutUrl(), escrow.pendingTopupExpiresAt());
     }
 
     /**

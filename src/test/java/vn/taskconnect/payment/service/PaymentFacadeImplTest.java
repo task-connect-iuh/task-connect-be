@@ -40,6 +40,7 @@ import vn.taskconnect.payment.entity.PaymentEscrowHold;
 import vn.taskconnect.payment.entity.PaymentEscrowTopup;
 import vn.taskconnect.payment.entity.PaymentWallet;
 import vn.taskconnect.payment.entity.PaymentWithdrawRequest;
+import vn.taskconnect.payment.infrastructure.OutboxPublisher;
 import vn.taskconnect.payment.infrastructure.PayOsApiException;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.repository.PaymentBankAccountRepository;
@@ -48,6 +49,7 @@ import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWalletRepository;
 import vn.taskconnect.payment.repository.PaymentWalletTransactionRepository;
 import vn.taskconnect.payment.repository.PaymentWithdrawRequestRepository;
+import vn.taskconnect.payment.repository.PlatformFeeObligationRepository;
 import vn.taskconnect.user.api.UserFacade;
 import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
 
@@ -72,17 +74,19 @@ class PaymentFacadeImplTest {
     private final PaymentBankAccountRepository bankAccountRepository = mock(PaymentBankAccountRepository.class);
     private final PaymentWithdrawRequestRepository withdrawRequestRepository = mock(
             PaymentWithdrawRequestRepository.class);
+    private final PlatformFeeObligationRepository feeObligationRepository = mock(PlatformFeeObligationRepository.class);
     private final PayOsClient payOsClient = mock(PayOsClient.class);
     private final AdminFacade adminFacade = mock(AdminFacade.class);
     private final UserFacade userFacade = mock(UserFacade.class);
     private final AesEncryptionService encryptionService = mock(AesEncryptionService.class);
     private final AppFrontendProperties frontendProperties = new AppFrontendProperties("https://app.test");
+    private final OutboxPublisher outboxPublisher = mock(OutboxPublisher.class);
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final PaymentFacadeImpl facade = new PaymentFacadeImpl(
             walletRepository, transactionRepository, escrowHoldRepository, escrowTopupRepository,
-            bankAccountRepository, withdrawRequestRepository, payOsClient, adminFacade, userFacade, encryptionService,
-            frontendProperties, transactionManager, clock);
+            bankAccountRepository, withdrawRequestRepository, feeObligationRepository, payOsClient, adminFacade,
+            userFacade, encryptionService, frontendProperties, outboxPublisher, transactionManager, clock);
 
     @Test
     void should_createPendingHold_when_holdInitialCalled() {

@@ -164,6 +164,12 @@ public interface BookingFacade {
      * (feeBaseAmount + approvedExtraTotal), khong chi feeBaseAmount - xem
      * TaskApplicationService.confirmBookingCompletion() (noi doc approvedExtraTotal qua
      * TaskExtraCostService, Booking khong duoc doc nguoc module Task).
+     *
+     * <p>Addendum (bao cao nguoi dung) - FULL_ESCROW GIO CO doi chieu approvedExtraTotal: nem
+     * EXTRA_COST_NOT_FULLY_PAID neu heldAmount THAT < feeBaseAmount + approvedExtraTotal (con
+     * khoan phat sinh da duyet chua nap du tien) - chan truoc khi doi trang thai, tranh hoan tat
+     * mot booking con no Tasker tien ma khong con cach nao doi lai (xem Javadoc
+     * BookingFacadeImpl.confirmCompletion()).
      */
     BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId, long approvedExtraTotal);
 

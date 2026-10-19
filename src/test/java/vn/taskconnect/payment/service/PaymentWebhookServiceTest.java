@@ -34,6 +34,7 @@ import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.repository.PaymentEscrowHoldRepository;
 import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWebhookEventRepository;
+import vn.taskconnect.payment.repository.PlatformFeeObligationRepository;
 
 /**
  * Unit test (mock, khong DB) cho PaymentWebhookService - bao phu cac tinh huong canh tranh/gia
@@ -49,6 +50,7 @@ class PaymentWebhookServiceTest {
 
     private final PaymentEscrowHoldRepository escrowHoldRepository = mock(PaymentEscrowHoldRepository.class);
     private final PaymentEscrowTopupRepository escrowTopupRepository = mock(PaymentEscrowTopupRepository.class);
+    private final PlatformFeeObligationRepository feeObligationRepository = mock(PlatformFeeObligationRepository.class);
     private final PaymentWebhookEventRepository webhookEventRepository = mock(PaymentWebhookEventRepository.class);
     private final PayOsClient payOsClient = mock(PayOsClient.class);
     private final AesEncryptionService encryptionService = mock(AesEncryptionService.class);
@@ -56,8 +58,8 @@ class PaymentWebhookServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final PaymentWebhookService service = new PaymentWebhookService(escrowHoldRepository,
-            escrowTopupRepository, webhookEventRepository, payOsClient, encryptionService, outboxPublisher,
-            objectMapper, clock);
+            escrowTopupRepository, feeObligationRepository, webhookEventRepository, payOsClient, encryptionService,
+            outboxPublisher, objectMapper, clock);
 
     @Test
     void should_rejectSignature_when_signatureInvalid() {

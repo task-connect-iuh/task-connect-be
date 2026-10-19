@@ -33,6 +33,7 @@ import vn.taskconnect.payment.api.PlatformFeeObligationStatus;
 import vn.taskconnect.payment.api.dto.BankAccountSummary;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
+import vn.taskconnect.payment.api.dto.PendingEscrowEvent;
 import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.payment.api.dto.WalletSummary;
 import vn.taskconnect.payment.api.dto.WalletTransactionSummary;
@@ -44,6 +45,7 @@ import vn.taskconnect.payment.entity.PaymentWallet;
 import vn.taskconnect.payment.entity.PaymentWalletTransaction;
 import vn.taskconnect.payment.entity.PaymentWithdrawRequest;
 import vn.taskconnect.payment.entity.PlatformFeeObligation;
+import vn.taskconnect.payment.infrastructure.OutboxPublisher;
 import vn.taskconnect.payment.infrastructure.PayOsApiException;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.repository.PaymentBankAccountRepository;
@@ -94,6 +96,7 @@ class PaymentFacadeImpl implements PaymentFacade {
     private final UserFacade userFacade;
     private final AesEncryptionService encryptionService;
     private final AppFrontendProperties frontendProperties;
+    private final OutboxPublisher outboxPublisher;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
 
@@ -107,7 +110,8 @@ class PaymentFacadeImpl implements PaymentFacade {
             PaymentWithdrawRequestRepository withdrawRequestRepository,
             PlatformFeeObligationRepository feeObligationRepository, PayOsClient payOsClient,
             AdminFacade adminFacade, UserFacade userFacade, AesEncryptionService encryptionService,
-            AppFrontendProperties frontendProperties, PlatformTransactionManager transactionManager, Clock clock) {
+            AppFrontendProperties frontendProperties, OutboxPublisher outboxPublisher,
+            PlatformTransactionManager transactionManager, Clock clock) {
         this.walletRepository = walletRepository;
         this.transactionRepository = transactionRepository;
         this.escrowHoldRepository = escrowHoldRepository;
@@ -120,6 +124,7 @@ class PaymentFacadeImpl implements PaymentFacade {
         this.userFacade = userFacade;
         this.encryptionService = encryptionService;
         this.frontendProperties = frontendProperties;
+        this.outboxPublisher = outboxPublisher;
         this.transactionManager = transactionManager;
         this.clock = clock;
     }
@@ -191,10 +196,19 @@ class PaymentFacadeImpl implements PaymentFacade {
 
     /**
      * Buoc 1 cua "Nap" chi phi phat sinh - xem Javadoc PaymentFacade.topUpToTarget(). Da co phien
-     * PENDING cho hold nay thi tra ve nguyen (idempotent - Poster bam "Nap" nhieu lan chi tao
-     * dung 1 phien). Khong lam gi neu targetHeldAmount khong lon hon so hien tai. Ban ghi tam giu
-     * PHAI da ton tai (tao boi holdInitial luc confirm) - thieu la loi bat bien he thong
-     * (IllegalStateException).
+     * PENDING cho hold nay VA deltaAmount cua no VAN khop voi phan con thieu hien tai thi tra ve
+     * nguyen (idempotent - Poster bam "Nap" nhieu lan chi tao dung 1 phien). Khong lam gi neu
+     * targetHeldAmount khong lon hon so hien tai. Ban ghi tam giu PHAI da ton tai (tao boi
+     * holdInitial luc confirm) - thieu la loi bat bien he thong (IllegalStateException).
+     *
+     * <p>Addendum (bao cao nguoi dung - "duyet 20k roi 10k, trang thanh toan chi doi 20k") -
+     * truoc day CHI kiem tra existingPending.isPresent() ma khong doi chieu deltaAmount: Poster
+     * duyet batch1 (20k) -> tao topup PENDING delta=20000, mo link PayOS cho 20.000d -> CHUA tra
+     * -> duyet them batch2 (10k) -> targetHeldAmount tang len 30k nhung topUpToTarget() thay da co
+     * 1 PENDING roi nen tra NGUYEN ban ghi delta=20000 cu, link PayOS van la 20.000d - lech voi
+     * so "Can nap them 30.000d" FE dang hien (tinh tuoi tu buildSummary(), luon dung vi doc lai
+     * approvedExtraTotal tu DB). Sua: neu deltaAmount cu KHAC voi phan con thieu MOI, sieu (FAILED)
+     * ban ghi cu roi tao ban ghi PENDING moi dung so - xem supersedeStalePendingTopup().
      */
     @Override
     @Transactional
@@ -204,26 +218,48 @@ class PaymentFacadeImpl implements PaymentFacade {
                         "Booking " + bookingId + " chưa từng được giữ tiền lần đầu, không thể nạp thêm."));
         Optional<PaymentEscrowTopup> existingPending = escrowTopupRepository
                 .findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(), EscrowTopupStatus.PENDING);
-        if (existingPending.isPresent()) {
-            return Optional.of(toTopupSummary(existingPending.get()));
-        }
         long delta = targetHeldAmount - hold.getHeldAmount();
+        if (existingPending.isPresent()) {
+            PaymentEscrowTopup pending = existingPending.get();
+            if (pending.getDeltaAmount() == delta) {
+                return Optional.of(toTopupSummary(pending));
+            }
+            // Phien PENDING cu khong con khop so thieu hien tai (co them batch duoc duyet trong
+            // luc no van cho thanh toan) - sieu no, link PayOS cu coi nhu bo (webhook den tre cho
+            // link cu van duoc cong tien an toan, xem Javadoc PaymentWebhookService.handleTopupPayment()).
+            Instant now = clock.instant();
+            pending.markFailed(now);
+            escrowTopupRepository.saveAndFlush(pending);
+            if (delta <= 0) {
+                return Optional.empty();
+            }
+            return Optional.of(createPendingTopup(hold.getId(), delta, now));
+        }
         if (delta <= 0) {
             return Optional.empty();
         }
-        Instant now = clock.instant();
+        return Optional.of(createPendingTopup(hold.getId(), delta, clock.instant()));
+    }
+
+    /**
+     * Tao 1 ban ghi PaymentEscrowTopup PENDING moi cho dung so delta - tach rieng tu
+     * topUpToTarget() de dung lai duoc o ca 2 nhanh (chua co PENDING nao / vua sieu 1 PENDING cu).
+     */
+    private EscrowTopupSummary createPendingTopup(UUID holdId, long delta, Instant now) {
         Instant expiresAt = now.plus(Duration.ofMinutes(adminFacade.getEscrowPaymentTimeoutMinutes()));
-        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), hold.getId(), delta, expiresAt, now);
+        PaymentEscrowTopup topup = PaymentEscrowTopup.pending(UUID.randomUUID(), holdId, delta, expiresAt, now);
         try {
             escrowTopupRepository.saveAndFlush(topup);
         } catch (DataIntegrityViolationException e) {
             // Da co 1 phien PENDING khac duoc tao gan dong thoi (vd double-click) - thua UNIQUE
             // constraint uq_payment_escrow_topups_pending (V79), doc lai dung phien da thang.
             return escrowTopupRepository
-                    .findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(), EscrowTopupStatus.PENDING)
-                    .map(this::toTopupSummary);
+                    .findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(holdId, EscrowTopupStatus.PENDING)
+                    .map(this::toTopupSummary)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Escrow hold " + holdId + " vua thua UNIQUE pending topup nhung khong doc lai duoc."));
         }
-        return Optional.of(toTopupSummary(topup));
+        return toTopupSummary(topup);
     }
 
     /**
@@ -271,6 +307,16 @@ class PaymentFacadeImpl implements PaymentFacade {
                 .flatMap(hold -> escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(
                         hold.getId(), EscrowTopupStatus.PENDING))
                 .map(PaymentEscrowTopup::getCheckoutUrl);
+    }
+
+    /** Han chot phien topup PENDING gan nhat - xem Javadoc PaymentFacade.findPendingTopupExpiresAt(). */
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Instant> findPendingTopupExpiresAt(UUID bookingId) {
+        return escrowHoldRepository.findByBookingId(bookingId)
+                .flatMap(hold -> escrowTopupRepository.findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(
+                        hold.getId(), EscrowTopupStatus.PENDING))
+                .map(PaymentEscrowTopup::getExpiresAt);
     }
 
     /** Phien "Nap" moi nhat da FAILED han chua - xem Javadoc PaymentFacade.latestTopupExpired(). */
@@ -371,16 +417,21 @@ class PaymentFacadeImpl implements PaymentFacade {
             // khong dung dinh dang") - truoc day truyen THANG request.getIdempotencyKey() (dang
             // "release:{bookingId}", chi la khoa tra cuu NOI BO de payoutReleasedEarnings() tim
             // lai dung 1 yeu cau, xem Javadoc releaseIdempotencyKey()) lam header x-idempotency-key
-            // gui cho PayOS - PayOS BAT BUOC gia tri nay phai dung dinh dang UUID. Dung
-            // request.getId() (UUID that, KHONG doi qua cac lan thu lai vi cung 1 ban ghi
-            // PaymentWithdrawRequest duoc tai su dung) - vua dung dinh dang PayOS yeu cau, vua giu
-            // dung ngu nghia idempotent (cung 1 yeu cau logic luon gui cung 1 key).
+            // gui cho PayOS - PayOS BAT BUOC gia tri nay phai dung dinh dang UUID.
+            // BUG DA SUA (bao cao nguoi dung - retry 6/6 lan deu loi 606 "Idempotency key da ton
+            // tai") - sau do doi sang request.getId() (dung dinh dang UUID that), nhung id la
+            // CO DINH SUOT DOI ban ghi, trong khi reopenForRetry() (Tasker bam "Thu lai" sau khi
+            // FAILED han) tai su dung dung 1 ban ghi cho 1 chu ky retry HOAN TOAN MOI - neu key do
+            // da tung "chay" o PayOS tu chu ky truoc, moi lan thu o chu ky moi se bi tu choi 606
+            // vinh vien. Dung request.getPayosAttemptKey() thay the - on dinh qua 6 lan thu TU DONG
+            // trong CUNG 1 chu ky (dung y nghia idempotent that), nhung duoc regenerate rieng moi
+            // lan reopenForRetry() mo chu ky moi (xem Javadoc entity).
             // BUG DA SUA (bao cao nguoi dung 2026-10-15, PayOS tra ve code=20 "Mo ta toi da 25 ky
             // tu") - chuoi mo ta cu "TaskConnect tra cong hoan thanh cong viec" dai 41 ky tu, vuot
             // gioi han PayOS. Rut gon con 20 ky tu, van du ro nghia.
             payout = payOsClient.createPayout(request.getId().toString(), request.getAmount(),
                     "TaskConnect tra cong", bankAccount.getBankBin(), bankAccountNumber,
-                    request.getId().toString());
+                    request.getPayosAttemptKey());
         } catch (PayOsApiException e) {
             log.warn("PayOS payout that bai (lan thu {}/{}) cho withdrawRequestId={}, accountId={}, amount={}: {}",
                     attemptsSoFar + 1, PayoutRetryPolicy.MAX_ATTEMPTS, request.getId(), taskerId, request.getAmount(),
@@ -674,7 +725,7 @@ class PaymentFacadeImpl implements PaymentFacade {
     /** Anh xa entity PaymentEscrowHold sang DTO cong khai EscrowHoldSummary. */
     private EscrowHoldSummary toSummary(PaymentEscrowHold hold) {
         return new EscrowHoldSummary(hold.getId(), hold.getBookingId(), hold.getHeldAmount(), hold.getStatus(),
-                hold.getUpdatedAt(), hold.getCheckoutUrl());
+                hold.getUpdatedAt(), hold.getCheckoutUrl(), hold.getExpiresAt());
     }
 
     /** Anh xa entity PaymentEscrowTopup sang DTO cong khai EscrowTopupSummary. */
@@ -770,5 +821,26 @@ class PaymentFacadeImpl implements PaymentFacade {
     private PlatformFeeObligationSummary toFeeObligationSummary(PlatformFeeObligation obligation) {
         return new PlatformFeeObligationSummary(obligation.getId(), obligation.getBookingId(),
                 obligation.getAmount(), obligation.getStatus(), obligation.getDueAt(), obligation.getCheckoutUrl());
+    }
+
+    /** Doc danh sach su kien outbox chua xu ly - xem Javadoc PaymentFacade.pollUnpublishedEscrowEvents(). */
+    @Override
+    @Transactional(readOnly = true)
+    public List<PendingEscrowEvent> pollUnpublishedEscrowEvents(int limit) {
+        return outboxPublisher.pollUnpublished(limit);
+    }
+
+    /** Danh dau 1 su kien outbox da xu ly xong - xem Javadoc PaymentFacade.markEscrowEventProcessed(). */
+    @Override
+    @Transactional
+    public void markEscrowEventProcessed(UUID eventId) {
+        outboxPublisher.markPublished(eventId);
+    }
+
+    /** Ghi nhan 1 lan thu xu ly su kien outbox that bai - xem Javadoc PaymentFacade.recordEscrowEventFailure(). */
+    @Override
+    @Transactional
+    public void recordEscrowEventFailure(UUID eventId, String errorMessage) {
+        outboxPublisher.recordFailure(eventId, errorMessage);
     }
 }

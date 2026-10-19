@@ -1,5 +1,6 @@
 package vn.taskconnect.booking.api.dto;
 
+import java.time.Instant;
 import java.util.UUID;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
@@ -22,6 +23,9 @@ public record BookingEscrowSummary(
         // TaskExtraCostService.buildSummary() tu revert lazy batch APPROVED lien quan ve EXPIRED
         // (xem Javadoc PaymentFacade.latestTopupExpired(), dong OPEN-QUESTIONS.md "Het han thanh
         // toan chi phi phat sinh").
-        boolean latestTopupExpired
+        boolean latestTopupExpired,
+        // Han chot phien topup PENDING gan nhat (bao cao nguoi dung - dem nguoc FE cho man "Nap
+        // them" khong bao gio hien) - null cung dieu kien voi pendingTopupCheckoutUrl.
+        Instant pendingTopupExpiresAt
 ) {
 }

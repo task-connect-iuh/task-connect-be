@@ -1,11 +1,13 @@
 package vn.taskconnect.payment.api;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import vn.taskconnect.payment.api.dto.BankAccountSummary;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
+import vn.taskconnect.payment.api.dto.PendingEscrowEvent;
 import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.payment.api.dto.WalletSummary;
 import vn.taskconnect.payment.api.dto.WalletTransactionSummary;
@@ -57,6 +59,14 @@ public interface PaymentFacade {
      * GET lai hien thi QR sau khi load lai trang, cung tinh than voi EscrowHoldSummary.checkoutUrl.
      */
     Optional<String> findPendingTopupCheckoutUrl(UUID bookingId);
+
+    /**
+     * Han chot thanh toan cua phien topup dang PENDING gan nhat cua booking nay (bao cao nguoi
+     * dung - FE khong hien dem nguoc cho man "Nap them" du backend da co han 15 phut, cung tham
+     * so escrow_payment_timeout_minutes voi lan giu tien dau) - rong cung dieu kien voi
+     * findPendingTopupCheckoutUrl.
+     */
+    Optional<Instant> findPendingTopupExpiresAt(UUID bookingId);
 
     /**
      * Buoc 1 (tich hop PayOS thuc) cua "Nap" chi phi phat sinh - tao (hoac tra lai, idempotent)
@@ -211,4 +221,32 @@ public interface PaymentFacade {
      * nguoi dung 2026-10-15).
      */
     boolean hasOverdueFeeObligation(UUID taskerId);
+
+    /**
+     * Doc toi da {@code limit} dong outbox (payment_outbox_messages) chua xu ly, cu nhat truoc -
+     * thay the RabbitMQ (quyet dinh nguoi dung 2026-10-15, bo ha tang broker khong can thiet cho
+     * modular monolith chay 1 tien trinh). CHI module Task duoc goi (thay cho
+     * PaymentEscrowEventConsumer cu) - doc dinh ky qua @Scheduled roi tu xu ly PaymentHeld/
+     * PaymentFailed TRUC TIEP trong cung process, cung co che dedupe (task_processed_messages)
+     * nhu truoc, chi khac la "keo" (poll) thay vi "day" (push qua broker).
+     */
+    List<PendingEscrowEvent> pollUnpublishedEscrowEvents(int limit);
+
+    /**
+     * Danh dau 1 su kien outbox da xu ly xong THANH CONG (gan published_at) - CHI goi SAU KHI
+     * nghiep vu phia Task da chay xong khong loi. Khong duoc goi neu xu ly that bai - de lan quet
+     * sau (2 giay) tu dong thu lai dung dong nay, khong mat.
+     */
+    void markEscrowEventProcessed(UUID eventId);
+
+    /**
+     * Ghi nhan 1 lan thu xu ly su kien outbox THAT BAI (quyet dinh nguoi dung 2026-10-15, khoi
+     * phuc lai gioi han "toi da 6 lan roi bo cuoc" cua ban RabbitMQ cu - RetryInterceptorBuilder +
+     * Dead Letter Queue, da mat khi bo broker). Payment TU QUYET DINH nguong bo cuoc (xem
+     * OutboxPublisher.MAX_ATTEMPTS) - Task chi bao "lan nay loi" + thong diep loi, khong tu quyet
+     * dinh policy. Qua nguong thi su kien bi loai khoi pollUnpublishedEscrowEvents() tu lan quet
+     * sau - tuong duong "roi vao DLQ", nguoi kiem tra tu truy van truc tiep bang
+     * (vd {@code WHERE failed_at IS NOT NULL}), khong co hang doi rieng nao khac.
+     */
+    void recordEscrowEventFailure(UUID eventId, String errorMessage);
 }
