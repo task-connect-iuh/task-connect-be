@@ -208,6 +208,16 @@ class TaskFacadeImpl implements TaskFacade {
         taskRepository.findById(taskId).ifPresent(task -> task.markCompleted(clock.instant()));
     }
 
+    /**
+     * Dong bo Task sang CLOSED - xem Javadoc TaskFacade.closeTask(). No-op an toan neu taskId
+     * khong ton tai, cung convention voi completeTask().
+     */
+    @Override
+    @Transactional
+    public void closeTask(UUID taskId) {
+        taskRepository.findById(taskId).ifPresent(task -> task.close(clock.instant()));
+    }
+
     /** Anh xa TaskExtraCostBatch + danh sach khoan cua no sang ExtraCostBatchSummary cong khai. */
     private ExtraCostBatchSummary toExtraCostBatchSummary(TaskExtraCostBatch batch) {
         List<ExtraCostBatchSummary.Item> items = extraCostItemRepository

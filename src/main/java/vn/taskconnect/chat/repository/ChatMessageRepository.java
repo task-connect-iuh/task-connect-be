@@ -29,6 +29,15 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
             ProposalStatus proposalStatus);
 
     /**
+     * Chinh tin nhan de xuat dung loai dang PROPOSED trong kenh (neu co) - dung cho
+     * ChatService.findPendingRescheduleProposal() de FE khoi tao card thong bao o man chi tiet
+     * viec. An toan vi hasPendingProposal() da khoa "1 de xuat treo" truoc khi tao moi, nen toi da
+     * 1 dong PROPOSED cho moi (channelId, messageType).
+     */
+    Optional<ChatMessage> findByChannelIdAndMessageTypeAndProposalStatus(UUID channelId, ChatMessageType messageType,
+            ProposalStatus proposalStatus);
+
+    /**
      * Co de xuat dung loai dang PROPOSED trong kenh, tao boi nguoi KHAC accountId khong - dung
      * de tinh "Can phan hoi" trong Inbox (de xuat cua chinh minh khong tinh la can minh phan hoi).
      */

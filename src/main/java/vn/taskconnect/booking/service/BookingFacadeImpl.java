@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +16,9 @@ import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.booking.api.dto.BookingEscrowSummary;
 import vn.taskconnect.booking.api.dto.BookingSummary;
+import vn.taskconnect.booking.api.event.BookingCompletedEvent;
+import vn.taskconnect.booking.api.event.BookingReportedCompletedEvent;
+import vn.taskconnect.booking.api.event.TaskClosedEvent;
 import vn.taskconnect.booking.entity.Booking;
 import vn.taskconnect.booking.infrastructure.BookingRealtimePublisher;
 import vn.taskconnect.booking.repository.BookingRepository;
@@ -53,15 +57,18 @@ class BookingFacadeImpl implements BookingFacade {
     private final PaymentFacade paymentFacade;
     private final AdminFacade adminFacade;
     private final BookingRealtimePublisher realtimePublisher;
+    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     BookingFacadeImpl(BookingRepository bookingRepository, TaskFacade taskFacade, PaymentFacade paymentFacade,
-            AdminFacade adminFacade, BookingRealtimePublisher realtimePublisher, Clock clock) {
+            AdminFacade adminFacade, BookingRealtimePublisher realtimePublisher,
+            ApplicationEventPublisher eventPublisher, Clock clock) {
         this.bookingRepository = bookingRepository;
         this.taskFacade = taskFacade;
         this.paymentFacade = paymentFacade;
         this.adminFacade = adminFacade;
         this.realtimePublisher = realtimePublisher;
+        this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
 
@@ -379,6 +386,9 @@ class BookingFacadeImpl implements BookingFacade {
         Instant now = clock.instant();
         booking.reportCompleted(now);
         realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        // Bao Poster biet Tasker vua bao da xong, dang cho nghiem thu (UC17, xem ADR-005).
+        eventPublisher.publishEvent(
+                new BookingReportedCompletedEvent(applicationId, booking.getTaskId(), booking.getPosterId()));
         return toSummary(booking);
     }
 
@@ -452,6 +462,10 @@ class BookingFacadeImpl implements BookingFacade {
         long taskerNetAmount = heldAmount - platformFee;
         paymentFacade.release(booking.getId(), taskerNetAmount);
         realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        // Bao Tasker "da nghiem thu" + "nhan tien", va ca hai ben "duoc moi danh gia" (UC17, xem
+        // ADR-005) - 1 su kien, Notification tu quat ra nhieu thong bao (xem BookingCompletedListener).
+        eventPublisher.publishEvent(new BookingCompletedEvent(applicationId, booking.getTaskId(),
+                booking.getPosterId(), booking.getTaskerId(), taskerNetAmount));
 
         return toSummary(booking, platformFee, taskerNetAmount);
     }
@@ -472,6 +486,17 @@ class BookingFacadeImpl implements BookingFacade {
             return;
         }
         paymentFacade.payoutReleasedEarnings(booking.getId());
+    }
+
+    /** Dong Task gan voi application nay - xem Javadoc BookingFacade.closeTaskAfterReviews(). */
+    @Override
+    @Transactional
+    public void closeTaskAfterReviews(UUID applicationId) {
+        Booking booking = requireBooking(applicationId);
+        taskFacade.closeTask(booking.getTaskId());
+        // Bao CA HAI ben cong viec vua dong (UC17, xem ADR-005).
+        eventPublisher.publishEvent(new TaskClosedEvent(applicationId, booking.getTaskId(), booking.getPosterId(),
+                booking.getTaskerId()));
     }
 
     /** Booking phai ton tai cho application nay - BOOKING_NOT_FOUND neu UC11 chua tung chon ung vien nay. */

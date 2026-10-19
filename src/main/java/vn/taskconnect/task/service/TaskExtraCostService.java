@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.booking.api.BookingFacade;
@@ -18,6 +19,7 @@ import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.task.api.ExtraCostBatchStatus;
 import vn.taskconnect.task.api.TaskStatus;
+import vn.taskconnect.task.api.event.ExtraCostApprovedEvent;
 import vn.taskconnect.task.dto.request.ExtraCostItemInput;
 import vn.taskconnect.task.dto.response.ExtraCostBatchResponse;
 import vn.taskconnect.task.dto.response.ExtraCostItemResponse;
@@ -26,6 +28,7 @@ import vn.taskconnect.task.entity.Task;
 import vn.taskconnect.task.entity.TaskApplication;
 import vn.taskconnect.task.entity.TaskExtraCostBatch;
 import vn.taskconnect.task.entity.TaskExtraCostItem;
+import vn.taskconnect.task.infrastructure.TaskExtraCostRealtimePublisher;
 import vn.taskconnect.task.repository.TaskApplicationRepository;
 import vn.taskconnect.task.repository.TaskExtraCostBatchRepository;
 import vn.taskconnect.task.repository.TaskExtraCostItemRepository;
@@ -64,10 +67,13 @@ public class TaskExtraCostService {
     private final ChatFacade chatFacade;
     private final UserFacade userFacade;
     private final Clock clock;
+    private final TaskExtraCostRealtimePublisher realtimePublisher;
+    private final ApplicationEventPublisher eventPublisher;
 
     public TaskExtraCostService(TaskApplicationRepository applicationRepository, TaskRepository taskRepository,
             TaskExtraCostBatchRepository batchRepository, TaskExtraCostItemRepository itemRepository,
-            BookingFacade bookingFacade, ChatFacade chatFacade, UserFacade userFacade, Clock clock) {
+            BookingFacade bookingFacade, ChatFacade chatFacade, UserFacade userFacade, Clock clock,
+            TaskExtraCostRealtimePublisher realtimePublisher, ApplicationEventPublisher eventPublisher) {
         this.applicationRepository = applicationRepository;
         this.taskRepository = taskRepository;
         this.batchRepository = batchRepository;
@@ -76,6 +82,8 @@ public class TaskExtraCostService {
         this.chatFacade = chatFacade;
         this.userFacade = userFacade;
         this.clock = clock;
+        this.realtimePublisher = realtimePublisher;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -108,7 +116,7 @@ public class TaskExtraCostService {
         itemRepository.saveAll(toItemEntities(batch.getId(), items, now));
 
         chatFacade.postExtraCostBatchMessageIfOpen(applicationId, taskerId, batch.getId());
-        return buildSummary(applicationId);
+        return publishAndReturn(applicationId);
     }
 
     /** Tasker tu thu hoi batch do chinh minh dang, chi khi dang PENDING. */
@@ -119,18 +127,21 @@ public class TaskExtraCostService {
         batch.withdraw(clock.instant());
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.extraCostWithdrawn(resolveDisplayName(taskerId)));
-        return buildSummary(applicationId);
+        return publishAndReturn(applicationId);
     }
 
     /** Poster dong y batch dang PENDING - chi doi trang thai, KHONG tu dong nap tien (xem Javadoc class, Poster phai tu bam "Nap" rieng). */
     @Transactional
     public ExtraCostMoneySummaryResponse approve(UUID posterId, UUID applicationId, UUID batchId) {
-        requireOwnPosterApplication(posterId, applicationId);
+        TaskApplication application = requireOwnPosterApplication(posterId, applicationId);
         TaskExtraCostBatch batch = requirePendingBatch(applicationId, batchId);
         batch.approve(posterId, clock.instant());
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.extraCostApproved(resolveDisplayName(posterId), batch.getTotalAmount()));
-        return buildSummary(applicationId);
+        // Bao Tasker da dang batch nay biet vua duoc duyet (UC17, xem ADR-005).
+        eventPublisher.publishEvent(new ExtraCostApprovedEvent(applicationId, application.getTaskId(),
+                application.getTaskerId(), batch.getTotalAmount()));
+        return publishAndReturn(applicationId);
     }
 
     /** Poster tu choi batch dang PENDING. */
@@ -141,7 +152,7 @@ public class TaskExtraCostService {
         batch.reject(posterId, clock.instant());
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.extraCostRejected(resolveDisplayName(posterId)));
-        return buildSummary(applicationId);
+        return publishAndReturn(applicationId);
     }
 
     /**
@@ -162,7 +173,20 @@ public class TaskExtraCostService {
         ExtraCostMoneySummaryResponse current = buildSummary(applicationId);
         bookingFacade.topUpEscrow(applicationId, current.requiredTotal());
         bookingFacade.requestTopupCheckoutLink(applicationId);
-        return buildSummary(applicationId);
+        return publishAndReturn(applicationId);
+    }
+
+    /**
+     * Dung chung cho MOI hanh dong doi tien (submit/withdraw/approve/reject/topUp) - build lai
+     * summary MOI NHAT roi publish qua WebSocket (2026-10-14, yeu cau nguoi dung) de ben KHONG
+     * hanh dong (Poster khi Tasker vua dang/thu hoi, Tasker khi Poster vua duyet/tu choi/nap)
+     * thay ngay tren PostAssignmentFlow.tsx lan khung chat InboxPage.tsx, khong can tai lai
+     * trang - xem Javadoc TaskExtraCostRealtimePublisher.
+     */
+    private ExtraCostMoneySummaryResponse publishAndReturn(UUID applicationId) {
+        ExtraCostMoneySummaryResponse summary = buildSummary(applicationId);
+        realtimePublisher.publishSummaryChange(applicationId, summary);
+        return summary;
     }
 
     /**

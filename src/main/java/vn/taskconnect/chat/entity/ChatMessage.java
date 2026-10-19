@@ -199,11 +199,22 @@ public class ChatMessage {
     }
 
     /**
-     * Danh dau de xuat bi Tu choi HOAC duoc chinh nguoi tao Thu hoi - CUNG 1 gia tri REJECTED,
-     * chi khac nhau o noi dung SYSTEM message rieng sinh kem theo (dac ta muc 3).
+     * Danh dau de xuat bi BEN CON LAI (khong phai nguoi tao) Tu choi - xem ChatService.
+     * rejectPriceProposal()/rejectRescheduleProposal(). Tach khoi markProposalWithdrawn() tu
+     * 2026-10-12 (yeu cau nguoi dung) de UI hien dung ai la nguoi thuc hien.
      */
     public void markProposalRejected() {
         this.proposalStatus = ProposalStatus.REJECTED;
+    }
+
+    /**
+     * Danh dau de xuat da bi CHINH NGUOI TAO Thu hoi - xem ChatService.withdrawPriceProposal()/
+     * withdrawRescheduleProposal(). Truoc 2026-10-12 dung chung ProposalStatus.REJECTED voi
+     * markProposalRejected(), khien man "Lich su gia" khong phan biet duoc "bi tu choi" voi
+     * "tu thu hoi" (yeu cau nguoi dung sua).
+     */
+    public void markProposalWithdrawn() {
+        this.proposalStatus = ProposalStatus.WITHDRAWN;
     }
 
     /**

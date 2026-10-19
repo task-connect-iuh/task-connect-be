@@ -1,5 +1,6 @@
 package vn.taskconnect.task.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,4 +33,11 @@ public interface TaskPriceHistoryRepository extends JpaRepository<TaskPriceHisto
      * TaskPriceSuggestionService) vi bang nay khong co cot categoryId truc tiep.
      */
     List<TaskPriceHistory> findByAcceptedAtIsNotNull();
+
+    /**
+     * Toan bo lich su gia cua NHIEU application cung luc - dung cho
+     * TaskService.pendingPriceProposalCountByTaskId() (the "Viec cua toi" ben Poster), tranh
+     * N+1 khi tinh cho ca danh sach nhieu task thay vi tung application rieng le.
+     */
+    List<TaskPriceHistory> findByApplicationIdIn(Collection<UUID> applicationIds);
 }

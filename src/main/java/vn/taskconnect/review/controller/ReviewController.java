@@ -38,7 +38,8 @@ public class ReviewController {
     public ApiResponse<ReviewView> submit(@AuthenticationPrincipal AuthenticatedPrincipal principal,
             @PathVariable UUID applicationId, @Valid @RequestBody SubmitReviewRequest request) {
         return ApiResponse.ok(
-                reviewFacade.submit(applicationId, principal.accountId(), request.score(), request.comment()),
+                reviewFacade.submit(applicationId, principal.accountId(), request.score(), request.comment(),
+                        request.tags()),
                 "Đã gửi đánh giá.");
     }
 

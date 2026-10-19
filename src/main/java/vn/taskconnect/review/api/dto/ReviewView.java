@@ -1,6 +1,7 @@
 package vn.taskconnect.review.api.dto;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import vn.taskconnect.review.api.ReviewVisibilityStatus;
 
@@ -12,6 +13,9 @@ public record ReviewView(
         UUID revieweeId,
         int score,
         String comment,
+        // Tag nhanh da chon luc gui (vd "Dung gio"), rong neu khong chon tag nao hoac danh gia
+        // nay gui truoc khi co V65 (du lieu cu van gop trong "comment", khong hoi to).
+        List<String> tags,
         ReviewVisibilityStatus visibilityStatus,
         Instant createdAt
 ) {

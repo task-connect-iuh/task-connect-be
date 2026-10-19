@@ -84,4 +84,9 @@ class ChatFacadeImpl implements ChatFacade {
         chatService.openChannelForApplyWithPriceProposal(applicationId, taskerAccountId, systemMessageBody,
                 proposedAmount, proposalNote, now);
     }
+
+    @Override
+    public boolean isViewingChannel(UUID accountId, UUID applicationId) {
+        return chatService.isViewingChannel(accountId, applicationId);
+    }
 }

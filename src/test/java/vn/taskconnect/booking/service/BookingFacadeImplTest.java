@@ -17,6 +17,7 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import vn.taskconnect.admin.api.AdminFacade;
 import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
@@ -52,9 +53,10 @@ class BookingFacadeImplTest {
     private final PaymentFacade paymentFacade = mock(PaymentFacade.class);
     private final AdminFacade adminFacade = mock(AdminFacade.class);
     private final BookingRealtimePublisher realtimePublisher = mock(BookingRealtimePublisher.class);
+    private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final BookingFacadeImpl facade = new BookingFacadeImpl(
-            bookingRepository, taskFacade, paymentFacade, adminFacade, realtimePublisher, clock);
+            bookingRepository, taskFacade, paymentFacade, adminFacade, realtimePublisher, eventPublisher, clock);
 
     private void stubHoldInitial() {
         // Checkpoint 8: gate "phai co tai khoan ngan hang VERIFIED truoc khi tao booking" chay

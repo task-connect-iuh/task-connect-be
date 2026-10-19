@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 import vn.taskconnect.booking.api.BookingFacade;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.booking.api.dto.BookingEscrowSummary;
@@ -30,6 +31,7 @@ import vn.taskconnect.task.dto.response.ExtraCostMoneySummaryResponse;
 import vn.taskconnect.task.entity.Task;
 import vn.taskconnect.task.entity.TaskApplication;
 import vn.taskconnect.task.entity.TaskExtraCostBatch;
+import vn.taskconnect.task.infrastructure.TaskExtraCostRealtimePublisher;
 import vn.taskconnect.task.repository.TaskApplicationRepository;
 import vn.taskconnect.task.repository.TaskExtraCostBatchRepository;
 import vn.taskconnect.task.repository.TaskExtraCostItemRepository;
@@ -59,9 +61,11 @@ class TaskExtraCostServiceTest {
     private final ChatFacade chatFacade = mock(ChatFacade.class);
     private final UserFacade userFacade = mock(UserFacade.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
+    private final TaskExtraCostRealtimePublisher realtimePublisher = mock(TaskExtraCostRealtimePublisher.class);
+    private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final TaskExtraCostService service = new TaskExtraCostService(
             applicationRepository, taskRepository, batchRepository, itemRepository, bookingFacade, chatFacade,
-            userFacade, clock);
+            userFacade, clock, realtimePublisher, eventPublisher);
 
     private static Task openTask() {
         return Task.createOpen(TASK_ID, POSTER_ID, UUID.randomUUID(), "Sửa ống nước", "Mô tả", "123 Lê Lợi",

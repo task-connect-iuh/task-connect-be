@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +29,7 @@ import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.chat.api.ProposalStatus;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.common.geo.GeoUtils;
 import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.payment.api.dto.WithdrawRequestSummary;
@@ -35,6 +37,12 @@ import vn.taskconnect.task.api.TaskApplicationEventType;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
 import vn.taskconnect.task.api.TaskStatus;
+import vn.taskconnect.task.api.event.TaskApplicationCreatedEvent;
+import vn.taskconnect.task.api.event.TaskApplicationRejectedAutoEvent;
+import vn.taskconnect.task.api.event.TaskApplicationRejectedEvent;
+import vn.taskconnect.task.api.event.TaskApplicationWithdrawnEvent;
+import vn.taskconnect.task.api.event.TaskAssignedEvent;
+import vn.taskconnect.task.api.event.TaskTimeReconfirmedEvent;
 import vn.taskconnect.task.dto.request.ApplyToTaskRequest;
 import vn.taskconnect.task.dto.request.InquireRequest;
 import vn.taskconnect.task.dto.request.InviteTaskerRequest;
@@ -51,18 +59,22 @@ import vn.taskconnect.task.entity.Task;
 import vn.taskconnect.task.entity.TaskApplicantReadState;
 import vn.taskconnect.task.entity.TaskApplication;
 import vn.taskconnect.task.entity.TaskApplicationEvent;
+import vn.taskconnect.task.api.TaskEditableField;
+import vn.taskconnect.task.entity.TaskEditChange;
 import vn.taskconnect.task.entity.TaskEditEvent;
 import vn.taskconnect.task.entity.TaskImage;
 import vn.taskconnect.task.entity.TaskPriceHistory;
 import vn.taskconnect.task.repository.TaskApplicantReadStateRepository;
 import vn.taskconnect.task.repository.TaskApplicationEventRepository;
 import vn.taskconnect.task.repository.TaskApplicationRepository;
+import vn.taskconnect.task.repository.TaskEditChangeRepository;
 import vn.taskconnect.task.repository.TaskEditEventRepository;
 import vn.taskconnect.task.repository.TaskImageRepository;
 import vn.taskconnect.task.repository.TaskPriceHistoryRepository;
 import vn.taskconnect.task.repository.TaskRepository;
 import vn.taskconnect.user.api.UserFacade;
 import vn.taskconnect.user.api.dto.ServiceCategorySummary;
+import vn.taskconnect.user.api.dto.TaskerLocationSummary;
 import vn.taskconnect.user.api.dto.UserProfileSummary;
 
 /**
@@ -84,20 +96,24 @@ public class TaskApplicationService {
     private final TaskApplicationEventRepository applicationEventRepository;
     private final TaskApplicantReadStateRepository applicantReadStateRepository;
     private final TaskEditEventRepository editEventRepository;
+    private final TaskEditChangeRepository editChangeRepository;
     private final UserFacade userFacade;
     private final ChatFacade chatFacade;
     private final BookingFacade bookingFacade;
     private final AdminFacade adminFacade;
     private final PaymentFacade paymentFacade;
     private final TaskExtraCostService extraCostService;
+    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public TaskApplicationService(TaskRepository taskRepository, TaskImageRepository imageRepository,
             TaskApplicationRepository applicationRepository, TaskPriceHistoryRepository priceHistoryRepository,
             TaskApplicationEventRepository applicationEventRepository,
             TaskApplicantReadStateRepository applicantReadStateRepository, TaskEditEventRepository editEventRepository,
+            TaskEditChangeRepository editChangeRepository,
             UserFacade userFacade, ChatFacade chatFacade, BookingFacade bookingFacade, AdminFacade adminFacade,
-            PaymentFacade paymentFacade, TaskExtraCostService extraCostService, Clock clock) {
+            PaymentFacade paymentFacade, TaskExtraCostService extraCostService,
+            ApplicationEventPublisher eventPublisher, Clock clock) {
         this.taskRepository = taskRepository;
         this.imageRepository = imageRepository;
         this.applicationRepository = applicationRepository;
@@ -105,12 +121,14 @@ public class TaskApplicationService {
         this.applicationEventRepository = applicationEventRepository;
         this.applicantReadStateRepository = applicantReadStateRepository;
         this.editEventRepository = editEventRepository;
+        this.editChangeRepository = editChangeRepository;
         this.userFacade = userFacade;
         this.chatFacade = chatFacade;
         this.bookingFacade = bookingFacade;
         this.adminFacade = adminFacade;
         this.paymentFacade = paymentFacade;
         this.extraCostService = extraCostService;
+        this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
 
@@ -144,8 +162,12 @@ public class TaskApplicationService {
         }
         Map<UUID, String> categoryNameById = activeCategoryNameById();
         Map<UUID, List<String>> imageUrlsByTaskId = imageUrlsByTaskId(tasks.stream().map(Task::getId).toList());
+        // Doc toa do ho so 1 lan cho ca danh sach (khong phai moi task), cung mau voi
+        // listMyApplications() - rong neu Tasker chua khai bao toa do, luc do distanceKm tra ve
+        // null cho moi dong (xem Javadoc TaskFeedItemResponse.distanceKm).
+        Optional<TaskerLocationSummary> ownLocation = userFacade.findOwnLocation(taskerId);
         return tasks.stream().map(task -> toFeedItem(task, categoryNameById.get(task.getCategoryId()),
-                imageUrlsByTaskId.getOrDefault(task.getId(), List.of()))).toList();
+                imageUrlsByTaskId.getOrDefault(task.getId(), List.of()), ownLocation)).toList();
     }
 
     /**
@@ -166,7 +188,7 @@ public class TaskApplicationService {
         String categoryName = activeCategoryNameById().get(task.getCategoryId());
         List<String> imageUrls = imageRepository.findByTaskIdOrderByDisplayOrderAsc(taskId).stream()
                 .map(TaskImage::getImageUrl).toList();
-        return toFeedItem(task, categoryName, imageUrls);
+        return toFeedItem(task, categoryName, imageUrls, userFacade.findOwnLocation(taskerId));
     }
 
     /**
@@ -198,7 +220,7 @@ public class TaskApplicationService {
         if (paymentFacade.hasOverdueFeeObligation(taskerId)) {
             throw new BusinessException(ErrorCode.PLATFORM_FEE_OVERDUE);
         }
-        requireOpenTaskForNewApplication(taskerId, taskId);
+        Task task = requireOpenTaskForNewApplication(taskerId, taskId);
         if (request.proposedPrice() != null && (request.priceReason() == null || request.priceReason().isBlank())) {
             throw new BusinessException(ErrorCode.PRICE_REASON_REQUIRED);
         }
@@ -212,6 +234,10 @@ public class TaskApplicationService {
                     ChatSystemMessages.taskerAppliedWithPriceProposal(resolveDisplayName(taskerId)),
                     request.proposedPrice(), request.priceReason(), clock.instant());
         }
+        // Bao Poster biet vua co ung vien moi (UC17, xem ADR-005) - khong bao cho luong createInquiry()/
+        // invite() (hoi them/moi truc tiep khong phai "co nguoi ung tuyen" theo dung nghia mockup).
+        eventPublisher.publishEvent(new TaskApplicationCreatedEvent(application.getId(), taskId,
+                task.getPosterId(), taskerId));
         return toApplicationResponse(application);
     }
 
@@ -244,6 +270,7 @@ public class TaskApplicationService {
      */
     @Transactional
     public TaskApplicationResponse withdraw(UUID taskerId, UUID taskId, UUID applicationId) {
+        Task task = taskRepository.findById(taskId).orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
         TaskApplication application = applicationRepository
                 .findByIdAndTaskIdAndTaskerId(applicationId, taskId, taskerId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_NOT_FOUND));
@@ -266,6 +293,9 @@ public class TaskApplicationService {
                 ? ChatSystemMessages.taskerStoppedInquiring(taskerName)
                 : ChatSystemMessages.taskerWithdrewApplication(taskerName);
         chatFacade.closeChannelIfExists(applicationId, systemMessage);
+        // Bao Poster biet Tasker vua rut ung tuyen (UC17, xem ADR-005).
+        eventPublisher.publishEvent(
+                new TaskApplicationWithdrawnEvent(application.getId(), taskId, task.getPosterId(), taskerId));
         return toApplicationResponse(application);
     }
 
@@ -278,6 +308,36 @@ public class TaskApplicationService {
         List<TaskEditEvent> latest = editEventRepository
                 .findWithScheduledAtChangeOrderByCreatedAtDesc(taskId, PageRequest.of(0, 1));
         return latest.isEmpty() ? null : latest.get(0).getId();
+    }
+
+    /**
+     * Gio lam viec TRUOC lan doi SCHEDULED_AT gan nhat cua task nay, va thoi diem Poster doi gio
+     * do - dung cho MyApplicationResponse.previousScheduledAt/timeChangedAt (yeu cau nguoi dung
+     * 2026-10-12, man Tasker xac nhan lai gio moi; occurredAt them 2026-10-13 de FE sap xep thu
+     * tu cac banner thong bao tren the "Viec cua toi" theo thoi gian xay ra THAT, khi 1 don vua
+     * co doi gio vua co de xuat gia dang cho cung luc - xem ApplicationRow ben FE). previousScheduledAt
+     * cung nguon du lieu (TaskEditChange.oldValue, chuoi Instant ISO-8601) voi
+     * TaskService.resolveTimeChangeSummary() ben phia Poster; occurredAt la createdAt cua chinh
+     * TaskEditEvent do. Ca 2 field null neu task chua tung doi SCHEDULED_AT.
+     */
+    private record TimeChangeSnapshot(Instant previousScheduledAt, Instant occurredAt) {
+        static final TimeChangeSnapshot EMPTY = new TimeChangeSnapshot(null, null);
+    }
+
+    private TimeChangeSnapshot resolveTimeChangeSnapshot(UUID taskId) {
+        List<TaskEditEvent> latest = editEventRepository
+                .findWithScheduledAtChangeOrderByCreatedAtDesc(taskId, PageRequest.of(0, 1));
+        if (latest.isEmpty()) {
+            return TimeChangeSnapshot.EMPTY;
+        }
+        TaskEditEvent event = latest.get(0);
+        Instant previousScheduledAt = editChangeRepository.findByEventIdOrderBySortOrderAsc(event.getId()).stream()
+                .filter(change -> change.getField() == TaskEditableField.SCHEDULED_AT)
+                .findFirst()
+                .map(TaskEditChange::getOldValue)
+                .map(Instant::parse)
+                .orElse(null);
+        return new TimeChangeSnapshot(previousScheduledAt, event.getCreatedAt());
     }
 
     /**
@@ -306,6 +366,10 @@ public class TaskApplicationService {
                 latestScheduledAtEditEventId(taskId), now));
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.taskerReconfirmedAfterTimeChange(resolveDisplayName(taskerId)));
+        // Bao Poster (nguoi da doi gio ban dau) biet Tasker van giu lich (UC17) - doi xung voi
+        // TaskTimeChangedEvent o updateTask().
+        eventPublisher.publishEvent(
+                new TaskTimeReconfirmedEvent(applicationId, taskId, task.getPosterId(), taskerId));
         return toApplicationResponse(application);
     }
 
@@ -318,7 +382,10 @@ public class TaskApplicationService {
      * (APPLICATION_NOT_FOUND), don khong con INQUIRING (APPLICATION_NOT_INQUIRING), task khong
      * con OPEN - vd da bi giao cho Tasker khac trong luc dang hoi them (TASK_NOT_OPEN). Dung
      * lai upgradeToPendingFromInquiring() da co san tren entity (cung method acceptPriceProposal
-     * dang dung), gui SYSTEM message vao kenh chat da mo cua don nay, KHONG dong kenh.
+     * dang dung), gui SYSTEM message vao kenh chat da mo cua don nay, KHONG dong kenh. Tu day don
+     * da thanh PENDING that su (giong het apply()) nen cung publish TaskApplicationCreatedEvent
+     * de bao Poster "co ung vien moi" (UC17/ADR-005) - sua 2026-10-16, truoc do luong nay chi gui
+     * SYSTEM message trong chat nen Poster khong nhan duoc notification nhu luong ung tuyen thang.
      */
     @Transactional
     public TaskApplicationResponse applyFromInquiry(UUID taskerId, UUID taskId, UUID applicationId) {
@@ -335,6 +402,8 @@ public class TaskApplicationService {
         application.upgradeToPendingFromInquiring();
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.taskerAppliedFromInquiry(resolveDisplayName(taskerId)));
+        eventPublisher.publishEvent(new TaskApplicationCreatedEvent(application.getId(), taskId,
+                task.getPosterId(), taskerId));
         return toApplicationResponse(application);
     }
 
@@ -511,13 +580,25 @@ public class TaskApplicationService {
         Map<UUID, String> categoryNameById = activeCategoryNameById();
         Map<UUID, List<String>> imageUrlsByTaskId = imageUrlsByTaskId(taskIds);
         Map<UUID, String> posterNameById = new HashMap<>();
+        // Doc toa do ho so 1 lan cho ca danh sach (khong phai moi task) - rong neu Tasker
+        // chua khai bao toa do, luc do distanceKm tra ve null cho moi dong (xem Javadoc
+        // MyApplicationResponse.distanceKm).
+        Optional<TaskerLocationSummary> ownLocation = userFacade.findOwnLocation(taskerId);
         return applications.stream()
                 .filter(app -> taskById.containsKey(app.getTaskId()))
                 .map(app -> {
                     Task task = taskById.get(app.getTaskId());
                     String posterName = posterNameById.computeIfAbsent(task.getPosterId(), this::resolveDisplayName);
-                    Long agreedPriceAmount = priceSnapshotFor(app.getId(), app.getTaskerId()).agreedAmount();
+                    PriceSnapshot price = priceSnapshotFor(app.getId(), app.getTaskerId());
                     Optional<BookingSummary> booking = bookingFacade.findByApplicationId(app.getId());
+                    // Chi can truy van TaskEditChange khi Tasker THAT SU dang can xac nhan lai -
+                    // tranh query thua cho moi don khac (phan lon khong o trang thai nay).
+                    TimeChangeSnapshot timeChange = app.getStatus() == TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM
+                            ? resolveTimeChangeSnapshot(task.getId())
+                            : TimeChangeSnapshot.EMPTY;
+                    Double distanceKm = ownLocation
+                            .map(loc -> GeoUtils.distanceKm(loc.lat(), loc.lng(), task.getLat(), task.getLng()))
+                            .orElse(null);
                     return new MyApplicationResponse(app.getId(), app.getStatus(), app.getInitiatedBy(),
                             app.getExpiresAt(), app.getProposedArrivalText(),
                             app.getMessage(), app.getCreatedAt(), app.getRespondedAt(), task.getId(), task.getTitle(),
@@ -526,8 +607,11 @@ public class TaskApplicationService {
                             task.getLat(), task.getLng(), task.getBudgetAmount(), task.getScheduledAt(),
                             task.getStatus(), task.getCategoryId(),
                             categoryNameById.get(task.getCategoryId()), posterName,
-                            imageUrlsByTaskId.getOrDefault(task.getId(), List.of()), agreedPriceAmount,
-                            isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null));
+                            imageUrlsByTaskId.getOrDefault(task.getId(), List.of()), price.agreedAmount(),
+                            isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
+                            timeChange.previousScheduledAt(), price.pendingAmount(), price.pendingProposalProposedBy(),
+                            timeChange.occurredAt(), price.pendingAt(), task.getRejectionReason(),
+                            task.getCancelReason(), task.getReviewedAt(), distanceKm);
                 })
                 .toList();
     }
@@ -759,6 +843,9 @@ public class TaskApplicationService {
      */
     private void finalizeAssignment(BookingSummary booking, Task task, TaskApplication target, Instant now) {
         task.assignTo(now);
+        // Bao Tasker thang biet vua duoc chon (UC17, xem ADR-005).
+        eventPublisher.publishEvent(
+                new TaskAssignedEvent(booking.applicationId(), booking.taskId(), target.getTaskerId()));
         chatFacade.notifyApplicationConfirmed(booking.applicationId(),
                 ChatSystemMessages.taskerConfirmed(resolveDisplayName(booking.posterId())), now);
         chatFacade.attachBooking(booking.applicationId(), booking.id());
@@ -766,6 +853,9 @@ public class TaskApplicationService {
             if (!other.getId().equals(target.getId()) && isStillActiveForCascade(other.getStatus())) {
                 other.rejectAuto(now);
                 chatFacade.closeChannelIfExists(other.getId(), ChatSystemMessages.TASK_ASSIGNED_TO_ANOTHER);
+                // Bao tung Tasker thua biet cong viec da duoc giao cho nguoi khac (UC17, xem ADR-005).
+                eventPublisher.publishEvent(
+                        new TaskApplicationRejectedAutoEvent(other.getId(), booking.taskId(), other.getTaskerId()));
             }
         }
     }
@@ -820,6 +910,9 @@ public class TaskApplicationService {
         target.reject(clock.instant());
         chatFacade.closeChannelIfExists(applicationId, ChatSystemMessages.posterRejectedManually(
                 resolveDisplayName(posterId)));
+        // Bao Tasker biet don cua minh vua bi tu choi thu cong (UC17, xem ADR-005).
+        eventPublisher.publishEvent(
+                new TaskApplicationRejectedEvent(applicationId, taskId, posterId, target.getTaskerId()));
         return toApplicationResponse(target);
     }
 
@@ -959,13 +1052,17 @@ public class TaskApplicationService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
     }
 
-    private TaskFeedItemResponse toFeedItem(Task task, String categoryName, List<String> imageUrls) {
+    private TaskFeedItemResponse toFeedItem(Task task, String categoryName, List<String> imageUrls,
+            Optional<TaskerLocationSummary> ownLocation) {
         UserProfileSummary poster = userFacade.findProfile(task.getPosterId()).orElse(null);
+        Double distanceKm = ownLocation
+                .map(loc -> GeoUtils.distanceKm(loc.lat(), loc.lng(), task.getLat(), task.getLng()))
+                .orElse(null);
         return new TaskFeedItemResponse(task.getId(), task.getCategoryId(), categoryName, task.getTitle(),
                 task.getDescription(), task.getAddressText(), task.getLat(), task.getLng(), task.getLocationType(),
                 task.getArrivalNotes(), task.getSuppliesStatus(), task.getSuppliesNote(), task.getBudgetAmount(),
                 task.getScheduledAt(), imageUrls, task.getPosterId(), poster != null ? poster.fullName() : null,
-                poster != null ? poster.avatarUrl() : null, task.getCreatedAt());
+                poster != null ? poster.avatarUrl() : null, task.getCreatedAt(), distanceKm);
     }
 
     /**
@@ -1049,11 +1146,14 @@ public class TaskApplicationService {
     }
 
     /**
-     * Gia da chot (neu co), gia dang cho quyet dinh (neu co) va nguon goc de xuat dang cho (ai
-     * tao) cho 1 application - xem Javadoc TaskApplicationResponse.
+     * Gia da chot (neu co), gia dang cho quyet dinh (neu co), nguon goc de xuat dang cho (ai
+     * tao) va thoi diem tao de xuat dang cho cho 1 application - xem Javadoc
+     * TaskApplicationResponse. pendingAt them 2026-10-13 (yeu cau nguoi dung) - chi
+     * MyApplicationResponse dung de sap xep thu tu banner thong bao tren the "Viec cua toi" theo
+     * thoi gian xay ra that, TaskApplicationResponse (phia Poster) khong dung toi field nay.
      */
     private record PriceSnapshot(Long agreedAmount, Long pendingAmount,
-            TaskApplicationInitiator pendingProposalProposedBy) {
+            TaskApplicationInitiator pendingProposalProposedBy, Instant pendingAt) {
     }
 
     /**
@@ -1073,17 +1173,17 @@ public class TaskApplicationService {
                 .findTopByApplicationIdAndAcceptedAtIsNotNullOrderByAcceptedAtDesc(applicationId)
                 .map(TaskPriceHistory::getAmount).orElse(null);
         if (!chatFacade.hasPendingProposal(applicationId, ChatMessageType.PRICE_PROPOSAL)) {
-            return new PriceSnapshot(agreed, null, null);
+            return new PriceSnapshot(agreed, null, null, null);
         }
         TaskPriceHistory latest = priceHistoryRepository.findTopByApplicationIdOrderByCreatedAtDesc(applicationId)
                 .orElse(null);
         if (latest == null) {
-            return new PriceSnapshot(agreed, null, null);
+            return new PriceSnapshot(agreed, null, null, null);
         }
         TaskApplicationInitiator proposedBy = latest.getCreatedByAccountId().equals(taskerId)
                 ? TaskApplicationInitiator.TASKER
                 : TaskApplicationInitiator.POSTER;
-        return new PriceSnapshot(agreed, latest.getAmount(), proposedBy);
+        return new PriceSnapshot(agreed, latest.getAmount(), proposedBy, latest.getCreatedAt());
     }
 
     /**
