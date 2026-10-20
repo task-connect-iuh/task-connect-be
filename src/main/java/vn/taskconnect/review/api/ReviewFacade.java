@@ -1,5 +1,6 @@
 package vn.taskconnect.review.api;
 
+import java.util.List;
 import java.util.UUID;
 import vn.taskconnect.review.api.dto.ReviewPairView;
 import vn.taskconnect.review.api.dto.ReviewView;
@@ -18,9 +19,10 @@ public interface ReviewFacade {
      * booking gan voi application (nem FORBIDDEN neu khong), booking PHAI dang COMPLETED (nem
      * TASK_NOT_COMPLETED neu chua), chua tung gui danh gia nao cho application nay (nem
      * RVW-409-ALREADY_REVIEWED neu goi lan 2). Neu ben kia (reviewee) da gui danh gia truoc do,
-     * CONG KHAI CA HAI ngay trong cung loi goi nay (xem Javadoc ReviewVisibilityStatus).
+     * CONG KHAI CA HAI ngay trong cung loi goi nay (xem Javadoc ReviewVisibilityStatus). tags co
+     * the rong/null neu khong chon tag nhanh nao (V65, tach khoi comment tu do).
      */
-    ReviewView submit(UUID applicationId, UUID reviewerAccountId, int score, String comment);
+    ReviewView submit(UUID applicationId, UUID reviewerAccountId, int score, String comment, List<String> tags);
 
     /**
      * Cap danh gia cua 1 application tu goc nhin cua viewerAccountId - xem Javadoc

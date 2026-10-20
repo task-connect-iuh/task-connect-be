@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import vn.taskconnect.booking.api.BookingFacade;
 import vn.taskconnect.common.response.ApiResponse;
 import vn.taskconnect.matching.dto.request.CreateInviteRequest;
 import vn.taskconnect.matching.dto.response.MyInviteResponse;
@@ -32,10 +33,13 @@ public class MatchingController {
 
     private final AiSuggestionService aiSuggestionService;
     private final TaskerInviteService inviteService;
+    private final BookingFacade bookingFacade;
 
-    public MatchingController(AiSuggestionService aiSuggestionService, TaskerInviteService inviteService) {
+    public MatchingController(AiSuggestionService aiSuggestionService, TaskerInviteService inviteService,
+            BookingFacade bookingFacade) {
         this.aiSuggestionService = aiSuggestionService;
         this.inviteService = inviteService;
+        this.bookingFacade = bookingFacade;
     }
 
     /**
@@ -60,13 +64,20 @@ public class MatchingController {
                 "Đã gửi lời mời tới Tasker này.");
     }
 
-    /** Tasker chap nhan mot loi moi - Task chuyen ASSIGNED. */
+    /**
+     * Tasker chap nhan mot loi moi - tao booking PENDING_ESCROW roi goi tiep
+     * BookingFacade.requestEscrowCheckoutLink() de lay link PayOS cho Poster thanh toan, cung
+     * pattern voi TaskApplicationController.confirm(). Task CHUA chuyen ASSIGNED ngay - doi webhook
+     * PayOS xac nhan (xem Javadoc TaskerInviteService.accept()).
+     */
     @PostMapping("/{taskId}/invites/{inviteId}/accept")
     @PreAuthorize("hasRole('TASKER')")
     public ApiResponse<TaskerInviteResponse> acceptInvite(@AuthenticationPrincipal AuthenticatedPrincipal principal,
             @PathVariable UUID taskId, @PathVariable UUID inviteId) {
-        return ApiResponse.ok(inviteService.accept(principal.accountId(), taskId, inviteId),
-                "Bạn đã nhận công việc này.");
+        TaskerInviteResponse result = inviteService.accept(principal.accountId(), taskId, inviteId);
+        String checkoutUrl = bookingFacade.requestEscrowCheckoutLink(result.applicationId()).checkoutUrl();
+        return ApiResponse.ok(result.withCheckoutUrl(checkoutUrl),
+                "Vui lòng chờ công việc được thanh toán để xác nhận.");
     }
 
     /** Tasker tu choi mot loi moi. */

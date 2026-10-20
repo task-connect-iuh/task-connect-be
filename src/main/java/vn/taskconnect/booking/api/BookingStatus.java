@@ -36,5 +36,7 @@ public enum BookingStatus {
     /** Tasker da bam "Bao da xong" (xem reportCompleted()) - cho Poster kiem tra va xac nhan, khong tu dong chuyen tiep. */
     AWAITING_CONFIRMATION,
     /** Poster da bam "Xac nhan hoan tat" (xem confirmCompletion()) - dong thoi Task chuyen COMPLETED qua TaskFacade.completeTask(). */
-    COMPLETED
+    COMPLETED,
+    /** Escrow PENDING het han thanh toan (Poster khong tra qua PayOS kip trong thoi han) - chi den tu PENDING_ESCROW, xem Javadoc Booking.cancelFromPendingEscrow(). */
+    CANCELLED
 }

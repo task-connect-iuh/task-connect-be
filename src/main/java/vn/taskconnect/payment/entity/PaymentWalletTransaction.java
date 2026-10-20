@@ -42,6 +42,10 @@ public class PaymentWalletTransaction {
     @Column(name = "reference_booking_id", columnDefinition = "BINARY(16)", updatable = false)
     private UUID referenceBookingId;
 
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "reference_withdraw_request_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID referenceWithdrawRequestId;
+
     @Column(name = "note", length = 255, updatable = false)
     private String note;
 
@@ -53,13 +57,14 @@ public class PaymentWalletTransaction {
     }
 
     private static PaymentWalletTransaction of(UUID id, UUID walletId, WalletTransactionType type, long amount,
-            UUID referenceBookingId, String note, Instant now) {
+            UUID referenceBookingId, UUID referenceWithdrawRequestId, String note, Instant now) {
         PaymentWalletTransaction transaction = new PaymentWalletTransaction();
         transaction.id = id;
         transaction.walletId = walletId;
         transaction.type = type;
         transaction.amount = amount;
         transaction.referenceBookingId = referenceBookingId;
+        transaction.referenceWithdrawRequestId = referenceWithdrawRequestId;
         transaction.note = note;
         transaction.createdAt = now;
         return transaction;
@@ -68,26 +73,54 @@ public class PaymentWalletTransaction {
     /** Ghi nhan tien gia lap "nap vao" vi (tang balance) - buoc 1 cua holdInitial()/topUpToTarget() trong PaymentFacadeImpl. */
     public static PaymentWalletTransaction depositSimulated(UUID id, UUID walletId, long amount,
             UUID referenceBookingId, String note, Instant now) {
-        return of(id, walletId, WalletTransactionType.DEPOSIT_SIMULATED, amount, referenceBookingId, note, now);
+        return of(id, walletId, WalletTransactionType.DEPOSIT_SIMULATED, amount, referenceBookingId, null, note, now);
     }
 
     /** Ghi nhan tien chuyen tu vi sang tam giu LAN DAU (amount am) - buoc 2 cua holdInitial(). */
     public static PaymentWalletTransaction escrowHold(UUID id, UUID walletId, long amount, UUID referenceBookingId,
             Instant now) {
-        return of(id, walletId, WalletTransactionType.ESCROW_HOLD, -amount, referenceBookingId, null, now);
+        return of(id, walletId, WalletTransactionType.ESCROW_HOLD, -amount, referenceBookingId, null, null, now);
     }
 
     /** Ghi nhan tien chuyen tu vi sang tam giu do NAP THEM (amount am) - buoc 2 cua topUpToTarget(). */
     public static PaymentWalletTransaction escrowTopUp(UUID id, UUID walletId, long amount, UUID referenceBookingId,
             Instant now) {
-        return of(id, walletId, WalletTransactionType.ESCROW_TOPUP, -amount, referenceBookingId, null, now);
+        return of(id, walletId, WalletTransactionType.ESCROW_TOPUP, -amount, referenceBookingId, null, null, now);
     }
 
     /** Ghi nhan tien giai ngan "cong vao" vi Tasker (amount duong) - xem PaymentFacadeImpl.release(). */
     public static PaymentWalletTransaction escrowRelease(UUID id, UUID walletId, long amount, UUID referenceBookingId,
             Instant now) {
-        return of(id, walletId, WalletTransactionType.ESCROW_RELEASE, amount, referenceBookingId,
+        return of(id, walletId, WalletTransactionType.ESCROW_RELEASE, amount, referenceBookingId, null,
                 "Giải ngân (giả lập) sau khi người đăng xác nhận hoàn tất.", now);
+    }
+
+    /** Ghi nhan tien hoan lai "cong vao" vi Poster (amount duong) - xem PaymentFacadeImpl.refund(). */
+    public static PaymentWalletTransaction escrowRefund(UUID id, UUID walletId, long amount, UUID referenceBookingId,
+            Instant now) {
+        return of(id, walletId, WalletTransactionType.ESCROW_REFUND, amount, referenceBookingId, null,
+                "Hoàn tiền do booking bị huỷ.", now);
+    }
+
+    /** Ghi nhan tien giu cho rut (amount am, tru balance NGAY) - buoc 1 cua PaymentFacadeImpl.requestWithdrawal(). */
+    public static PaymentWalletTransaction withdrawHold(UUID id, UUID walletId, long amount,
+            UUID referenceWithdrawRequestId, Instant now) {
+        return of(id, walletId, WalletTransactionType.WITHDRAW_HOLD, -amount, null, referenceWithdrawRequestId,
+                "Giữ chỗ cho yêu cầu rút tiền.", now);
+    }
+
+    /** Dau danh dau payout PayOS da hoan tat (amount 0 - balance da tru tu withdrawHold) - xem PaymentWithdrawReconciliationJob. */
+    public static PaymentWalletTransaction withdrawSettled(UUID id, UUID walletId, UUID referenceWithdrawRequestId,
+            Instant now) {
+        return of(id, walletId, WalletTransactionType.WITHDRAW_SETTLED, 0L, null, referenceWithdrawRequestId,
+                "Đã chuyển tiền thành công qua PayOS.", now);
+    }
+
+    /** Ghi nhan hoan lai balance khi payout that bai (amount duong, dung so da giu o withdrawHold). */
+    public static PaymentWalletTransaction withdrawReversed(UUID id, UUID walletId, long amount,
+            UUID referenceWithdrawRequestId, Instant now) {
+        return of(id, walletId, WalletTransactionType.WITHDRAW_REVERSED, amount, null, referenceWithdrawRequestId,
+                "Hoàn lại số dư do yêu cầu rút tiền thất bại.", now);
     }
 
     /** Id noi bo cua dong giao dich nay. */
@@ -108,6 +141,16 @@ public class PaymentWalletTransaction {
     /** Id booking lien quan, null neu giao dich khong gan booking nao. */
     public UUID getReferenceBookingId() {
         return referenceBookingId;
+    }
+
+    /** Id yeu cau rut tien lien quan, null neu giao dich khong gan yeu cau rut nao. */
+    public UUID getReferenceWithdrawRequestId() {
+        return referenceWithdrawRequestId;
+    }
+
+    /** Nhan loai giao dich dang chuoi (vd "ESCROW_RELEASE") - dung de anh xa sang DTO cong khai ma khong lo enum noi bo ra ngoai module. */
+    public String getTypeName() {
+        return type.name();
     }
 
     /** Ghi chu kem theo, null neu khong co. */

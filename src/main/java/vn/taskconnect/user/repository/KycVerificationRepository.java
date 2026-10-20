@@ -26,6 +26,15 @@ public interface KycVerificationRepository extends JpaRepository<KycVerification
     Optional<KycVerification> findFirstByAccountIdOrderBySubmittedAtDesc(UUID accountId);
 
     /**
+     * Lan nop VERIFIED gan nhat (khac findFirstByAccountIdOrderBySubmittedAtDesc - ham do tra ve
+     * ban ghi MOI NHAT du dang trang thai nao, co the la 1 lan nop lai dang VERIFYING/REJECTED
+     * sau khi da tung VERIFIED truoc do). Dung boi UserFacade.findVerifiedIdentity() de lay dung
+     * fullNameOnId cua lan xac minh THANH CONG gan nhat, khong bi anh huong boi lan nop lai chua
+     * duoc xu ly.
+     */
+    Optional<KycVerification> findFirstByAccountIdAndStatusOrderBySubmittedAtDesc(UUID accountId, KycStatus status);
+
+    /**
      * Hang doi duyet cho Admin - moi lan nop la 1 dong rieng (khong UNIQUE tren account_id,
      * xem KycVerification javadoc) nen loc thang theo status la du, khong can gom nhom theo
      * tai khoan. Cu chua sap xep truoc, xem KycVerificationService.listForReview.

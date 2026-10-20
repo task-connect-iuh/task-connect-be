@@ -226,6 +226,16 @@ public final class ChatSystemMessages {
     }
 
     /**
+     * SYSTEM message khi Poster "Xac nhan hoan tat" cho 1 booking tra tien mat (PaymentMethod.
+     * FEE_ONLY_ESCROW, quyet dinh nguoi dung 2026-10-15) - khac paymentReleased() o tren (khong
+     * co tien nao duoc giai ngan ngay), bao Tasker ve nghia vu tu nop phi nen tang va han chot.
+     */
+    public static String platformFeeObligationCreated(long amount, Instant dueAt) {
+        return "Người đăng đã xác nhận hoàn tất. Bạn cần tự nộp phí nền tảng " + formatVnd(amount)
+                + " trước " + VN_DATETIME_FORMAT.format(dueAt) + ".";
+    }
+
+    /**
      * SYSTEM message khi 1 ben gui danh gia TRUOC (danh gia con HIDDEN, cho ben kia gui) -
      * module Review, dot toi gian 2026-10-07. KHONG lo diem so/noi dung - chi bao "co danh gia
      * moi", dung tinh than "cong khai cung luc" cua ReviewVisibilityStatus.

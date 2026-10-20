@@ -102,4 +102,14 @@ public interface ChatFacade {
      */
     void openChannelForApplyWithPriceProposal(UUID applicationId, UUID taskerAccountId, String systemMessageBody,
             long proposedAmount, String proposalNote, Instant now);
+
+    /**
+     * Accountid nay co dang mo WebSocket va subscribe dung kenh chat cua applicationId nay ngay
+     * luc goi khong (tuc dang nhin thay truc tiep khung chat nay tren man hinh) - dung boi
+     * Notification (UC17, yeu cau nguoi dung 2026-10-17) de danh dau san DA DOC cho 3 loai
+     * thong bao PRICE_PROPOSAL_*, tranh badge chuong nhay vo ly khi nguoi nhan da thay su kien
+     * ngay trong khung chat dang mo. Tra ve false neu khong co session STOMP nao dang ket noi
+     * (vd dang o tab/thiet bi khac, hoac da dong trinh duyet).
+     */
+    boolean isViewingChannel(UUID accountId, UUID applicationId);
 }

@@ -112,6 +112,16 @@ public class TaskExtraCostBatch {
         this.updatedAt = now;
     }
 
+    /**
+     * Phien "Nap" lien quan het han ma Poster chua thanh toan - coi nhu Poster khong dong y nua
+     * (quyet dinh nguoi dung 2026-10-14). Chi goi khi dang APPROVED (xem
+     * TaskExtraCostService.buildSummary() - revert lazy luc doc, khong phai job nen).
+     */
+    public void expire(Instant now) {
+        this.status = ExtraCostBatchStatus.EXPIRED;
+        this.updatedAt = now;
+    }
+
     /** Id noi bo cua batch nay. */
     public UUID getId() {
         return id;

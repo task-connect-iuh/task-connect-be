@@ -8,10 +8,15 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.user.SimpSession;
+import org.springframework.messaging.simp.user.SimpUser;
+import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -24,6 +29,12 @@ import vn.taskconnect.chat.api.ChatMessageType;
 import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.chat.api.InboxTab;
 import vn.taskconnect.chat.api.ProposalStatus;
+import vn.taskconnect.chat.api.event.PriceProposalAcceptedEvent;
+import vn.taskconnect.chat.api.event.PriceProposalCreatedEvent;
+import vn.taskconnect.chat.api.event.PriceProposalRejectedEvent;
+import vn.taskconnect.chat.api.event.RescheduleProposalAcceptedEvent;
+import vn.taskconnect.chat.api.event.RescheduleProposalCreatedEvent;
+import vn.taskconnect.chat.api.event.RescheduleProposalRejectedEvent;
 import vn.taskconnect.chat.dto.request.ChatAttachmentUploadUrlRequest;
 import vn.taskconnect.chat.dto.request.SendAttachmentMessageRequest;
 import vn.taskconnect.chat.dto.response.ChatApplicationStatusResponse;
@@ -40,6 +51,7 @@ import vn.taskconnect.chat.entity.ChatMessage;
 import vn.taskconnect.chat.entity.ChatMessageAttachment;
 import vn.taskconnect.chat.entity.ChatMessageReaction;
 import vn.taskconnect.chat.entity.ChatPinnedMessage;
+import vn.taskconnect.chat.infrastructure.ChatRescheduleProposalRealtimePublisher;
 import vn.taskconnect.chat.repository.ChatChannelReadStateRepository;
 import vn.taskconnect.chat.repository.ChatChannelRepository;
 import vn.taskconnect.chat.repository.ChatMessageAttachmentRepository;
@@ -87,8 +99,13 @@ public class ChatService {
     private final S3PresignedUploadService s3Service;
     private final AdminFacade adminFacade;
     private final TaskFacade taskFacade;
+    // Dung de tra loi isViewingChannel() - doc danh sach session/subscription STOMP dang song,
+    // khong ghi gi, xem Javadoc method do.
+    private final SimpUserRegistry simpUserRegistry;
     private final BookingFacade bookingFacade;
     private final SimpMessagingTemplate messagingTemplate;
+    private final ApplicationEventPublisher eventPublisher;
+    private final ChatRescheduleProposalRealtimePublisher rescheduleRealtimePublisher;
     private final Clock clock;
 
     public ChatService(ChatChannelRepository channelRepository, ChatMessageRepository messageRepository,
@@ -96,7 +113,9 @@ public class ChatService {
             ChatPinnedMessageRepository pinnedMessageRepository, ChatChannelReadStateRepository readStateRepository,
             ChatAttachmentUploadService attachmentUploadService,
             S3PresignedUploadService s3Service, AdminFacade adminFacade, TaskFacade taskFacade,
-            BookingFacade bookingFacade, SimpMessagingTemplate messagingTemplate, Clock clock) {
+            SimpUserRegistry simpUserRegistry, BookingFacade bookingFacade, SimpMessagingTemplate messagingTemplate,
+            ApplicationEventPublisher eventPublisher, ChatRescheduleProposalRealtimePublisher rescheduleRealtimePublisher,
+            Clock clock) {
         this.channelRepository = channelRepository;
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
@@ -107,8 +126,11 @@ public class ChatService {
         this.s3Service = s3Service;
         this.adminFacade = adminFacade;
         this.taskFacade = taskFacade;
+        this.simpUserRegistry = simpUserRegistry;
         this.bookingFacade = bookingFacade;
         this.messagingTemplate = messagingTemplate;
+        this.eventPublisher = eventPublisher;
+        this.rescheduleRealtimePublisher = rescheduleRealtimePublisher;
         this.clock = clock;
     }
 
@@ -473,6 +495,23 @@ public class ChatService {
     }
 
     /**
+     * Tin nhan RESCHEDULE_PROPOSAL dang PROPOSED cua 1 application (neu co) - dung cho
+     * PostAssignmentFlow.tsx khoi tao card thong bao o man chi tiet viec (GET
+     * .../reschedule-proposals/pending), truoc khi co cap nhat realtime qua
+     * ChatRescheduleProposalRealtimePublisher. Rong neu chua co kenh hoac khong co de xuat nao
+     * dang cho.
+     */
+    @Transactional(readOnly = true)
+    public Optional<ChatMessageResponse> findPendingRescheduleProposal(UUID applicationId, UUID viewerAccountId) {
+        TaskApplicationParties parties = requireParties(applicationId);
+        requireParty(parties, viewerAccountId);
+        return channelRepository.findByApplicationId(applicationId)
+                .flatMap(channel -> messageRepository.findByChannelIdAndMessageTypeAndProposalStatus(channel.getId(),
+                        ChatMessageType.RESCHEDULE_PROPOSAL, ProposalStatus.PROPOSED))
+                .map(message -> toResponse(message, parties));
+    }
+
+    /**
      * Xem Javadoc ChatFacade.findProposalStatusesByPriceHistoryIds() - doc thang tu
      * chat_messages (khong can biet kenh nao), moi dong task_price_history luon di kem dung 1
      * tin nhan PRICE_PROPOSAL nen anh xa 1-1 an toan.
@@ -509,6 +548,10 @@ public class ChatService {
                 proposerAccountId, note, created.priceHistoryId(), clock.instant()));
         ChatMessageResponse response = toResponse(message, parties, amount);
         publish(parties, response);
+        // Bao ben con lai biet vua co de xuat gia moi (UC17, xem ADR-005).
+        UUID recipientId = proposerAccountId.equals(parties.posterId()) ? parties.taskerId() : parties.posterId();
+        eventPublisher.publishEvent(new PriceProposalCreatedEvent(applicationId, parties.taskId(), proposerAccountId,
+                recipientId, amount, message.getId()));
         return response;
     }
 
@@ -531,6 +574,9 @@ public class ChatService {
                 accepterAccountId);
         proposal.markProposalAccepted();
         String accepterName = displayNameOf(parties, accepterAccountId);
+        // Bao nguoi da gui de xuat biet vua duoc ben kia Dong y (UC17, xem ADR-005).
+        eventPublisher.publishEvent(new PriceProposalAcceptedEvent(applicationId, parties.taskId(),
+                proposal.getSenderAccountId(), accepterAccountId, amount, proposal.getId()));
         return appendProposalOutcomeSystemMessage(parties, proposal,
                 ChatSystemMessages.priceProposalAccepted(accepterName, amount));
     }
@@ -544,7 +590,7 @@ public class ChatService {
         if (!actingAccountId.equals(proposal.getSenderAccountId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Chỉ người tạo đề xuất mới được thu hồi.");
         }
-        proposal.markProposalRejected();
+        proposal.markProposalWithdrawn();
         return appendProposalOutcomeSystemMessage(parties, proposal,
                 ChatSystemMessages.priceProposalWithdrawn(displayNameOf(parties, actingAccountId)));
     }
@@ -563,6 +609,9 @@ public class ChatService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Không thể tự từ chối đề xuất của chính mình, hãy dùng Thu hồi.");
         }
         proposal.markProposalRejected();
+        // Bao nguoi da gui de xuat biet vua bi ben kia Tu choi (UC17, xem ADR-005).
+        eventPublisher.publishEvent(new PriceProposalRejectedEvent(applicationId, parties.taskId(),
+                proposal.getSenderAccountId(), actingAccountId, proposal.getId()));
         return appendProposalOutcomeSystemMessage(parties, proposal,
                 ChatSystemMessages.priceProposalRejected(displayNameOf(parties, actingAccountId)));
     }
@@ -588,6 +637,11 @@ public class ChatService {
                 channel.getId(), proposerAccountId, note, proposedTime, clock.instant()));
         ChatMessageResponse response = toResponse(message, parties);
         publish(parties, response);
+        rescheduleRealtimePublisher.publishProposalChange(applicationId, response);
+        // Bao ben con lai biet vua co de xuat doi lich moi (UC17, xem ADR-005).
+        UUID recipientId = proposerAccountId.equals(parties.posterId()) ? parties.taskerId() : parties.posterId();
+        eventPublisher.publishEvent(new RescheduleProposalCreatedEvent(applicationId, parties.taskId(),
+                proposerAccountId, recipientId, message.getId()));
         return response;
     }
 
@@ -607,6 +661,10 @@ public class ChatService {
         BookingSummary booking = bookingFacade.acceptReschedule(applicationId, proposal.getProposedTime());
         proposal.markProposalAccepted();
         String accepterName = displayNameOf(parties, accepterAccountId);
+        rescheduleRealtimePublisher.publishProposalChange(applicationId, toResponse(proposal, parties));
+        // Bao nguoi da gui de xuat biet vua duoc ben kia Dong y (UC17, xem ADR-005).
+        eventPublisher.publishEvent(new RescheduleProposalAcceptedEvent(applicationId, parties.taskId(),
+                proposal.getSenderAccountId(), accepterAccountId, proposal.getId()));
         return appendProposalOutcomeSystemMessage(parties, proposal,
                 ChatSystemMessages.rescheduleProposalAccepted(accepterName, booking.scheduledAt()));
     }
@@ -620,7 +678,8 @@ public class ChatService {
         if (!actingAccountId.equals(proposal.getSenderAccountId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Chỉ người tạo đề xuất mới được thu hồi.");
         }
-        proposal.markProposalRejected();
+        proposal.markProposalWithdrawn();
+        rescheduleRealtimePublisher.publishProposalChange(applicationId, toResponse(proposal, parties));
         return appendProposalOutcomeSystemMessage(parties, proposal,
                 ChatSystemMessages.rescheduleProposalWithdrawn(displayNameOf(parties, actingAccountId)));
     }
@@ -636,6 +695,10 @@ public class ChatService {
                     "Không thể tự từ chối đề xuất của chính mình, hãy dùng Thu hồi.");
         }
         proposal.markProposalRejected();
+        rescheduleRealtimePublisher.publishProposalChange(applicationId, toResponse(proposal, parties));
+        // Bao nguoi da gui de xuat biet vua bi ben kia Tu choi (UC17, xem ADR-005).
+        eventPublisher.publishEvent(new RescheduleProposalRejectedEvent(applicationId, parties.taskId(),
+                proposal.getSenderAccountId(), actingAccountId, proposal.getId()));
         return appendProposalOutcomeSystemMessage(parties, proposal,
                 ChatSystemMessages.rescheduleProposalRejected(displayNameOf(parties, actingAccountId)));
     }
@@ -829,6 +892,29 @@ public class ChatService {
         } else {
             doPublish(parties, response);
         }
+    }
+
+    /**
+     * Dung boi ChatFacade.isViewingChannel() - doc SimpUserRegistry (danh sach session STOMP
+     * dang song trong tien trinh, xem WebSocketConfig) de biet accountId nay co session nao
+     * dang subscribe dung "/topic/chat/{applicationId}" khong, tuc dang mo san khung chat nay
+     * tren man hinh ngay luc goi. Khong doc DB, chi la trang thai bo nho trong tien trinh hien
+     * tai (dung voi enableSimpleBroker, khong broker ngoai) - mot accountId co the co nhieu
+     * session (nhieu tab/thiet bi), chi can 1 session dang subscribe la coi nhu dang xem.
+     */
+    public boolean isViewingChannel(UUID accountId, UUID applicationId) {
+        SimpUser user = simpUserRegistry.getUser(accountId.toString());
+        if (user == null) {
+            return false;
+        }
+        String destination = "/topic/chat/" + applicationId;
+        for (SimpSession session : user.getSessions()) {
+            if (session.getSubscriptions().stream()
+                    .anyMatch(subscription -> destination.equals(subscription.getDestination()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Phan gui STOMP that su - xem Javadoc publish() ve ly do tach rieng va hoan lai sau commit. */
@@ -1052,7 +1138,13 @@ public class ChatService {
      * nhau cho CUNG 1 (channel, account) luc dong chua ton tai (vd 2 tin nhan moi den gan nhau,
      * FE goi mark-as-read cho ca 2) co the cung SELECT thay trong roi cung INSERT, dong thua vi
      * pham unique constraint uq_chat_channel_read_states_channel_account. Khoa kenh buoc request
-     * den sau phai doi request truoc commit xong, luc do SELECT cua no se thay dong vua duoc tao.
+     * den sau phai doi request truoc commit xong - NHUNG rieng khoa ChatChannel la CHUA DU (phat
+     * hien lai 2026-10-16, van con loi duplicate entry thuc te): requireParties() ben tren la 1
+     * SELECT khong-khoa, va MySQL/MariaDB REPEATABLE READ chot snapshot doc nhat quan cua ca
+     * transaction tu lan SELECT khong-khoa DAU TIEN do - nen cau SELECT findByChannelIdAndAccountId
+     * thuong (khong khoa) o duoi van doc theo snapshot CU tu truoc khi request kia commit, dan toi
+     * van khong thay dong vua duoc tao va van INSERT trung. Phai dung ban findByChannelIdAndAccountIdForUpdate
+     * (locking read, luon doc ban moi nhat da commit, bo qua snapshot) thay vi ban SELECT thuong.
      */
     @Transactional
     public void markChannelRead(UUID applicationId, UUID accountId) {
@@ -1061,7 +1153,7 @@ public class ChatService {
         channelRepository.findByApplicationId(applicationId).ifPresent(channel -> {
             channelRepository.findByIdForUpdate(channel.getId());
             ChatChannelReadState state = readStateRepository
-                    .findByChannelIdAndAccountId(channel.getId(), accountId)
+                    .findByChannelIdAndAccountIdForUpdate(channel.getId(), accountId)
                     .orElseGet(() -> ChatChannelReadState.of(UUID.randomUUID(), channel.getId(), accountId,
                             clock.instant()));
             state.markReadAt(clock.instant());
@@ -1106,12 +1198,12 @@ public class ChatService {
             case PRICE_PROPOSAL -> switch (message.getProposalStatus()) {
                 case PROPOSED -> "Đề xuất giá mới";
                 case ACCEPTED -> "Đã đồng ý mức giá";
-                case REJECTED -> "Đề xuất giá đã kết thúc";
+                case REJECTED, WITHDRAWN -> "Đề xuất giá đã kết thúc";
             };
             case RESCHEDULE_PROPOSAL -> switch (message.getProposalStatus()) {
                 case PROPOSED -> "Đề xuất đổi lịch mới";
                 case ACCEPTED -> "Đã đồng ý đổi lịch";
-                case REJECTED -> "Đề xuất đổi lịch đã kết thúc";
+                case REJECTED, WITHDRAWN -> "Đề xuất đổi lịch đã kết thúc";
             };
             case EXTRA_COST_BATCH -> "Chi phí phát sinh";
         };

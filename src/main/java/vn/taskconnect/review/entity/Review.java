@@ -46,6 +46,13 @@ public class Review {
     @Column(name = "comment", columnDefinition = "TEXT")
     private String comment;
 
+    // Chuoi JSON cua mang tag nhanh da chon (vd ["Dung gio"]), null neu khong chon tag nao - xem
+    // Javadoc V88__add_tags_to_review_reviews.sql. (De)serialize JSON <-> List<String> o
+    // ReviewFacadeImpl (tai su dung ObjectMapper), entity chi luu/tra ve chuoi tho, cung cach
+    // TaskEmbeddingCache.vector lam voi mang float.
+    @Column(name = "tags", columnDefinition = "TEXT")
+    private String tagsJson;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "visibility_status", nullable = false, length = 20)
     private ReviewVisibilityStatus visibilityStatus;
@@ -62,7 +69,7 @@ public class Review {
 
     /** Tao 1 danh gia moi, luon bat dau HIDDEN - diem (score) PHAI tu 1-5, kiem tra o ReviewFacadeImpl truoc khi goi. */
     public static Review submit(UUID id, UUID applicationId, UUID reviewerId, UUID revieweeId, int score,
-            String comment, Instant now) {
+            String comment, String tagsJson, Instant now) {
         Review review = new Review();
         review.id = id;
         review.applicationId = applicationId;
@@ -70,6 +77,7 @@ public class Review {
         review.revieweeId = revieweeId;
         review.score = score;
         review.comment = comment;
+        review.tagsJson = tagsJson;
         review.visibilityStatus = ReviewVisibilityStatus.HIDDEN;
         review.createdAt = now;
         review.updatedAt = now;
@@ -110,6 +118,11 @@ public class Review {
     /** Nhan xet kem theo, null neu khong co. */
     public String getComment() {
         return comment;
+    }
+
+    /** Chuoi JSON tho cua mang tag nhanh da chon, null neu khong chon tag nao - xem Javadoc field tagsJson. */
+    public String getTagsJson() {
+        return tagsJson;
     }
 
     /** Trang thai cong khai hien tai. */

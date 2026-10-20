@@ -6,13 +6,19 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
 import vn.taskconnect.notification.infrastructure.EmailDeliveryException;
 import vn.taskconnect.notification.infrastructure.EmailOtpTemplate;
 import vn.taskconnect.notification.infrastructure.EmailSender;
+import vn.taskconnect.notification.infrastructure.NotificationRealtimePublisher;
+import vn.taskconnect.notification.repository.NotificationItemRepository;
 
 /**
  * NotificationFacadeImpl khong bao gio duoc nem loi ra ngoai: nguoi goi la mot listener
@@ -26,7 +32,9 @@ class NotificationFacadeImplTest {
         EmailSender emailSender = mock(EmailSender.class);
         doThrow(new EmailDeliveryException(new RuntimeException("SMTP timeout")))
                 .when(emailSender).send(any(), any(), any());
-        NotificationFacadeImpl facade = new NotificationFacadeImpl(emailSender, new EmailOtpTemplate());
+        NotificationFacadeImpl facade = new NotificationFacadeImpl(emailSender, new EmailOtpTemplate(),
+                mock(NotificationItemRepository.class), mock(NotificationRealtimePublisher.class),
+                mock(ChatFacade.class), Clock.fixed(Instant.parse("2026-10-16T00:00:00Z"), ZoneOffset.UTC));
 
         EmailOtpMessage message = new EmailOtpMessage(
                 UUID.randomUUID(), "user@example.com", "123456", Duration.ofMinutes(5));
@@ -40,7 +48,9 @@ class NotificationFacadeImplTest {
         EmailSender emailSender = mock(EmailSender.class);
         doThrow(new EmailDeliveryException(new RuntimeException("SMTP timeout")))
                 .when(emailSender).send(any(), any(), any());
-        NotificationFacadeImpl facade = new NotificationFacadeImpl(emailSender, new EmailOtpTemplate());
+        NotificationFacadeImpl facade = new NotificationFacadeImpl(emailSender, new EmailOtpTemplate(),
+                mock(NotificationItemRepository.class), mock(NotificationRealtimePublisher.class),
+                mock(ChatFacade.class), Clock.fixed(Instant.parse("2026-10-16T00:00:00Z"), ZoneOffset.UTC));
 
         EmailOtpMessage message = new EmailOtpMessage(
                 UUID.randomUUID(), "user@example.com", "123456", Duration.ofMinutes(5));

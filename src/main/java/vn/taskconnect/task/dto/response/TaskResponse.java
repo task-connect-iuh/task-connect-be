@@ -99,20 +99,31 @@ public record TaskResponse(
         // tung mo lai sau khi dang). Dung o the cong viec trong "Viec cua toi" (TaskRow.tsx) de in
         // dam + cham dau dong thong bao "can xu ly" khi false, chu thuong khi true - xem
         // TaskService.markTaskViewedByPoster.
-        boolean posterHasViewed
+        boolean posterHasViewed,
+        // So don (duoi task nay) dang co 1 de xuat gia PROPOSED do CHINH TASKER tao, Poster chua
+        // Dong y/Tu choi (2026-10-13, yeu cau nguoi dung) - CHI tinh de xuat do Tasker gui (Poster
+        // tu de xuat gia cho chinh minh thi khong can "thong bao cho Poster"), doc dong
+        // task_price_history moi nhat cua tung application roi xac nhan qua
+        // ChatFacade.findProposalStatusesByPriceHistoryIds() (tu rieng bang nay khong phan biet
+        // duoc PROPOSED voi tan du Tu choi/Thu hoi, xem Javadoc TaskPriceHistoryRepository.
+        // findTopByApplicationIdOrderByCreatedAtDesc). Dung o the cong viec trong "Viec cua toi"
+        // (TaskRow.tsx) de gop vao dong thong bao "can xu ly" cung voi pendingApplicantCount - xem
+        // TaskService.pendingPriceProposalCountByTaskId.
+        int pendingPriceProposalCount
 ) {
 
     /** Anh xa tu entity, ten danh muc (da tra tu UserFacade) va danh sach URL anh sang DTO tra ve FE. */
     public static TaskResponse from(Task task, String categoryName, List<String> imageUrls,
             int pendingApplicantCount, int inquiringApplicantCount, boolean budgetLocked, boolean suppliesLocked,
             UUID winningApplicationId, boolean needsPosterAction, Long finalAmount, String taskerName,
-            TimeChangeSummaryResponse timeChangeSummary, int newApplicantCount, boolean posterHasViewed) {
+            TimeChangeSummaryResponse timeChangeSummary, int newApplicantCount, boolean posterHasViewed,
+            int pendingPriceProposalCount) {
         return new TaskResponse(task.getId(), task.getPosterId(), task.getCategoryId(), categoryName,
                 task.getTitle(), task.getDescription(), task.getAddressText(), task.getLat(), task.getLng(),
                 task.getLocationType(), task.getArrivalNotes(), task.getSuppliesStatus(), task.getSuppliesNote(),
                 task.getBudgetAmount(), task.getScheduledAt(), task.getEstimatedWorkersNeeded(), task.getStatus(),
                 task.getRejectionReason(), task.getCancelReason(), imageUrls, task.getCreatedAt(), task.getUpdatedAt(),
                 pendingApplicantCount, inquiringApplicantCount, budgetLocked, suppliesLocked, winningApplicationId, needsPosterAction,
-                finalAmount, taskerName, timeChangeSummary, newApplicantCount, posterHasViewed);
+                finalAmount, taskerName, timeChangeSummary, newApplicantCount, posterHasViewed, pendingPriceProposalCount);
     }
 }

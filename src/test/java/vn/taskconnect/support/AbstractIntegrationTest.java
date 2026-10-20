@@ -14,9 +14,9 @@ import org.testcontainers.utility.DockerImageName;
  * (rule 40 - FULLTEXT va kieu du lieu khac nhau, test xanh ma production do).
  *
  * <p>Container tinh (static), dung chung cho ca lop test con de khoi dong mot lan.
- * Khong container cho RabbitMQ: spring-boot-starter-amqp khong ket noi luc khoi dong
- * (CachingConnectionFactory la lazy), nen context khoi dong duoc ma khong can broker
- * that trong test.
+ * Khong con RabbitMQ (bo 2026-10-15, quyet dinh nguoi dung - modular monolith chay 1 tien trinh
+ * duy nhat khong can broker mang de goi ham noi bo giua Payment va Task, xem
+ * PaymentEscrowEventPollingJob/OutboxPublisher).
  */
 @Testcontainers
 @SpringBootTest

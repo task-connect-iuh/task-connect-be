@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import vn.taskconnect.booking.api.BookingFacade;
 import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
@@ -48,13 +50,15 @@ class ReviewFacadeImplTest {
     private final ChatFacade chatFacade = mock(ChatFacade.class);
     private final UserFacade userFacade = mock(UserFacade.class);
     private final ReviewRealtimePublisher realtimePublisher = mock(ReviewRealtimePublisher.class);
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final ReviewFacadeImpl facade = new ReviewFacadeImpl(reviewRepository, bookingFacade, chatFacade,
-            userFacade, realtimePublisher, clock);
+            userFacade, realtimePublisher, objectMapper, eventPublisher, clock);
 
     private BookingSummary completedBooking() {
         return new BookingSummary(BOOKING_ID, APPLICATION_ID, TASK_ID, POSTER_ID, TASKER_ID, 500_000L,
-                PaymentMethod.FULL_ESCROW, BookingStatus.COMPLETED, FIXED_NOW, 40_000L, 460_000L);
+                PaymentMethod.FULL_ESCROW, BookingStatus.COMPLETED, FIXED_NOW, 40_000L, 460_000L, null, null);
     }
 
     @Test
@@ -63,7 +67,7 @@ class ReviewFacadeImplTest {
         when(reviewRepository.findByApplicationIdAndReviewerId(APPLICATION_ID, POSTER_ID)).thenReturn(Optional.empty());
         when(reviewRepository.findByApplicationIdAndReviewerId(APPLICATION_ID, TASKER_ID)).thenReturn(Optional.empty());
 
-        ReviewView view = facade.submit(APPLICATION_ID, POSTER_ID, 5, "Rất hài lòng");
+        ReviewView view = facade.submit(APPLICATION_ID, POSTER_ID, 5, "Rất hài lòng", null);
 
         assertThat(view.visibilityStatus()).isEqualTo(ReviewVisibilityStatus.HIDDEN);
         assertThat(view.revieweeId()).isEqualTo(TASKER_ID);
@@ -73,7 +77,7 @@ class ReviewFacadeImplTest {
     void should_throwForbidden_when_submitCalledByStranger() {
         when(bookingFacade.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(completedBooking()));
 
-        assertThatThrownBy(() -> facade.submit(APPLICATION_ID, STRANGER_ID, 5, null))
+        assertThatThrownBy(() -> facade.submit(APPLICATION_ID, STRANGER_ID, 5, null, null))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.FORBIDDEN);
     }
@@ -81,10 +85,11 @@ class ReviewFacadeImplTest {
     @Test
     void should_throwTaskNotCompleted_when_bookingNotCompletedYet() {
         BookingSummary confirmedBooking = new BookingSummary(BOOKING_ID, APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, BookingStatus.CONFIRMED, FIXED_NOW, null, null);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, BookingStatus.CONFIRMED, FIXED_NOW, null, null, null,
+                null);
         when(bookingFacade.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(confirmedBooking));
 
-        assertThatThrownBy(() -> facade.submit(APPLICATION_ID, POSTER_ID, 5, null))
+        assertThatThrownBy(() -> facade.submit(APPLICATION_ID, POSTER_ID, 5, null, null))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.TASK_NOT_COMPLETED);
     }
@@ -92,11 +97,11 @@ class ReviewFacadeImplTest {
     @Test
     void should_throwAlreadyReviewed_when_submitCalledTwiceBySameReviewer() {
         when(bookingFacade.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(completedBooking()));
-        Review existing = Review.submit(UUID.randomUUID(), APPLICATION_ID, POSTER_ID, TASKER_ID, 5, null, FIXED_NOW);
+        Review existing = Review.submit(UUID.randomUUID(), APPLICATION_ID, POSTER_ID, TASKER_ID, 5, null, null, FIXED_NOW);
         when(reviewRepository.findByApplicationIdAndReviewerId(APPLICATION_ID, POSTER_ID))
                 .thenReturn(Optional.of(existing));
 
-        assertThatThrownBy(() -> facade.submit(APPLICATION_ID, POSTER_ID, 4, null))
+        assertThatThrownBy(() -> facade.submit(APPLICATION_ID, POSTER_ID, 4, null, null))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ALREADY_REVIEWED);
     }
@@ -105,13 +110,14 @@ class ReviewFacadeImplTest {
     void should_publishBothReviews_when_counterpartAlreadySubmitted() {
         when(bookingFacade.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(completedBooking()));
         when(reviewRepository.findByApplicationIdAndReviewerId(APPLICATION_ID, TASKER_ID)).thenReturn(Optional.empty());
-        Review posterReview = Review.submit(UUID.randomUUID(), APPLICATION_ID, POSTER_ID, TASKER_ID, 5, null, FIXED_NOW);
+        Review posterReview = Review.submit(UUID.randomUUID(), APPLICATION_ID, POSTER_ID, TASKER_ID, 5, null, null, FIXED_NOW);
         when(reviewRepository.findByApplicationIdAndReviewerId(APPLICATION_ID, POSTER_ID))
                 .thenReturn(Optional.of(posterReview));
 
-        ReviewView view = facade.submit(APPLICATION_ID, TASKER_ID, 4, "Thanh toán đúng hạn");
+        ReviewView view = facade.submit(APPLICATION_ID, TASKER_ID, 4, "Thanh toán đúng hạn", List.of("Thanh toán đúng hạn"));
 
         assertThat(view.visibilityStatus()).isEqualTo(ReviewVisibilityStatus.PUBLISHED);
+        assertThat(view.tags()).containsExactly("Thanh toán đúng hạn");
         assertThat(posterReview.getVisibilityStatus()).isEqualTo(ReviewVisibilityStatus.PUBLISHED);
         // Poster (nguoi da gui truoc do, dang dung im o the "cho doi phuong") phai duoc bao qua
         // WebSocket de tu goi lai GET /reviews - xem Javadoc ReviewRealtimePublisher.
@@ -121,8 +127,8 @@ class ReviewFacadeImplTest {
     @Test
     void should_returnMineAlwaysAndTheirsOnlyWhenPublished() {
         when(bookingFacade.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(completedBooking()));
-        Review mine = Review.submit(UUID.randomUUID(), APPLICATION_ID, POSTER_ID, TASKER_ID, 5, null, FIXED_NOW);
-        Review theirsHidden = Review.submit(UUID.randomUUID(), APPLICATION_ID, TASKER_ID, POSTER_ID, 4, null, FIXED_NOW);
+        Review mine = Review.submit(UUID.randomUUID(), APPLICATION_ID, POSTER_ID, TASKER_ID, 5, null, null, FIXED_NOW);
+        Review theirsHidden = Review.submit(UUID.randomUUID(), APPLICATION_ID, TASKER_ID, POSTER_ID, 4, null, null, FIXED_NOW);
         when(reviewRepository.findByApplicationId(APPLICATION_ID)).thenReturn(List.of(mine, theirsHidden));
 
         ReviewPairView pairBeforePublish = facade.findForApplication(APPLICATION_ID, POSTER_ID);

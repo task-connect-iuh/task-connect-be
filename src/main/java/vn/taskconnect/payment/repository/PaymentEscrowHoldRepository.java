@@ -1,8 +1,11 @@
 package vn.taskconnect.payment.repository;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
 
 /**
@@ -13,4 +16,16 @@ public interface PaymentEscrowHoldRepository extends JpaRepository<PaymentEscrow
 
     /** Ban ghi tam giu cua 1 booking - UNIQUE(booking_id), toi da 1 ket qua. */
     Optional<PaymentEscrowHold> findByBookingId(UUID bookingId);
+
+    /** Ban ghi tam giu theo ma don hang PayOS - dung boi PaymentWebhookService de xac dinh webhook thuoc hold nao. */
+    Optional<PaymentEscrowHold> findByPayosOrderCode(String payosOrderCode);
+
+    /** Toan bo ban ghi con PENDING va da qua expiresAt - dung boi PaymentEscrowExpiryJob. */
+    List<PaymentEscrowHold> findByStatusAndExpiresAtBefore(EscrowHoldStatus status, Instant before);
+
+    /** Toan bo ban ghi cua 1 poster theo trang thai - dung cho tong hop trang Overview Poster. */
+    List<PaymentEscrowHold> findByPosterIdAndStatus(UUID posterId, EscrowHoldStatus status);
+
+    /** Toan bo ban ghi cua 1 tasker theo trang thai - dung cho tong hop trang Overview Tasker. */
+    List<PaymentEscrowHold> findByTaskerIdAndStatus(UUID taskerId, EscrowHoldStatus status);
 }

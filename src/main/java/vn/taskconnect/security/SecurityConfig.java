@@ -35,6 +35,9 @@ public class SecurityConfig {
 
     private static final String[] PUBLIC_ENDPOINTS = {
             "/api/v1/auth/**",
+            // Webhook PayOS - khong co JWT, tu xac thuc bang chu ky HMAC rieng (xem
+            // PaymentWebhookService.handlePaymentRequestWebhook()), cung nguyen tac voi /ws/**.
+            "/api/v1/payment/webhooks/**",
             "/actuator/health",
             "/actuator/health/**",
             "/v3/api-docs",

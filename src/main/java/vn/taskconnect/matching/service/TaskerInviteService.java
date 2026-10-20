@@ -23,6 +23,7 @@ import vn.taskconnect.matching.dto.response.MyInviteResponse;
 import vn.taskconnect.matching.dto.response.TaskerInviteResponse;
 import vn.taskconnect.matching.entity.TaskerInvite;
 import vn.taskconnect.matching.repository.TaskerInviteRepository;
+import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.task.api.TaskFacade;
 import vn.taskconnect.task.api.TaskStatus;
 import vn.taskconnect.task.api.dto.TaskSummary;
@@ -52,18 +53,20 @@ public class TaskerInviteService {
     private final AiSuggestionService aiSuggestionService;
     private final ChatFacade chatFacade;
     private final BookingFacade bookingFacade;
+    private final PaymentFacade paymentFacade;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public TaskerInviteService(TaskerInviteRepository inviteRepository, TaskFacade taskFacade, UserFacade userFacade,
             AiSuggestionService aiSuggestionService, ChatFacade chatFacade, BookingFacade bookingFacade,
-            ApplicationEventPublisher eventPublisher, Clock clock) {
+            PaymentFacade paymentFacade, ApplicationEventPublisher eventPublisher, Clock clock) {
         this.inviteRepository = inviteRepository;
         this.taskFacade = taskFacade;
         this.userFacade = userFacade;
         this.aiSuggestionService = aiSuggestionService;
         this.chatFacade = chatFacade;
         this.bookingFacade = bookingFacade;
+        this.paymentFacade = paymentFacade;
         this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
@@ -104,24 +107,30 @@ public class TaskerInviteService {
     }
 
     /**
-     * Tasker chap nhan mot loi moi - invite chuyen ACCEPTED, Task chuyen ASSIGNED qua
-     * TaskFacade.assignTask() (khong tu doi trang thai Task truc tiep - module Matching
-     * khong duoc sua entity cua module Task, xem ranh gioi module). Mo luon 1 kenh chat giua
-     * Poster/Tasker (yeu cau nguoi dung: "khi an nhan viec thi 2 ben se mo 1 doan chat") - tao
-     * 1 dong task_applications "vo chua" qua TaskFacade.createAcceptedApplicationForExternalInvite()
-     * de co applicationId hop le cho ChatFacade (chat_channels.application_id la FK toi
-     * task_applications, khong biet gi ve tasker_invites), roi goi notifyApplicationConfirmed()
-     * y het TaskApplicationService.confirm() - lazy-create kenh + 1 SYSTEM message.
-     *
-     * <p>Tu 2026-10-07 (xem Javadoc class): tao luon Booking that qua BookingFacade.
-     * createFromApplication() SAU khi co applicationId hop le - cung thu tu voi confirm()
-     * (TaskApplicationService): tao booking/giu tien TRUOC, roi moi goi chatFacade. Nem
+     * Tasker chap nhan mot loi moi - invite chuyen ACCEPTED ngay (hanh dong phia Tasker, khong
+     * phu thuoc thanh toan). Tao 1 dong task_applications "vo chua" qua
+     * TaskFacade.createAcceptedApplicationForExternalInvite() de co applicationId hop le cho
+     * ChatFacade (chat_channels.application_id la FK toi task_applications, khong biet gi ve
+     * tasker_invites), roi tao Booking qua BookingFacade.createFromApplication(). Nem
      * MISSING_AGREED_PRICE/MISSING_SCHEDULED_AT neu task chua co budgetAmount/scheduledAt, cung
      * 2 gate voi confirm() - loi moi truc tiep khong co buoc thuong luong gia nen fee_base luon
      * lay tu budgetAmount, khong co proposedPrice nhu don ung tuyen thuong.
+     *
+     * <p>Addendum (quyet dinh nguoi dung) - tich hop PayOS thuc: KHONG con goi
+     * taskFacade.assignTask()/chatFacade.notifyApplicationConfirmed() ngay nua (cung ly do voi
+     * TaskApplicationService.confirm() - booking chi PENDING_ESCROW, cho webhook PayOS xac nhan).
+     * Controller goi tiep BookingFacade.requestEscrowCheckoutLink() ngay sau method nay de lay
+     * checkoutUrl, cung pattern voi TaskApplicationController.confirm().
+     *
+     * <p>Addendum (Checkpoint 8, quyet dinh nguoi dung) - cung gate voi TaskApplicationService.apply():
+     * Tasker PHAI co tai khoan ngan hang VERIFIED truoc khi nhan loi moi, de he thong tu dong chi
+     * tra NGAY khi viec hoan tat (khong con mo hinh Tasker tu rut tien luc nao thich).
      */
     @Transactional
     public TaskerInviteResponse accept(UUID taskerId, UUID taskId, UUID inviteId) {
+        if (!paymentFacade.hasVerifiedBankAccount(taskerId)) {
+            throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED_FOR_INVITE);
+        }
         TaskerInvite invite = requireOwnedPendingInvite(taskerId, taskId, inviteId);
         TaskSummary task = taskFacade.findTask(taskId).orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
         if (task.budgetAmount() == null) {
@@ -132,15 +141,10 @@ public class TaskerInviteService {
         }
 
         invite.accept(clock.instant());
-        taskFacade.assignTask(taskId, task.posterId());
-
-        Instant now = clock.instant();
         UUID applicationId = taskFacade.createAcceptedApplicationForExternalInvite(taskId, taskerId, invite.getId());
         bookingFacade.createFromApplication(applicationId, taskId, task.posterId(), taskerId, task.budgetAmount(),
                 PaymentMethod.FULL_ESCROW, task.scheduledAt());
-        chatFacade.notifyApplicationConfirmed(applicationId,
-                ChatSystemMessages.taskerConfirmed(resolveDisplayName(task.posterId())), now);
-        return toResponse(invite);
+        return toResponse(invite, applicationId);
     }
 
     /** Ten hien thi cua 1 tai khoan, null-an-toan neu khong tim duoc profile - dung cho SYSTEM message. */
@@ -210,9 +214,14 @@ public class TaskerInviteService {
     }
 
     private TaskerInviteResponse toResponse(TaskerInvite invite) {
+        return toResponse(invite, null);
+    }
+
+    /** Nhu toResponse(TaskerInvite) nhung kem applicationId - CHI accept() dung ban nay, xem Javadoc TaskerInviteResponse. */
+    private TaskerInviteResponse toResponse(TaskerInvite invite, UUID applicationId) {
         UserProfileSummary profile = userFacade.findProfile(invite.getTaskerId()).orElse(null);
         return new TaskerInviteResponse(invite.getId(), invite.getTaskerId(),
                 profile != null ? profile.fullName() : null, profile != null ? profile.avatarUrl() : null,
-                invite.getStatus(), invite.getCreatedAt(), invite.getRespondedAt());
+                invite.getStatus(), invite.getCreatedAt(), invite.getRespondedAt(), applicationId, null);
     }
 }

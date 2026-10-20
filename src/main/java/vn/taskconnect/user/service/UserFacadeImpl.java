@@ -9,12 +9,16 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.taskconnect.user.api.KycStatus;
 import vn.taskconnect.user.api.UserFacade;
 import vn.taskconnect.user.api.dto.ServiceCategorySummary;
+import vn.taskconnect.user.api.dto.TaskerLocationSummary;
 import vn.taskconnect.user.api.dto.TaskerMatchCandidateSummary;
 import vn.taskconnect.user.api.dto.UserProfileSummary;
+import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
 import vn.taskconnect.user.entity.TaskerSkillProfile;
 import vn.taskconnect.user.entity.UserProfile;
+import vn.taskconnect.user.repository.KycVerificationRepository;
 import vn.taskconnect.user.repository.ServiceCategoryRepository;
 import vn.taskconnect.user.repository.TaskerSkillProfileRepository;
 import vn.taskconnect.user.repository.TaskerAvailabilityRepository;
@@ -27,15 +31,17 @@ class UserFacadeImpl implements UserFacade {
     private final ServiceCategoryRepository categoryRepository;
     private final TaskerSkillProfileRepository skillProfileRepository;
     private final TaskerAvailabilityRepository availabilityRepository;
+    private final KycVerificationRepository kycVerificationRepository;
     private final Clock clock;
 
     UserFacadeImpl(UserProfileRepository profileRepository, ServiceCategoryRepository categoryRepository,
             TaskerSkillProfileRepository skillProfileRepository, TaskerAvailabilityRepository availabilityRepository,
-            Clock clock) {
+            KycVerificationRepository kycVerificationRepository, Clock clock) {
         this.profileRepository = profileRepository;
         this.categoryRepository = categoryRepository;
         this.skillProfileRepository = skillProfileRepository;
         this.availabilityRepository = availabilityRepository;
+        this.kycVerificationRepository = kycVerificationRepository;
         this.clock = clock;
     }
 
@@ -129,5 +135,23 @@ class UserFacadeImpl implements UserFacade {
                     profile.getPreferredRadiusKm(), profile.getBio(), slots));
         }
         return candidates;
+    }
+
+    /** Doc lan KYC VERIFIED gan nhat va anh xa sang VerifiedIdentitySummary - xem Javadoc UserFacade. */
+    @Override
+    public Optional<VerifiedIdentitySummary> findVerifiedIdentity(UUID accountId) {
+        return kycVerificationRepository.findFirstByAccountIdAndStatusOrderBySubmittedAtDesc(accountId,
+                KycStatus.VERIFIED).map(kyc -> new VerifiedIdentitySummary(accountId, kyc.getFullNameOnId()));
+    }
+
+    /**
+     * Doc toa do vi tri da khai bao cua Tasker. Rong neu chua co ho so, hoac co ho so nhung
+     * location_lat/location_lng con null (tai khoan cu chua tung khai bao toa do).
+     */
+    @Override
+    public Optional<TaskerLocationSummary> findOwnLocation(UUID accountId) {
+        return profileRepository.findByAccountId(accountId)
+                .filter(profile -> profile.getLocationLat() != null && profile.getLocationLng() != null)
+                .map(profile -> new TaskerLocationSummary(profile.getLocationLat(), profile.getLocationLng()));
     }
 }

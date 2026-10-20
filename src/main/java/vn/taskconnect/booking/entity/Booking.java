@@ -83,11 +83,13 @@ public class Booking {
     }
 
     /**
-     * Tao 1 booking-lite ngay sau khi Poster chon xong 1 ung vien o UC11 VA sau khi
-     * PaymentFacade.holdInitial() da giu tien thanh cong (xem BookingFacadeImpl.
-     * createFromApplication) - vi vay luon bat dau CONFIRMED tu 2026-10-02 (GUARDRAIL 2
-     * CLAUDE.md da thoa man that su, khac PENDING_ESCROW truoc day). scheduledAt ke thua tu
-     * task luc tao (co the doi sau qua RESCHEDULE_PROPOSAL, Round B6).
+     * Tao 1 booking-lite ngay sau khi Poster chon xong 1 ung vien o UC11 - bat dau
+     * PENDING_ESCROW (addendum, tich hop PayOS thuc: hoi sinh gia tri nay, truoc day "chet" tu
+     * 2026-10-02). PaymentFacade.holdInitial() chi tao 1 ban ghi PENDING cung luc (KHONG con giu
+     * tien thanh cong ngay trong request nay - phai cho Poster thanh toan that qua PayOS, xem
+     * BookingFacadeImpl.createFromApplication()); booking CHI chuyen CONFIRMED sau khi webhook
+     * PayOS xac nhan (qua confirmFromPendingEscrow(), goi tu PaymentEscrowEventConsumer). scheduledAt
+     * ke thua tu task luc tao (co the doi sau qua RESCHEDULE_PROPOSAL, Round B6).
      */
     public static Booking createFromApplication(UUID id, UUID applicationId, UUID taskId, UUID posterId,
             UUID taskerId, long feeBaseAmount, PaymentMethod paymentMethod, Instant initialScheduledAt,
@@ -100,11 +102,65 @@ public class Booking {
         booking.taskerId = taskerId;
         booking.feeBaseAmount = feeBaseAmount;
         booking.paymentMethod = paymentMethod;
+        booking.status = BookingStatus.PENDING_ESCROW;
+        booking.scheduledAt = initialScheduledAt;
+        booking.createdAt = now;
+        booking.updatedAt = now;
+        return booking;
+    }
+
+    /**
+     * Tao 1 booking-lite cho luong "tra tien mat" (PaymentMethod.FEE_ONLY_ESCROW, quyet dinh
+     * nguoi dung 2026-10-15) - bat dau THANG CONFIRMED, KHONG qua PENDING_ESCROW vi khong co tien
+     * nao duoc giu truoc qua PayOS nua: toan bo feeBaseAmount la tien mat giua Poster/Tasker, he
+     * thong khong quan ly. NGOAI LE CO CHU DICH cua GUARDRAIL 2 CLAUDE.md ("khong booking nao
+     * CONFIRMED neu chua giu tien thanh cong") - ngoai le nay CHI danh cho FEE_ONLY_ESCROW, Tasker
+     * thay vao do no lai phi nen tang cho TaskConnect SAU KHI Poster xac nhan hoan tat (xem
+     * BookingFacadeImpl.confirmCompletion()/PaymentFacade.createFeeObligation()). CAM goi factory
+     * nay voi FULL_ESCROW - dung createFromApplication() cho truong hop do.
+     */
+    public static Booking createConfirmedForCashPayment(UUID id, UUID applicationId, UUID taskId, UUID posterId,
+            UUID taskerId, long feeBaseAmount, Instant initialScheduledAt, Instant now) {
+        Booking booking = new Booking();
+        booking.id = id;
+        booking.applicationId = applicationId;
+        booking.taskId = taskId;
+        booking.posterId = posterId;
+        booking.taskerId = taskerId;
+        booking.feeBaseAmount = feeBaseAmount;
+        booking.paymentMethod = PaymentMethod.FEE_ONLY_ESCROW;
         booking.status = BookingStatus.CONFIRMED;
         booking.scheduledAt = initialScheduledAt;
         booking.createdAt = now;
         booking.updatedAt = now;
         return booking;
+    }
+
+    /**
+     * Webhook PayOS xac nhan da giu tien thanh cong - PENDING_ESCROW -> CONFIRMED (addendum,
+     * tich hop PayOS thuc). Nem IllegalStateException neu khong dang PENDING_ESCROW (webhook gui
+     * lai lan 2 - lop bao ve invariant cuoi cung, dedupe "dep" da lam o PaymentEscrowEventConsumer
+     * qua task_processed_messages truoc khi goi method nay).
+     */
+    public void confirmFromPendingEscrow(Instant now) {
+        if (status != BookingStatus.PENDING_ESCROW) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai PENDING_ESCROW.");
+        }
+        this.status = BookingStatus.CONFIRMED;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Escrow het han thanh toan - PENDING_ESCROW -> CANCELLED (addendum, tich hop PayOS thuc).
+     * Nem IllegalStateException neu khong dang PENDING_ESCROW, cung pattern voi
+     * confirmFromPendingEscrow().
+     */
+    public void cancelFromPendingEscrow(Instant now) {
+        if (status != BookingStatus.PENDING_ESCROW) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai PENDING_ESCROW.");
+        }
+        this.status = BookingStatus.CANCELLED;
+        this.updatedAt = now;
     }
 
     /** Cap nhat lich lam viec sau khi 1 RESCHEDULE_PROPOSAL duoc Dong y (Round B6) - khong dung den escrow/phi. */

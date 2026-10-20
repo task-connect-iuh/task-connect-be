@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.booking.api.BookingFacade;
@@ -18,6 +19,7 @@ import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.task.api.ExtraCostBatchStatus;
 import vn.taskconnect.task.api.TaskStatus;
+import vn.taskconnect.task.api.event.ExtraCostApprovedEvent;
 import vn.taskconnect.task.dto.request.ExtraCostItemInput;
 import vn.taskconnect.task.dto.response.ExtraCostBatchResponse;
 import vn.taskconnect.task.dto.response.ExtraCostItemResponse;
@@ -26,6 +28,7 @@ import vn.taskconnect.task.entity.Task;
 import vn.taskconnect.task.entity.TaskApplication;
 import vn.taskconnect.task.entity.TaskExtraCostBatch;
 import vn.taskconnect.task.entity.TaskExtraCostItem;
+import vn.taskconnect.task.infrastructure.TaskExtraCostRealtimePublisher;
 import vn.taskconnect.task.repository.TaskApplicationRepository;
 import vn.taskconnect.task.repository.TaskExtraCostBatchRepository;
 import vn.taskconnect.task.repository.TaskExtraCostItemRepository;
@@ -36,16 +39,22 @@ import vn.taskconnect.user.api.dto.UserProfileSummary;
 /**
  * Nghiep vu "Chi phi phat sinh" (quyet dinh nguoi dung 2026-10-02) - Tasker da ung tien mua vat
  * tu/cong lam phat sinh, dang len lam bang chung minh bach de Poster tra lai sau khi hoan thanh.
- * CHI ap dung khi booking cua application da chon FULL_ESCROW (xem requireFullEscrow) - PA
- * FEE_ONLY_ESCROW khong dung tinh nang nay vi 92% da thanh toan ngoai he thong tu dau, khong can
- * ghi nhan gi them qua day. Day la co che RIENG, KHONG tai su dung task_price_history/ChangeType
- * (xem Javadoc TaskPriceNegotiationService): price_history chi luu 1 so tien THAY THE (renegotiate
- * gia chot), con o day la danh sach nhieu khoan DOC LAP cong don vao so tien Poster phai tra THEM,
- * moi khoan co ten/anh rieng, gom thanh tung "batch" (xem TaskExtraCostBatch/TaskExtraCostItem).
+ * Day la co che RIENG, KHONG tai su dung task_price_history/ChangeType (xem Javadoc
+ * TaskPriceNegotiationService): price_history chi luu 1 so tien THAY THE (renegotiate gia chot),
+ * con o day la danh sach nhieu khoan DOC LAP cong don vao so tien Poster phai tra THEM, moi khoan
+ * co ten/anh rieng, gom thanh tung "batch" (xem TaskExtraCostBatch/TaskExtraCostItem).
  *
- * <p>approve()/reject()/withdraw() CHI doi trang thai batch, KHONG tu dong nap tien - Poster phai
- * chu dong bam "Nap" (topUp()) de thuc su chuyen tien vao tam giu, dung y ảnh mau nguoi dung gui
- * (duyet xong van con hien "Can nap them" rieng biet voi hanh dong Dong y).
+ * <p>approve()/reject()/withdraw() CHI doi trang thai batch, KHONG tu dong nap tien.
+ *
+ * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - FEE_ONLY_ESCROW (luong "tra tien mat") TU DAY
+ * CUNG dung duoc tinh nang nay (truoc do bi chan hoan toan qua requireFullEscrow() o submit()) -
+ * khac biet DUY NHAT voi FULL_ESCROW: khong can buoc "Nap" (topUp() VAN CHI danh cho FULL_ESCROW,
+ * xem requireFullEscrow() ben duoi) - batch APPROVED cho booking tien mat coi nhu da "tra" ngay
+ * (cong thang vao tong tien mat Poster dua cho Tasker luc nghiem thu, xem buildSummary()
+ * deltaNeeded luon = 0 cho payment method nay). Phi nen tang luc Poster "Xac nhan hoan tat"
+ * (BookingFacadeImpl.confirmCompletion()) tinh lai TREN CA phan phat sinh da duyet (xem
+ * getApprovedExtraTotal(), goi tu TaskApplicationService.confirmBookingCompletion()), khong chi
+ * tren feeBaseAmount ban dau.
  */
 @Service
 public class TaskExtraCostService {
@@ -58,10 +67,13 @@ public class TaskExtraCostService {
     private final ChatFacade chatFacade;
     private final UserFacade userFacade;
     private final Clock clock;
+    private final TaskExtraCostRealtimePublisher realtimePublisher;
+    private final ApplicationEventPublisher eventPublisher;
 
     public TaskExtraCostService(TaskApplicationRepository applicationRepository, TaskRepository taskRepository,
             TaskExtraCostBatchRepository batchRepository, TaskExtraCostItemRepository itemRepository,
-            BookingFacade bookingFacade, ChatFacade chatFacade, UserFacade userFacade, Clock clock) {
+            BookingFacade bookingFacade, ChatFacade chatFacade, UserFacade userFacade, Clock clock,
+            TaskExtraCostRealtimePublisher realtimePublisher, ApplicationEventPublisher eventPublisher) {
         this.applicationRepository = applicationRepository;
         this.taskRepository = taskRepository;
         this.batchRepository = batchRepository;
@@ -70,16 +82,20 @@ public class TaskExtraCostService {
         this.chatFacade = chatFacade;
         this.userFacade = userFacade;
         this.clock = clock;
+        this.realtimePublisher = realtimePublisher;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
      * Tasker dang 1 batch moi (co the gom nhieu khoan). Gate: application phai thuoc ve chinh
-     * taskerId nay, task phai dang ASSIGNED, booking phai chon FULL_ESCROW, va khong duoc co
-     * batch nao khac dang PENDING cho cung application (suy luan tuong tu rule "khong co de xuat
-     * gia dang cho" cua TaskApplicationService.confirm() - chua duoc nguoi dung xac nhan minh
-     * thi, co the dieu chinh neu can). totalAmount cache luc dang, khong tinh lai sau do. Dang
-     * xong gui 1 tin nhan EXTRA_COST_BATCH vao chat (the rieng, giong PRICE_PROPOSAL - bo sung
-     * 2026-10-03), KHONG con dong SYSTEM text rieng nhu truoc.
+     * taskerId nay, task phai dang ASSIGNED, va khong duoc co batch nao khac dang PENDING cho
+     * cung application (suy luan tuong tu rule "khong co de xuat gia dang cho" cua
+     * TaskApplicationService.confirm() - chua duoc nguoi dung xac nhan minh thi, co the dieu
+     * chinh neu can). Tu 2026-10-15 (quyet dinh nguoi dung) KHONG con gate requireFullEscrow() o
+     * day nua - FEE_ONLY_ESCROW cung dung duoc tinh nang nay (xem Javadoc class). totalAmount
+     * cache luc dang, khong tinh lai sau do. Dang xong gui 1 tin nhan EXTRA_COST_BATCH vao chat
+     * (the rieng, giong PRICE_PROPOSAL - bo sung 2026-10-03), KHONG con dong SYSTEM text rieng
+     * nhu truoc.
      */
     @Transactional
     public ExtraCostMoneySummaryResponse submit(UUID taskerId, UUID applicationId, String note,
@@ -87,7 +103,6 @@ public class TaskExtraCostService {
         TaskApplication application = requireOwnTaskerApplication(taskerId, applicationId);
         Task task = requireTask(application.getTaskId());
         requireAssigned(task);
-        requireFullEscrow(applicationId);
         if (batchRepository.existsByApplicationIdAndStatus(applicationId, ExtraCostBatchStatus.PENDING)) {
             throw new BusinessException(ErrorCode.EXTRA_COST_BATCH_PENDING);
         }
@@ -101,7 +116,7 @@ public class TaskExtraCostService {
         itemRepository.saveAll(toItemEntities(batch.getId(), items, now));
 
         chatFacade.postExtraCostBatchMessageIfOpen(applicationId, taskerId, batch.getId());
-        return buildSummary(applicationId);
+        return publishAndReturn(applicationId);
     }
 
     /** Tasker tu thu hoi batch do chinh minh dang, chi khi dang PENDING. */
@@ -112,18 +127,21 @@ public class TaskExtraCostService {
         batch.withdraw(clock.instant());
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.extraCostWithdrawn(resolveDisplayName(taskerId)));
-        return buildSummary(applicationId);
+        return publishAndReturn(applicationId);
     }
 
     /** Poster dong y batch dang PENDING - chi doi trang thai, KHONG tu dong nap tien (xem Javadoc class, Poster phai tu bam "Nap" rieng). */
     @Transactional
     public ExtraCostMoneySummaryResponse approve(UUID posterId, UUID applicationId, UUID batchId) {
-        requireOwnPosterApplication(posterId, applicationId);
+        TaskApplication application = requireOwnPosterApplication(posterId, applicationId);
         TaskExtraCostBatch batch = requirePendingBatch(applicationId, batchId);
         batch.approve(posterId, clock.instant());
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.extraCostApproved(resolveDisplayName(posterId), batch.getTotalAmount()));
-        return buildSummary(applicationId);
+        // Bao Tasker da dang batch nay biet vua duoc duyet (UC17, xem ADR-005).
+        eventPublisher.publishEvent(new ExtraCostApprovedEvent(applicationId, application.getTaskId(),
+                application.getTaskerId(), batch.getTotalAmount()));
+        return publishAndReturn(applicationId);
     }
 
     /** Poster tu choi batch dang PENDING. */
@@ -134,24 +152,51 @@ public class TaskExtraCostService {
         batch.reject(posterId, clock.instant());
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.extraCostRejected(resolveDisplayName(posterId)));
-        return buildSummary(applicationId);
+        return publishAndReturn(applicationId);
     }
 
     /**
-     * Poster bam "Nap" - nap them (gia lap) de so dang tam giu dat dung requiredTotal hien tai
-     * (chi phi chot ban dau + tong cac batch da duyet). Khong lam gi neu da du (xem
-     * PaymentFacadeImpl.topUpToTarget, khong nap am/nap trung).
+     * Poster bam "Nap" - tao 1 phien thanh toan PayOS cho dung phan con thieu de dat requiredTotal
+     * hien tai (chi phi chot ban dau + tong cac batch da duyet), roi goi PayOS lay checkoutUrl
+     * ngay. KHONG @Transactional (khac phien ban gia lap cu) - 2 loi goi BookingFacade RIENG,
+     * KHONG chung 1 transaction (buoc 2 goi PayOS, cam mo transaction DB trong luc goi API ben
+     * ngoai, cung ly do voi TaskApplicationController.confirm()/BookingFacade.requestEscrowCheckoutLink()).
+     * Khong lam gi (khong tao phien moi) neu da du, xem PaymentFacadeImpl.topUpToTarget. CHI dung
+     * duoc voi FULL_ESCROW (xem requireFullEscrow(), chuyen gate ve day tu 2026-10-15) - booking
+     * tien mat (FEE_ONLY_ESCROW) khong bao gio can "Nap" vi khong co gi giu qua PayOS ca,
+     * buildSummary() da tra deltaNeeded = 0 ngay tu dau nen FE khong hien nut nay cho payment
+     * method do, nhung van gate lai o day phong truong hop goi thang API.
      */
-    @Transactional
     public ExtraCostMoneySummaryResponse topUp(UUID posterId, UUID applicationId) {
         requireOwnPosterApplication(posterId, applicationId);
+        requireFullEscrow(applicationId);
         ExtraCostMoneySummaryResponse current = buildSummary(applicationId);
         bookingFacade.topUpEscrow(applicationId, current.requiredTotal());
-        return buildSummary(applicationId);
+        bookingFacade.requestTopupCheckoutLink(applicationId);
+        return publishAndReturn(applicationId);
     }
 
-    /** Xem tong hop tien cua 1 application - ca Poster va Tasker cua don do xem duoc. */
-    @Transactional(readOnly = true)
+    /**
+     * Dung chung cho MOI hanh dong doi tien (submit/withdraw/approve/reject/topUp) - build lai
+     * summary MOI NHAT roi publish qua WebSocket (2026-10-14, yeu cau nguoi dung) de ben KHONG
+     * hanh dong (Poster khi Tasker vua dang/thu hoi, Tasker khi Poster vua duyet/tu choi/nap)
+     * thay ngay tren PostAssignmentFlow.tsx lan khung chat InboxPage.tsx, khong can tai lai
+     * trang - xem Javadoc TaskExtraCostRealtimePublisher.
+     */
+    private ExtraCostMoneySummaryResponse publishAndReturn(UUID applicationId) {
+        ExtraCostMoneySummaryResponse summary = buildSummary(applicationId);
+        realtimePublisher.publishSummaryChange(applicationId, summary);
+        return summary;
+    }
+
+    /**
+     * Xem tong hop tien cua 1 application - ca Poster va Tasker cua don do xem duoc. KHONG con
+     * readOnly (tu 2026-10-14) - buildSummary() co the ghi (revert lazy batch EXPIRED khi phat
+     * hien phien "Nap" lien quan da het han, xem Javadoc buildSummary()); danh dau readOnly=true
+     * se khien Hibernate bo qua moi ghi (cung loai bug da gap va sua o
+     * BookingFacadeImpl.requestEscrowCheckoutLink(), xem docs/PROGRESS-PAYMENT-MODULE.md).
+     */
+    @Transactional
     public ExtraCostMoneySummaryResponse getSummary(UUID viewerId, UUID applicationId) {
         requireParty(viewerId, applicationId);
         return buildSummary(applicationId);
@@ -197,7 +242,7 @@ public class TaskExtraCostService {
         }
     }
 
-    /** Chi dung duoc khi booking cua application nay chon FULL_ESCROW - xem Javadoc class. */
+    /** Chi dung duoc khi booking cua application nay chon FULL_ESCROW - tu 2026-10-15 CHI con gate topUp(), khong con gate submit(). */
     private void requireFullEscrow(UUID applicationId) {
         BookingEscrowSummary escrow = bookingFacade.getEscrowBreakdown(applicationId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
@@ -227,15 +272,55 @@ public class TaskExtraCostService {
     }
 
     /**
+     * Revert "lazy" (quyet dinh nguoi dung 2026-10-14, dong OPEN-QUESTIONS.md "Het han thanh toan
+     * chi phi phat sinh") - neu phien "Nap" gan nhat cua booking nay da FAILED han (het 15 phut,
+     * xem PaymentEscrowTopupExpiryJob) VA van con batch APPROVED chua thuc su duoc giu tien (tong
+     * APPROVED > phan "extra" that su da held), coi nhu Poster khong dong y nua: chuyen TOAN BO
+     * batch APPROVED hien tai sang EXPIRED (khong phan biet batch nao dung lan "Nap" that bai do -
+     * don gian hoa theo dung loi nguoi dung xac nhan "coi nhu Poster khong dong y nua", khong co
+     * rang buoc phai tra ve dung 1 phan). Khong lam gi (khong ghi DB) neu khong co dieu kien tren -
+     * tranh ghi thua moi lan doc. Goi method nay PHAI nam trong transaction KHONG readOnly (xem
+     * Javadoc getSummary()).
+     */
+    private void expireUnpaidApprovedBatches(List<TaskExtraCostBatch> batches, BookingEscrowSummary escrow) {
+        if (!escrow.latestTopupExpired()) {
+            return;
+        }
+        long approvedExtraTotal = batches.stream()
+                .filter(batch -> batch.getStatus() == ExtraCostBatchStatus.APPROVED)
+                .mapToLong(TaskExtraCostBatch::getTotalAmount)
+                .sum();
+        long heldExtra = Math.max(0, escrow.heldAmount() - escrow.feeBaseAmount());
+        if (approvedExtraTotal <= heldExtra) {
+            return; // Khong co phan APPROVED nao chua duoc giu tien - khong co gi de revert.
+        }
+        Instant now = clock.instant();
+        for (TaskExtraCostBatch batch : batches) {
+            if (batch.getStatus() == ExtraCostBatchStatus.APPROVED) {
+                batch.expire(now);
+            }
+        }
+    }
+
+    /**
      * Ghep feeBaseAmount/paymentMethod/heldAmount that (qua BookingFacade) voi danh sach batch
      * da duyet + batch dang cho (neu co) thanh 1 ExtraCostMoneySummaryResponse day du. requiredTotal
      * = feeBaseAmount + tong cac batch APPROVED; deltaNeeded = phan con thieu so voi heldAmount
      * hien tai (khong am - da du hoac thua thi deltaNeeded = 0).
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - FEE_ONLY_ESCROW (luong "tra tien mat")
+     * deltaNeeded LUON = 0, bat ke requiredTotal/heldAmount - booking nay khong bao gio giu tien
+     * qua PayOS (heldAmount luon = 0, xem BookingFacadeImpl.getEscrowBreakdown()) nen cong thuc
+     * "con thieu so voi heldAmount" khong co y nghia: requiredTotal o day la TONG TIEN MAT Poster
+     * se dua cho Tasker luc nghiem thu (da gom ca phat sinh da duyet), khong phai so can nap qua
+     * he thong - FE dung requiredTotal de hien thi, KHONG hien nut "Nap" (topUp() da gate lai o
+     * requireFullEscrow(), xem Javadoc topUp()).
      */
     private ExtraCostMoneySummaryResponse buildSummary(UUID applicationId) {
         BookingEscrowSummary escrow = bookingFacade.getEscrowBreakdown(applicationId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
         List<TaskExtraCostBatch> batches = batchRepository.findByApplicationIdOrderByCreatedAtAsc(applicationId);
+        expireUnpaidApprovedBatches(batches, escrow);
         Map<UUID, List<TaskExtraCostItem>> itemsByBatchId = itemRepository
                 .findByBatchIdInOrderBySortOrderAsc(batches.stream().map(TaskExtraCostBatch::getId).toList())
                 .stream().collect(Collectors.groupingBy(TaskExtraCostItem::getBatchId));
@@ -252,9 +337,28 @@ public class TaskExtraCostService {
 
         long approvedExtraTotal = approvedBatches.stream().mapToLong(ExtraCostBatchResponse::totalAmount).sum();
         long requiredTotal = escrow.feeBaseAmount() + approvedExtraTotal;
-        long deltaNeeded = Math.max(0, requiredTotal - escrow.heldAmount());
+        long deltaNeeded = escrow.paymentMethod() == PaymentMethod.FEE_ONLY_ESCROW
+                ? 0L
+                : Math.max(0, requiredTotal - escrow.heldAmount());
         return new ExtraCostMoneySummaryResponse(escrow.feeBaseAmount(), escrow.paymentMethod(), escrow.heldAmount(),
-                approvedBatches, pendingBatch, approvedExtraTotal, requiredTotal, deltaNeeded);
+                approvedBatches, pendingBatch, approvedExtraTotal, requiredTotal, deltaNeeded,
+                escrow.pendingTopupCheckoutUrl(), escrow.pendingTopupExpiresAt());
+    }
+
+    /**
+     * Tong cac batch da duyet (APPROVED) cua 1 application - dung de TaskApplicationService tinh
+     * lai phi nen tang khi Poster "Xac nhan hoan tat" cho booking tien mat (FEE_ONLY_ESCROW,
+     * quyet dinh nguoi dung 2026-10-15), vi BookingFacadeImpl.confirmCompletion() khong tu biet
+     * gi ve cac batch chi phi phat sinh (song o module Task, Booking khong duoc doc nguoc).
+     * Khong gate quyen rieng - CHI goi tu TaskApplicationService (da gate quyen o day do truoc
+     * khi goi), khong phai endpoint cong khai.
+     */
+    @Transactional(readOnly = true)
+    public long getApprovedExtraTotal(UUID applicationId) {
+        return batchRepository.findByApplicationIdOrderByCreatedAtAsc(applicationId).stream()
+                .filter(batch -> batch.getStatus() == ExtraCostBatchStatus.APPROVED)
+                .mapToLong(TaskExtraCostBatch::getTotalAmount)
+                .sum();
     }
 
     private ExtraCostBatchResponse toBatchResponse(TaskExtraCostBatch batch, List<TaskExtraCostItem> items) {
