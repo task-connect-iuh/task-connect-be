@@ -843,4 +843,36 @@ class PaymentFacadeImpl implements PaymentFacade {
     public void recordEscrowEventFailure(UUID eventId, String errorMessage) {
         outboxPublisher.recordFailure(eventId, errorMessage);
     }
+
+    /** Tong held_amount dang giu (HELD) cua tat ca booking poster nay tao - xem Javadoc PaymentFacade.sumHeldAmountAsPoster(). */
+    @Override
+    @Transactional(readOnly = true)
+    public long sumHeldAmountAsPost(UUID posterId) {
+        return escrowHoldRepository.findByPosterIdAndStatus(posterId, EscrowHoldStatus.HELD).stream()
+                .mapToLong(PaymentEscrowHold::getHeldAmount).sum();
+    }
+
+    /** Tong held_amount da giai ngan (RELEASED) cua tat ca booking poster nay tao - xem Javadoc PaymentFacade.sumReleasedAmountAsPoster(). */
+    @Override
+    @Transactional(readOnly = true)
+    public long sumReleasedAmountAsPoster(UUID posterId) {
+        return escrowHoldRepository.findByPosterIdAndStatus(posterId, EscrowHoldStatus.RELEASED).stream()
+                .mapToLong(PaymentEscrowHold::getHeldAmount).sum();
+    }
+
+    /** Tong held_amount dang giu (HELD) cua tat ca booking tasker nay nhan - xem Javadoc PaymentFacade.sumHeldAmountAsTasker(). */
+    @Override
+    @Transactional(readOnly = true)
+    public long sumHeldAmountAsTasker(UUID taskerId) {
+        return escrowHoldRepository.findByTaskerIdAndStatus(taskerId, EscrowHoldStatus.HELD).stream()
+                .mapToLong(PaymentEscrowHold::getHeldAmount).sum();
+    }
+
+    /** Tong tien da duoc chi tra thanh cong (COMPLETED) - xem Javadoc PaymentFacade.sumCompletedPayouts(). */
+    @Override
+    @Transactional(readOnly = true)
+    public long sumCompletedPayouts(UUID taskerId) {
+        return withdrawRequestRepository.findByAccountIdAndStatus(taskerId, WithdrawRequestStatus.COMPLETED).stream()
+                .mapToLong(PaymentWithdrawRequest::getAmount).sum();
+    }
 }

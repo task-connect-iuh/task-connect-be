@@ -28,4 +28,7 @@ public interface PaymentWithdrawRequestRepository extends JpaRepository<PaymentW
 
     /** Kiem tra so huu truoc khi cho Tasker tu kich hoat lai 1 yeu cau da FAILED - xem PaymentFacade.retryFailedPayout(). */
     Optional<PaymentWithdrawRequest> findByIdAndAccountId(UUID id, UUID accountId);
+
+    /** Danh sach yeu cau chi tra da thanh cong (COMPLETED) cua 1 tai khoan - dung cho tong hop trang Overview Tasker. */
+    List<PaymentWithdrawRequest> findByAccountIdAndStatus(UUID accountId, WithdrawRequestStatus status);
 }

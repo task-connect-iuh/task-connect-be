@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.taskconnect.common.response.ApiResponse;
 import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.payment.api.dto.BankAccountSummary;
+import vn.taskconnect.payment.api.dto.OverviewSummary;
 import vn.taskconnect.payment.api.dto.WalletSummary;
 import vn.taskconnect.payment.api.dto.WalletTransactionSummary;
 import vn.taskconnect.payment.api.dto.WithdrawRequestSummary;
@@ -33,6 +34,9 @@ import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
  * nghia vi dien tu). Thay bang {@code POST /withdrawals/{withdrawRequestId}/retry} - CHI cho
  * phep kich hoat lai DUNG 1 yeu cau da FAILED han (het 6 lan retry tu dong, xem PayoutRetryPolicy),
  * Tasker KHONG duoc chon lai so tien/tai khoan.
+ *
+ * <p>Addendum (2026-10-20, yeu cau nguoi dung) - them {@code GET /overview} tong hop tam giu/giai
+ * ngan/vi cho trang Overview FE (CHI 1 endpoint thay vi goi rieng).
  */
 @RestController
 @RequestMapping("/api/v1/payment")
@@ -92,5 +96,21 @@ public class WalletController {
     public ApiResponse<List<WithdrawRequestSummary>> listWithdrawals(
             @AuthenticationPrincipal AuthenticatedPrincipal principal) {
         return ApiResponse.ok(paymentFacade.listWithdrawals(principal.accountId()));
+    }
+
+    /**
+     * Tong hop tam giu/giai ngan/vi cho trang Overview (yeu cau nguoi dung 2026-10-20) - tra ve
+     * OverviewSummary chua 4 truong: heldAsPoster, releasedAsPoster, heldAsTasker, completedPayouts.
+     * Dung chung cho ca Poster va Tasker (deu goi duoc) - vai tro nao thi chi lay truong lien quan
+     * (Poster bo qua completedPayouts/heldAsTasker, Tasker bo qua heldAsPoster/releasedAsPoster).
+     */
+    @GetMapping("/overview")
+    public ApiResponse<OverviewSummary> getOverview(@AuthenticationPrincipal AuthenticatedPrincipal principal) {
+        UUID accountId = principal.accountId();
+        long heldAsPoster = paymentFacade.sumHeldAmountAsPost(accountId);
+        long releasedAsPoster = paymentFacade.sumReleasedAmountAsPoster(accountId);
+        long heldAsTasker = paymentFacade.sumHeldAmountAsTasker(accountId);
+        long completedPayouts = paymentFacade.sumCompletedPayouts(accountId);
+        return ApiResponse.ok(new OverviewSummary(heldAsPoster, releasedAsPoster, heldAsTasker, completedPayouts));
     }
 }

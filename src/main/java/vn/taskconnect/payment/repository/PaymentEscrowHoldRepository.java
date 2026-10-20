@@ -22,4 +22,10 @@ public interface PaymentEscrowHoldRepository extends JpaRepository<PaymentEscrow
 
     /** Toan bo ban ghi con PENDING va da qua expiresAt - dung boi PaymentEscrowExpiryJob. */
     List<PaymentEscrowHold> findByStatusAndExpiresAtBefore(EscrowHoldStatus status, Instant before);
+
+    /** Toan bo ban ghi cua 1 poster theo trang thai - dung cho tong hop trang Overview Poster. */
+    List<PaymentEscrowHold> findByPosterIdAndStatus(UUID posterId, EscrowHoldStatus status);
+
+    /** Toan bo ban ghi cua 1 tasker theo trang thai - dung cho tong hop trang Overview Tasker. */
+    List<PaymentEscrowHold> findByTaskerIdAndStatus(UUID taskerId, EscrowHoldStatus status);
 }

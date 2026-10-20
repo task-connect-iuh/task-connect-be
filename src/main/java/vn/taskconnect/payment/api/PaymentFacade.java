@@ -249,4 +249,29 @@ public interface PaymentFacade {
      * (vd {@code WHERE failed_at IS NOT NULL}), khong co hang doi rieng nao khac.
      */
     void recordEscrowEventFailure(UUID eventId, String errorMessage);
+
+    /**
+     * Tong held_amount dang giu (HELD) cua tat ca booking ma accountId nay la poster (trang
+     * Overview Poster - the "Tien dang tam giu"). KHONG tinh PENDING/RELEASED/REFUNDED/FAILED.
+     */
+    long sumHeldAmountAsPost(UUID posterId);
+
+    /**
+     * Tong held_amount da giai ngan (RELEASED) cua tat ca booking ma accountId nay la poster
+     * (trang Overview Poster - the "Da giai ngan"). KHONG tinh HELD/REFUNDED.
+     */
+    long sumReleasedAmountAsPoster(UUID posterId);
+
+    /**
+     * Tong held_amount dang giu (HELD) cua tat ca booking ma accountId nay la tasker (trang
+     * Overview Tasker - the "Dang tam giu cho ban"). KHONG tinh PENDING/RELEASED/REFUNDED/FAILED.
+     */
+    long sumHeldAmountAsTasker(UUID taskerId);
+
+    /**
+     * Tong tien da duoc chi tra thanh cong (COMPLETED) cho tasker nay - dung cho trang Overview
+     * Tasker, the "Tong thu nhap". Tinh tu payment_withdraw_requests.amount voi status = COMPLETED
+     * (tien da duoc chuyen ve ngan hang that su, khong con trong vi).
+     */
+    long sumCompletedPayouts(UUID taskerId);
 }
