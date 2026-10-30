@@ -222,10 +222,12 @@ class TaskFacadeImpl implements TaskFacade {
     private ExtraCostBatchSummary toExtraCostBatchSummary(TaskExtraCostBatch batch) {
         List<ExtraCostBatchSummary.Item> items = extraCostItemRepository
                 .findByBatchIdOrderBySortOrderAsc(batch.getId()).stream()
-                .map(item -> new ExtraCostBatchSummary.Item(item.getName(), item.getAmount(), item.getPhotoUrl()))
+                .map(item -> new ExtraCostBatchSummary.Item(item.getName(), item.getMinAmount(), item.getMaxAmount(),
+                        item.getActualAmount(), item.getPhotoUrl()))
                 .toList();
         return new ExtraCostBatchSummary(batch.getId(), batch.getBatchNo(), batch.getStatus(), batch.getNote(),
-                items, batch.getTotalAmount(), batch.getSubmittedAt(), batch.getReviewedAt());
+                items, batch.getTotalAmount(), batch.getTotalMinAmount(), batch.getTotalMaxAmount(),
+                batch.getSubmittedAt(), batch.getReviewedAt());
     }
 
     /** Anh xa 1 dong TaskEditChange sang DTO cong khai. */

@@ -7,5 +7,6 @@ import java.util.UUID;
  * trinh, khong qua RabbitMQ (xem ADR-005) - Task publish (TaskExtraCostService.approve()),
  * module Notification lang nghe de bao Tasker da dang batch do biet (UC17).
  */
-public record ExtraCostApprovedEvent(UUID applicationId, UUID taskId, UUID taskerId, long amount) {
+public record ExtraCostApprovedEvent(UUID applicationId, UUID taskId, UUID taskerId, long minAmount,
+        long maxAmount) {
 }

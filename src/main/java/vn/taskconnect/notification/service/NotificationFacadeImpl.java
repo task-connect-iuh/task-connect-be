@@ -166,7 +166,8 @@ class NotificationFacadeImpl implements NotificationFacade {
     @Override
     public void notifyExtraCostApproved(ExtraCostApprovedNotice notice) {
         record(notice.taskerId(), NotificationType.EXTRA_COST_APPROVED, "Chi phí phát sinh đã được duyệt",
-                formatVnd(notice.amount()) + " đã được chấp nhận cho \"" + notice.taskTitle() + "\".",
+                "Khoảng giá " + formatVnd(notice.minAmount()) + " - " + formatVnd(notice.maxAmount())
+                        + " đã được duyệt cho \"" + notice.taskTitle() + "\". Hãy xác nhận giá thực tế trong 6 giờ.",
                 notice.taskId(), notice.applicationId(), false);
     }
 

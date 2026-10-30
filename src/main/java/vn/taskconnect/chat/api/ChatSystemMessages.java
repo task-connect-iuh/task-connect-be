@@ -175,9 +175,13 @@ public final class ChatSystemMessages {
         return rejecterName + " đã từ chối đề xuất đổi lịch.";
     }
 
-    /** SYSTEM message khi Poster dong y 1 batch chi phi phat sinh dang PENDING. */
-    public static String extraCostApproved(String posterName, long totalAmount) {
-        return posterName + " đã đồng ý khoản chi phí phát sinh " + formatVnd(totalAmount) + ".";
+    /**
+     * SYSTEM message khi Poster dong y khoang gia 1 batch chi phi phat sinh dang PENDING (doi 2026-10-29
+     * - duyet KHOANG GIA min/max, chua phai so tien chinh xac, xem TaskExtraCostBatch.approve()).
+     */
+    public static String extraCostApproved(String posterName, long minAmount, long maxAmount) {
+        return posterName + " đã đồng ý khoảng giá " + formatVnd(minAmount) + " - " + formatVnd(maxAmount)
+                + " cho khoản chi phí phát sinh. Hãy đi mua và xác nhận giá thực tế trong vòng 6 giờ.";
     }
 
     /** SYSTEM message khi Poster tu choi 1 batch chi phi phat sinh dang PENDING. */
@@ -188,6 +192,23 @@ public final class ChatSystemMessages {
     /** SYSTEM message khi Tasker tu thu hoi 1 batch chi phi phat sinh do chinh minh dang, dang PENDING. */
     public static String extraCostWithdrawn(String taskerName) {
         return taskerName + " đã thu hồi khoản chi phí phát sinh.";
+    }
+
+    /**
+     * SYSTEM message khi Tasker xac nhan gia thuc te cho 1 batch dang APPROVED, chuyen CONFIRMED
+     * (doi 2026-10-29) - tu luc nay Poster moi thuc su thanh toan.
+     */
+    public static String extraCostConfirmed(String taskerName, long totalAmount) {
+        return taskerName + " đã xác nhận giá thực tế " + formatVnd(totalAmount)
+                + " kèm hoá đơn cho khoản chi phí phát sinh.";
+    }
+
+    /**
+     * SYSTEM message khi Tasker thu hoi 1 batch dang APPROVED (sau khi da duoc duyet khoang gia,
+     * khac voi extraCostWithdrawn() dung cho batch dang PENDING) - kem ly do bat buoc (doi 2026-10-29).
+     */
+    public static String extraCostWithdrawnAfterApproval(String taskerName, String reasonLabel) {
+        return taskerName + " đã thu hồi khoản chi phí phát sinh đã được duyệt. Lý do: " + reasonLabel + ".";
     }
 
     /**

@@ -24,11 +24,13 @@ import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 import vn.taskconnect.task.dto.request.ApplyToTaskRequest;
 import vn.taskconnect.task.dto.request.ConfirmApplicationRequest;
+import vn.taskconnect.task.dto.request.ConfirmExtraCostPriceRequest;
 import vn.taskconnect.task.dto.request.ExtraCostImageUploadUrlRequest;
 import vn.taskconnect.task.dto.request.InquireRequest;
 import vn.taskconnect.task.dto.request.InviteTaskerRequest;
 import vn.taskconnect.task.dto.request.SubmitExtraCostBatchRequest;
 import vn.taskconnect.task.dto.request.UpdateBookingLocationRequest;
+import vn.taskconnect.task.dto.request.WithdrawExtraCostBatchRequest;
 import vn.taskconnect.task.dto.response.BookingRedirectResponse;
 import vn.taskconnect.task.dto.response.ConfirmApplicationResponse;
 import vn.taskconnect.task.dto.response.EarningLedgerEntryResponse;
@@ -322,13 +324,22 @@ public class TaskApplicationController {
                 "Đã đăng chi phí phát sinh.");
     }
 
-    /** Tasker tu thu hoi mot batch chi phi phat sinh do chinh minh dang, dang cho duyet. */
+    /**
+     * Tasker tu thu hoi mot batch chi phi phat sinh do chinh minh dang - dang cho duyet (PENDING,
+     * body tuy chon) hoac da duoc duyet khoang gia (APPROVED, body BAT BUOC co reasonCode - yeu
+     * cau nguoi dung 2026-10-29, xem Javadoc TaskExtraCostService.withdraw()). body co the null
+     * (khong @Valid - cac rang buoc bat buoc tuy trang thai batch duoc kiem tra o service, khong
+     * the khai bao @NotNull tinh o DTO).
+     */
     @PostMapping("/applications/{applicationId}/extra-costs/{batchId}/withdraw")
     @PreAuthorize("hasRole('TASKER')")
     public ApiResponse<ExtraCostMoneySummaryResponse> withdrawExtraCost(
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId,
-            @PathVariable UUID batchId) {
-        return ApiResponse.ok(extraCostService.withdraw(principal.accountId(), applicationId, batchId),
+            @PathVariable UUID batchId, @RequestBody(required = false) WithdrawExtraCostBatchRequest request) {
+        var reasonCode = request != null ? request.reasonCode() : null;
+        var reasonNote = request != null ? request.reasonNote() : null;
+        return ApiResponse.ok(
+                extraCostService.withdraw(principal.accountId(), applicationId, batchId, reasonCode, reasonNote),
                 "Đã thu hồi khoản chi phí phát sinh.");
     }
 
@@ -350,6 +361,21 @@ public class TaskApplicationController {
             @PathVariable UUID batchId) {
         return ApiResponse.ok(extraCostService.reject(principal.accountId(), applicationId, batchId),
                 "Đã từ chối khoản chi phí phát sinh.");
+    }
+
+    /**
+     * Tasker xac nhan gia THUC TE sau khi da di mua, kem anh hoa don - chi goi duoc khi batch
+     * dang APPROVED va chua qua han 6h (yeu cau nguoi dung 2026-10-29, xem Javadoc
+     * TaskExtraCostService.confirmPrice()).
+     */
+    @PostMapping("/applications/{applicationId}/extra-costs/{batchId}/confirm-price")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<ExtraCostMoneySummaryResponse> confirmExtraCostPrice(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId,
+            @PathVariable UUID batchId, @Valid @RequestBody ConfirmExtraCostPriceRequest request) {
+        return ApiResponse.ok(
+                extraCostService.confirmPrice(principal.accountId(), applicationId, batchId, request),
+                "Đã xác nhận giá thực tế.");
     }
 
     /** Poster bam "Nap" - tao phien PayOS that cho du so phai tra sau khi cac batch da duyet tang len. */

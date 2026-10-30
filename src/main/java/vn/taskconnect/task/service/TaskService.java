@@ -740,18 +740,19 @@ public class TaskService {
     /**
      * "Chi phi da chot" hien o the/trang chi tiet cong viec cho Poster tu khi ASSIGNED (yeu cau
      * nguoi dung 2026-10-06, thay cho "Ngan sach ban dau"/"Thoa thuan") - feeBaseAmount (gia chot
-     * luc "Chon nguoi nay") cong don toan bo batch chi phi phat sinh da duyet, dung cong thuc
-     * requiredTotal cua ExtraCostMoneySummaryResponse (xem TaskExtraCostService.buildSummary) ma
-     * khong can goi lai escrow/heldAmount o day. null neu task chua co booking (chua ASSIGNED,
-     * xem resolveBooking).
+     * luc "Chon nguoi nay") cong don toan bo batch chi phi phat sinh da CONFIRMED (gia thuc te,
+     * doi tu APPROVED - yeu cau nguoi dung 2026-10-29, vi APPROVED gio chi la KHOANG GIA chua
+     * chot), dung cong thuc requiredTotal cua ExtraCostMoneySummaryResponse (xem
+     * TaskExtraCostService.buildSummary) ma khong can goi lai escrow/heldAmount o day. null neu
+     * task chua co booking (chua ASSIGNED, xem resolveBooking).
      */
     private Long resolveFinalAmount(Optional<BookingSummary> booking) {
         return booking.map(b -> {
-            long approvedExtraTotal = extraCostBatchRepository
-                    .findByApplicationIdAndStatus(b.applicationId(), ExtraCostBatchStatus.APPROVED).stream()
-                    .mapToLong(TaskExtraCostBatch::getTotalAmount)
+            long confirmedExtraTotal = extraCostBatchRepository
+                    .findByApplicationIdAndStatus(b.applicationId(), ExtraCostBatchStatus.CONFIRMED).stream()
+                    .mapToLong(batch -> batch.getTotalAmount() == null ? 0L : batch.getTotalAmount())
                     .sum();
-            return b.feeBaseAmount() + approvedExtraTotal;
+            return b.feeBaseAmount() + confirmedExtraTotal;
         }).orElse(null);
     }
 

@@ -997,8 +997,8 @@ public class TaskApplicationService {
      */
     @Transactional
     public BookingSummary confirmBookingCompletion(UUID applicationId, UUID actingPosterId) {
-        long approvedExtraTotal = extraCostService.getApprovedExtraTotal(applicationId);
-        BookingSummary summary = bookingFacade.confirmCompletion(applicationId, actingPosterId, approvedExtraTotal);
+        long confirmedExtraTotal = extraCostService.getConfirmedExtraTotal(applicationId);
+        BookingSummary summary = bookingFacade.confirmCompletion(applicationId, actingPosterId, confirmedExtraTotal);
         if (summary.paymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
             PlatformFeeObligationSummary obligation = bookingFacade.findByApplicationId(applicationId)
                     .flatMap(booking -> paymentFacade.findFeeObligation(booking.id()))

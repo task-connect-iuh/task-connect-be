@@ -18,11 +18,13 @@ public record ExtraCostBatchSummary(
         ExtraCostBatchStatus status,
         String note,
         List<Item> items,
-        long totalAmount,
+        Long totalAmount,
+        long totalMinAmount,
+        long totalMaxAmount,
         Instant submittedAt,
         Instant reviewedAt
 ) {
 
-    public record Item(String name, long amount, String photoUrl) {
+    public record Item(String name, long minAmount, long maxAmount, Long actualAmount, String photoUrl) {
     }
 }
