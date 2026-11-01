@@ -27,6 +27,14 @@ public interface BookingFacade {
     Optional<BookingSummary> findByTaskId(UUID taskId);
 
     /**
+     * Booking theo chinh id cua no, rong neu khong ton tai (Checkpoint 11) - dung de Task ghep
+     * ten viec vao so thu nhap Tasker tu bookingId tho ma Payment tra ve (PaymentFacade khong
+     * duoc goi nguoc len Booking/Task nen khong tu ghep duoc, xem Javadoc
+     * WithdrawRequestSummary.bookingId phia Payment).
+     */
+    Optional<BookingSummary> findById(UUID bookingId);
+
+    /**
      * Tao 1 booking-lite ngay sau khi Poster chon xong 1 ung vien o UC11 VA giu tien thanh cong
      * qua PaymentFacade (xem BookingFacadeImpl) - luon CONFIRMED (GUARDRAIL 2 CLAUDE.md da thoa
      * man that su tu 2026-10-02, khac PENDING_ESCROW truoc day khi Payment chua ton tai). Chi
@@ -36,6 +44,31 @@ public interface BookingFacade {
             long feeBaseAmount, PaymentMethod paymentMethod, Instant initialScheduledAt);
 
     /**
+     * Buoc 2 (moi) cua UC11 "Chon nguoi nay" - goi PayOS tao link thanh toan that cho booking
+     * vua tao (con PENDING_ESCROW), tra ve checkoutUrl de FE hien QR/redirect Poster thanh toan.
+     * Goi SAU khi createFromApplication() da commit (controller goi 2 buoc lien tiep, KHONG cung
+     * 1 transaction - xem docs/PROGRESS-PAYMENT-MODULE.md ly do tach lam 2 buoc). An toan goi
+     * lai (idempotent). Nem BOOKING_NOT_FOUND neu application chua tung co booking.
+     */
+    BookingSummary requestEscrowCheckoutLink(UUID applicationId);
+
+    /**
+     * Webhook PayOS xac nhan da giu tien thanh cong - PENDING_ESCROW -> CONFIRMED (addendum,
+     * tich hop PayOS thuc). CHI duoc goi tu PaymentEscrowEventConsumer (module Task, dedupe qua
+     * task_processed_messages truoc khi goi toi day) - khong co gate quyen o day (khong co
+     * actingAccountId, nguon goi la he thong noi bo). Nem BOOKING_NOT_FOUND neu bookingId khong
+     * ton tai.
+     */
+    BookingSummary confirmEscrowHeld(UUID bookingId);
+
+    /**
+     * Escrow het han thanh toan - PENDING_ESCROW -> CANCELLED (addendum, tich hop PayOS thuc).
+     * Cung nguon goi/dedupe voi confirmEscrowHeld(). Nem BOOKING_NOT_FOUND neu bookingId khong
+     * ton tai.
+     */
+    BookingSummary cancelEscrowFailed(UUID bookingId);
+
+    /**
      * Lat cat day du tien cua 1 application de TaskExtraCostService gate/hien thi: feeBaseAmount
      * + paymentMethod cua Booking, ghep voi heldAmount/status that tu Payment. Rong neu
      * application do chua tung co booking (chua tung duoc chon o UC11).
@@ -43,11 +76,21 @@ public interface BookingFacade {
     Optional<BookingEscrowSummary> getEscrowBreakdown(UUID applicationId);
 
     /**
-     * Nap them (gia lap) de tam giu cua booking gan voi application nay dat dung targetHeldAmount
-     * - dung khi Poster bam "Nap" sau khi 1 batch chi phi phat sinh duoc duyet. Nem
-     * BOOKING_NOT_FOUND neu application chua tung co booking.
+     * Buoc 1 (tich hop PayOS thuc) cua "Nap" chi phi phat sinh - tao (hoac tra lai, idempotent)
+     * 1 phien PENDING cho dung phan chenh lech con thieu so voi targetHeldAmount, UY QUYEN cho
+     * PaymentFacade.topUpToTarget(). CHUA goi PayOS (buoc 2 rieng, xem requestTopupCheckoutLink).
+     * Nem BOOKING_NOT_FOUND neu application chua tung co booking.
      */
     BookingEscrowSummary topUpEscrow(UUID applicationId, long targetHeldAmount);
+
+    /**
+     * Buoc 2 cua "Nap" chi phi phat sinh - goi PayOsClient.createPaymentLink() NGOAI transaction
+     * (KHONG @Transactional - khac requestEscrowCheckoutLink() o tren, tranh giu connection DB
+     * trong luc goi PayOS vi day la method MOI, khong bi rang buoc tien le cu) cho phien PENDING
+     * gan nhat (neu co) cua booking nay. Khong lam gi (khong nem loi) neu booking nay hien khong
+     * co phien topup nao dang PENDING. Nem BOOKING_NOT_FOUND neu application chua tung co booking.
+     */
+    void requestTopupCheckoutLink(UUID applicationId);
 
     /**
      * Xac nhan co the de xuat doi lich cho booking cua application nay - CHI khi task dang
@@ -113,8 +156,32 @@ public interface BookingFacade {
      * FORBIDDEN neu actingPosterId khong phai poster cua booking nay,
      * BOOKING_NOT_AWAITING_CONFIRMATION neu Tasker chua bao hoan tat. Danh gia hai chieu van
      * ngoai pham vi - xem PostAssignmentFlow.tsx.
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - tham so approvedExtraTotal (tong cac batch
+     * chi phi phat sinh da duyet, 0 neu khong co) CHI co y nghia voi FEE_ONLY_ESCROW (luong "tra
+     * tien mat") - FULL_ESCROW bo qua tham so nay (da co heldAmount THAT tu Payment, da gom san
+     * phan phat sinh neu Poster da "Nap" du). Nghia vu phi nen tang cho booking tien mat tinh tren
+     * (feeBaseAmount + approvedExtraTotal), khong chi feeBaseAmount - xem
+     * TaskApplicationService.confirmBookingCompletion() (noi doc approvedExtraTotal qua
+     * TaskExtraCostService, Booking khong duoc doc nguoc module Task).
+     *
+     * <p>Addendum (bao cao nguoi dung) - FULL_ESCROW GIO CO doi chieu approvedExtraTotal: nem
+     * EXTRA_COST_NOT_FULLY_PAID neu heldAmount THAT < feeBaseAmount + approvedExtraTotal (con
+     * khoan phat sinh da duyet chua nap du tien) - chan truoc khi doi trang thai, tranh hoan tat
+     * mot booking con no Tasker tien ma khong con cach nao doi lai (xem Javadoc
+     * BookingFacadeImpl.confirmCompletion()).
      */
-    BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId);
+    BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId, long approvedExtraTotal);
+
+    /**
+     * Buoc 2 (Checkpoint 8, quyet dinh nguoi dung) cua "Xac nhan hoan tat" - goi PayOS payout
+     * THAT NGAY cho Tasker, uy quyen PaymentFacade.payoutReleasedEarnings(). Goi SAU khi
+     * confirmCompletion() da commit (controller goi 2 buoc lien tiep, KHONG cung 1 transaction -
+     * cam goi API ben ngoai trong transaction dang mo). KHONG @Transactional. Idempotent theo
+     * applicationId/bookingId - goi lai an toan. Nem BOOKING_NOT_FOUND neu application chua tung
+     * duoc chon o UC11.
+     */
+    void payoutReleasedEarnings(UUID applicationId);
 
     /**
      * Dong Task gan voi application nay sau khi CA HAI ben da cong khai danh gia (UC15,

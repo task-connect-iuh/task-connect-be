@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import vn.taskconnect.user.api.dto.ServiceCategorySummary;
 import vn.taskconnect.user.entity.ServiceCategory;
+import vn.taskconnect.user.repository.KycVerificationRepository;
 import vn.taskconnect.user.repository.ServiceCategoryRepository;
 import vn.taskconnect.user.repository.TaskerAvailabilityRepository;
 import vn.taskconnect.user.repository.TaskerSkillProfileRepository;
@@ -70,7 +71,8 @@ class ServiceCategoryServiceTest {
         UserProfileRepository profileRepository = mock(UserProfileRepository.class);
         when(repository.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(dienLanh));
         UserFacadeImpl facade = new UserFacadeImpl(profileRepository, repository,
-                mock(TaskerSkillProfileRepository.class), mock(TaskerAvailabilityRepository.class), Clock.systemUTC());
+                mock(TaskerSkillProfileRepository.class), mock(TaskerAvailabilityRepository.class),
+                mock(KycVerificationRepository.class), Clock.systemUTC());
 
         List<ServiceCategorySummary> result = facade.listActiveServiceCategories();
 

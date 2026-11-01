@@ -2,7 +2,7 @@ package vn.taskconnect.notification.api;
 
 /**
  * Loai 1 ban ghi trong trung tam thong bao (notification_items, UC17) - FE tu anh xa gia tri
- * nay sang icon rieng, khong luu icon trong DB (xem V66__create_notification_items_table.sql).
+ * nay sang icon rieng, khong luu icon trong DB (xem V89__create_notification_items_table.sql).
  * KHONG bao gom tin nhan chat - Chat co kenh/badge rieng, xem quyet dinh nguoi dung trong
  * docs/PROGRESS-NOTIFICATION-MODULE.md.
  */

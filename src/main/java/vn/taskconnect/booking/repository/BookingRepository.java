@@ -3,6 +3,7 @@ package vn.taskconnect.booking.repository;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.entity.Booking;
 
 /**
@@ -16,4 +17,11 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
 
     /** Booking gan voi 1 task - chi co the co toi da 1 (UC11 chi chon dung 1 ung vien thang cho moi task). */
     Optional<Booking> findByTaskId(UUID taskId);
+
+    /**
+     * Da co booking nao cua task nay dang PENDING_ESCROW chua - dung lam "giu cho" chong Poster
+     * xac nhan 2 ung vien khac nhau cung luc trong luc 1 nguoi con cho thanh toan (addendum, tich
+     * hop PayOS thuc).
+     */
+    boolean existsByTaskIdAndStatus(UUID taskId, BookingStatus status);
 }

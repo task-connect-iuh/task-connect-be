@@ -47,7 +47,7 @@ public class Review {
     private String comment;
 
     // Chuoi JSON cua mang tag nhanh da chon (vd ["Dung gio"]), null neu khong chon tag nao - xem
-    // Javadoc V65__add_tags_to_review_reviews.sql. (De)serialize JSON <-> List<String> o
+    // Javadoc V88__add_tags_to_review_reviews.sql. (De)serialize JSON <-> List<String> o
     // ReviewFacadeImpl (tai su dung ObjectMapper), entity chi luu/tra ve chuoi tho, cung cach
     // TaskEmbeddingCache.vector lam voi mang float.
     @Column(name = "tags", columnDefinition = "TEXT")

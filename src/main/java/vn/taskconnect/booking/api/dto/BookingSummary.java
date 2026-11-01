@@ -15,6 +15,10 @@ import vn.taskconnect.booking.api.PaymentMethod;
  * gi de tinh. heldAt/releasedAt them 2026-10-28 (khoi "Thong ke" o Tong quan can NGAY CU THE): heldAt =
  * luc tam giu tien (booking tao cung transaction voi PaymentFacade.holdInitial), releasedAt = luc
  * giai ngan that (Booking.completedAt, null khi chua COMPLETED).
+ * escrowExpiresAt them (bao cao nguoi dung - dem nguoc FE dang uoc luong sai tu
+ * application.respondedAt, UC11 "Chon nguoi nay" khong doi respondedAt nen dem nguoc khong bao
+ * gio hien) - han chot that cua escrow hold PENDING lien quan, null neu booking khong con
+ * PENDING_ESCROW (da HELD/CANCELLED/...) hoac la FEE_ONLY_ESCROW (khong co hold).
  */
 public record BookingSummary(
         UUID id,
@@ -29,6 +33,8 @@ public record BookingSummary(
         Long platformFee,
         Long taskerNetAmount,
         Instant heldAt,
-        Instant releasedAt
+        Instant releasedAt,
+        String checkoutUrl,
+        Instant escrowExpiresAt
 ) {
 }

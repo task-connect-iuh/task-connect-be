@@ -22,6 +22,7 @@ import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.user.dto.request.UpdateProfileRequest;
 import vn.taskconnect.user.entity.UserProfile;
+import vn.taskconnect.user.repository.KycVerificationRepository;
 import vn.taskconnect.user.repository.PosterJobCategoryRepository;
 import vn.taskconnect.user.repository.ServiceCategoryRepository;
 import vn.taskconnect.user.repository.TaskerAvailabilityRepository;
@@ -224,7 +225,7 @@ class UserProfileServiceTest {
     void should_returnEmptyOptional_when_facadeFindsNoProfile() {
         UserFacadeImpl facade = new UserFacadeImpl(repository, mock(ServiceCategoryRepository.class),
                 mock(TaskerSkillProfileRepository.class), availabilityRepository,
-                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+                mock(KycVerificationRepository.class), Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
         when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
 
         assertThat(facade.findProfile(ACCOUNT_ID)).isEmpty();

@@ -41,13 +41,6 @@ spring:
       port: ${REDIS_PORT:6379}
       timeout: 2s
 
-  rabbitmq:
-    host: ${RABBITMQ_HOST:localhost}
-    port: ${RABBITMQ_PORT:5672}
-    username: ${RABBITMQ_USER:admin}
-    # Khong dat default: admin/admin lot len production la tham hoa.
-    password: ${RABBITMQ_PASSWORD}
-
   mail:
     host: ${MAIL_HOST:smtp-relay.brevo.com}
     port: ${MAIL_PORT:587}
@@ -101,6 +94,11 @@ app:
     # Domain FE duoc phep goi API kem cookie (Access-Control-Allow-Credentials=true doi
     # hoi origin cu the, khong duoc dung "*"). Doi sang domain that khi len production.
     allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173}
+
+  # Goc URL cua task-connect-fe (Poster/Tasker), dung de dung cancelUrl/returnUrl khi tao payment
+  # link PayOS (PayOsClient.createPaymentLink()) - PayOS redirect trinh duyet Poster ve day sau
+  # khi thanh toan xong/huy. Doi sang domain that khi len production.
+  frontend-base-url: ${APP_FRONTEND_BASE_URL:http://localhost:5173}
 
   admin:
     # Email tai khoan super-admin duy nhat - AuthService so khop email nay o tang service de
@@ -196,6 +194,19 @@ task:
     min-samples: ${TASK_PRICE_MIN_SAMPLES:5}
     # Chi lay toi da 10 task tuong tu nhat (trong so da vuot nguong) de tinh median gia goi y.
     top-k: ${TASK_PRICE_TOP_K:10}
+
+payos:
+  # Merchant API cua PayOS - 2 kenh RIENG BIET, khoa khac nhau (xem PayOsProperties). Khong dat
+  # default cho client-id/api-key/checksum-key - fail-fast giong VIETMAP_API_KEY/GEMINI_API_KEY.
+  base-url: ${PAYOS_BASE_URL:https://api-merchant.payos.vn}
+  collection:
+    client-id: ${PAYOS_CLIENT_ID}
+    api-key: ${PAYOS_API_KEY}
+    checksum-key: ${PAYOS_CHECKSUM_KEY}
+  payout:
+    client-id: ${PAYOS_PAYOUT_CLIENT_ID}
+    api-key: ${PAYOS_PAYOUT_API_KEY}
+    checksum-key: ${PAYOS_PAYOUT_CHECKSUM_KEY}
 
 vietmap:
   # maps.vietmap.vn - reverse geocode/autocomplete/place/dinh tuyen. Goi TU BACKEND (khong

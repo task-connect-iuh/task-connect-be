@@ -35,6 +35,6 @@ public class SystemParametersController {
                 adminFacade.getChatVideoMaxCountPerMessage(), adminFacade.getChatVideoMaxSizeMb(),
                 adminFacade.getChatVideoMaxDurationSeconds(), adminFacade.getChatFileMaxCountPerMessage(),
                 adminFacade.getChatFileMaxSizeMb(), adminFacade.getChatVoiceMaxDurationSeconds(),
-                adminFacade.getChatVoiceMaxSizeMb()));
+                adminFacade.getChatVoiceMaxSizeMb(), adminFacade.getEscrowPaymentTimeoutMinutes()));
     }
 }

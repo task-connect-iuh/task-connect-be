@@ -46,27 +46,6 @@ services:
     networks:
       - taskconnect-net
 
-  rabbitmq:
-    image: rabbitmq:3.13-management-alpine
-    container_name: taskconnect-rabbitmq
-    restart: unless-stopped
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
-    ports:
-      - "${RABBITMQ_PORT}:5672"
-      - "${RABBITMQ_MANAGEMENT_PORT}:15672"
-    volumes:
-      - rabbitmq-data:/var/lib/rabbitmq
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 30s
-    networks:
-      - taskconnect-net
-
   # Flyway CLI dung de chay migration bang tay: migrate, info, validate, repair.
   # Nam trong profile "migrate" nen KHONG tu chay khi "docker compose up".
   # Ly do: ung dung Spring Boot cung chay Flyway luc khoi dong. De ca hai cung
@@ -102,7 +81,6 @@ services:
 volumes:
   mariadb-data:
   redis-data:
-  rabbitmq-data:
 
 networks:
   taskconnect-net:

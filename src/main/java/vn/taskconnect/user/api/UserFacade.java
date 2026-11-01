@@ -8,6 +8,7 @@ import vn.taskconnect.user.api.dto.ServiceCategorySummary;
 import vn.taskconnect.user.api.dto.TaskerLocationSummary;
 import vn.taskconnect.user.api.dto.TaskerMatchCandidateSummary;
 import vn.taskconnect.user.api.dto.UserProfileSummary;
+import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
 
 /**
  * Be mat cong khai duy nhat cua module User. Module khac chi duoc goi qua day, cam import
@@ -60,6 +61,15 @@ public interface UserFacade {
      * nghiep vu cua module goi.
      */
     List<TaskerMatchCandidateSummary> findMatchCandidates(UUID categoryId);
+
+    /**
+     * Ten hop phap theo CCCD cua lan KYC VERIFIED gan nhat (them cho Payment - lien ket tai
+     * khoan ngan hang rut tien cua Tasker, xem docs/PROGRESS-PAYMENT-MODULE.md Checkpoint 7).
+     * Rong neu tai khoan nay chua tung co lan KYC nao VERIFIED (ke ca khi dang co lan nop khac
+     * dang VERIFYING/da REJECTED - chi lan THANH CONG gan nhat moi duoc tra ve, khong tra ve ho
+     * so chua/khong con hop le).
+     */
+    Optional<VerifiedIdentitySummary> findVerifiedIdentity(UUID accountId);
 
     /**
      * Toa do vi tri da khai bao cua chinh Tasker dang goi (user_profiles.location_lat/
