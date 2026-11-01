@@ -58,7 +58,7 @@ class ReviewFacadeImplTest {
 
     private BookingSummary completedBooking() {
         return new BookingSummary(BOOKING_ID, APPLICATION_ID, TASK_ID, POSTER_ID, TASKER_ID, 500_000L,
-                PaymentMethod.FULL_ESCROW, BookingStatus.COMPLETED, FIXED_NOW, 40_000L, 460_000L);
+                PaymentMethod.FULL_ESCROW, BookingStatus.COMPLETED, FIXED_NOW, 40_000L, 460_000L, FIXED_NOW, FIXED_NOW);
     }
 
     @Test
@@ -85,7 +85,7 @@ class ReviewFacadeImplTest {
     @Test
     void should_throwTaskNotCompleted_when_bookingNotCompletedYet() {
         BookingSummary confirmedBooking = new BookingSummary(BOOKING_ID, APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, BookingStatus.CONFIRMED, FIXED_NOW, null, null);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, BookingStatus.CONFIRMED, FIXED_NOW, null, null, FIXED_NOW, null);
         when(bookingFacade.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(confirmedBooking));
 
         assertThatThrownBy(() -> facade.submit(APPLICATION_ID, POSTER_ID, 5, null, null))

@@ -18,7 +18,9 @@ import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.matching.api.TaskerInviteStatus;
+import vn.taskconnect.matching.api.event.TaskerInviteAcceptedEvent;
 import vn.taskconnect.matching.api.event.TaskerInviteCreatedEvent;
+import vn.taskconnect.matching.api.event.TaskerInviteDeclinedEvent;
 import vn.taskconnect.matching.dto.response.MyInviteResponse;
 import vn.taskconnect.matching.dto.response.TaskerInviteResponse;
 import vn.taskconnect.matching.entity.TaskerInvite;
@@ -140,6 +142,9 @@ public class TaskerInviteService {
                 PaymentMethod.FULL_ESCROW, task.scheduledAt());
         chatFacade.notifyApplicationConfirmed(applicationId,
                 ChatSystemMessages.taskerConfirmed(resolveDisplayName(task.posterId())), now);
+        // Bao Poster da moi biet Tasker vua nhan loi moi (2026-10-28) - task da ASSIGNED, booking da tao nen Poster khong tu thay doi gi.
+        eventPublisher.publishEvent(
+                new TaskerInviteAcceptedEvent(invite.getId(), taskId, applicationId, taskerId, task.posterId()));
         return toResponse(invite);
     }
 
@@ -153,6 +158,10 @@ public class TaskerInviteService {
     public TaskerInviteResponse decline(UUID taskerId, UUID taskId, UUID inviteId) {
         TaskerInvite invite = requireOwnedPendingInvite(taskerId, taskId, inviteId);
         invite.decline(clock.instant());
+        // Bao Poster da moi biet Tasker vua tu choi (2026-10-28) de co the moi nguoi khac.
+        TaskSummary task = taskFacade.findTask(taskId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
+        eventPublisher.publishEvent(new TaskerInviteDeclinedEvent(invite.getId(), taskId, taskerId, task.posterId()));
         return toResponse(invite);
     }
 

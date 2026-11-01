@@ -57,6 +57,15 @@ public interface ChatFacade {
     boolean hasPendingProposal(UUID applicationId, ChatMessageType type);
 
     /**
+     * De xuat doi lich (RESCHEDULE_PROPOSAL) dang PROPOSED cua tung application trong tap da
+     * truyen, CHI tinh kenh dang OPEN - dung boi Task (man "Viec cua toi", ca Poster lan Tasker)
+     * de hien thong bao cu the "ben kia de xuat doi gio sang ..., dang cho ban dong y" va dua viec
+     * vao tab "Can ban xu ly". 1 lan goi cho ca tap (tranh N+1). Application nao khong co de xuat
+     * dang cho (hoac chua co kenh/kenh da dong) thi khong co mat trong map tra ve.
+     */
+    Map<UUID, PendingRescheduleProposal> findPendingRescheduleProposals(Set<UUID> applicationIds);
+
+    /**
      * Trang thai xu ly (PROPOSED/ACCEPTED/REJECTED) cua tung dong task_price_history, tra ve
      * theo dung id da truyen vao - dung cho man "Lich su gia"
      * (TaskApplicationService.listPriceHistory()) de phan biet dung "con dang cho quyet dinh"

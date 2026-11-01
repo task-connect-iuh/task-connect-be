@@ -38,6 +38,13 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
             ProposalStatus proposalStatus);
 
     /**
+     * Cac tin nhan de xuat dung loai dang PROPOSED trong 1 tap kenh - dung cho
+     * ChatFacade.findPendingRescheduleProposals() (1 query cho ca danh sach "Viec cua toi").
+     */
+    List<ChatMessage> findByChannelIdInAndMessageTypeAndProposalStatus(Collection<UUID> channelIds,
+            ChatMessageType messageType, ProposalStatus proposalStatus);
+
+    /**
      * Co de xuat dung loai dang PROPOSED trong kenh, tao boi nguoi KHAC accountId khong - dung
      * de tinh "Can phan hoi" trong Inbox (de xuat cua chinh minh khong tinh la can minh phan hoi).
      */
@@ -52,12 +59,13 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
 
     /**
      * Dem so tin nhan "chua doc" cua 1 kenh doi voi 1 tai khoan - created_at sau moc after, VA
-     * khong phai do chinh accountId gui. Dung "is null or <>" (khong phai chi "<>") de tin SYSTEM
-     * (senderAccountId luon null) cung duoc tinh vao, theo dung quyet dinh nguoi dung 2026-10-04 -
-     * JPQL "<>" so voi NULL se la UNKNOWN va tu dong loai tin SYSTEM ra neu khong co ve "is null".
+     * do ben kia gui (khong phai chinh accountId). Tin SYSTEM (senderAccountId luon null) KHONG
+     * tinh: JPQL "<>" so voi NULL la UNKNOWN nen tu loai SYSTEM ra - day la chu y (doi quyet dinh
+     * 2026-10-04 theo yeu cau nguoi dung 2026-10-28), cac su kien he thong da co chuong thong bao
+     * lo (xem NotificationType), badge chat chi con danh cho tin nhan that cua nguoi dung.
      */
     @Query("select count(m) from ChatMessage m where m.channelId = :channelId and m.createdAt > :after "
-            + "and (m.senderAccountId is null or m.senderAccountId <> :accountId)")
+            + "and m.senderAccountId <> :accountId")
     long countUnread(@Param("channelId") UUID channelId, @Param("after") Instant after,
             @Param("accountId") UUID accountId);
 }

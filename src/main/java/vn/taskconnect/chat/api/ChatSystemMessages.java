@@ -204,11 +204,6 @@ public final class ChatSystemMessages {
         return taskerName + " đã đến nơi làm việc.";
     }
 
-    /** SYSTEM message khi Tasker bam "Bat dau lam" (2026-10-07). */
-    public static String taskerStartedWorking(String taskerName) {
-        return taskerName + " đã bắt đầu làm việc.";
-    }
-
     /**
      * SYSTEM message khi Tasker bam "Bao da xong" (2026-10-07) - truoc dot nay reportBookingDone()
      * khong gui thong bao gi ca, day la lo hong duoc va o dot nay.

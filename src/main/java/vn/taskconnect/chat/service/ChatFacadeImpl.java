@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.chat.api.ChatMessageType;
+import vn.taskconnect.chat.api.PendingRescheduleProposal;
 import vn.taskconnect.chat.api.ProposalStatus;
 
 /**
@@ -54,6 +55,11 @@ class ChatFacadeImpl implements ChatFacade {
     @Override
     public boolean hasPendingProposal(UUID applicationId, ChatMessageType type) {
         return chatService.hasPendingProposal(applicationId, type);
+    }
+
+    @Override
+    public Map<UUID, PendingRescheduleProposal> findPendingRescheduleProposals(Set<UUID> applicationIds) {
+        return chatService.findPendingRescheduleProposals(applicationIds);
     }
 
     @Override

@@ -26,6 +26,8 @@ import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.task.api.ExtraCostBatchStatus;
+import vn.taskconnect.task.api.event.ExtraCostRejectedEvent;
+import vn.taskconnect.task.api.event.ExtraCostSubmittedEvent;
 import vn.taskconnect.task.dto.request.ExtraCostItemInput;
 import vn.taskconnect.task.dto.response.ExtraCostMoneySummaryResponse;
 import vn.taskconnect.task.entity.Task;
@@ -151,5 +153,31 @@ class TaskExtraCostServiceTest {
         verify(itemRepository).saveAll(any());
         verify(chatFacade).postExtraCostBatchMessageIfOpen(eq(APPLICATION_ID), eq(TASKER_ID), any());
         assertThat(result.requiredTotal()).isEqualTo(500_000L);
+        // Poster (chu task) duoc bao co batch moi can duyet.
+        verify(eventPublisher).publishEvent(
+                new ExtraCostSubmittedEvent(APPLICATION_ID, TASK_ID, POSTER_ID, TASKER_ID, 220_000L));
+    }
+
+    @Test
+    void should_publishRejectedEventForTasker_when_posterRejectsPendingBatch() {
+        UUID batchId = UUID.randomUUID();
+        TaskExtraCostBatch pending = TaskExtraCostBatch.submit(batchId, 1, APPLICATION_ID, 220_000L, null,
+                TASKER_ID, FIXED_NOW);
+        when(applicationRepository.findById(APPLICATION_ID)).thenReturn(Optional.of(applicationOf(TASKER_ID)));
+        when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(openTask()));
+        when(batchRepository.findByIdAndApplicationId(batchId, APPLICATION_ID)).thenReturn(Optional.of(pending));
+        when(bookingFacade.getEscrowBreakdown(APPLICATION_ID)).thenReturn(Optional.of(
+                new BookingEscrowSummary(UUID.randomUUID(), 500_000L, PaymentMethod.FULL_ESCROW, 500_000L,
+                        EscrowHoldStatus.HELD)));
+        when(batchRepository.findByApplicationIdOrderByCreatedAtAsc(APPLICATION_ID)).thenReturn(List.of());
+        when(itemRepository.findByBatchIdInOrderBySortOrderAsc(any())).thenReturn(List.of());
+        when(userFacade.findProfile(any())).thenReturn(Optional.empty());
+
+        service.reject(POSTER_ID, APPLICATION_ID, batchId);
+
+        assertThat(pending.getStatus()).isEqualTo(ExtraCostBatchStatus.REJECTED);
+        // Tasker da gui batch duoc bao bi tu choi, kem so tien cua batch do.
+        verify(eventPublisher).publishEvent(
+                new ExtraCostRejectedEvent(APPLICATION_ID, TASK_ID, POSTER_ID, TASKER_ID, 220_000L));
     }
 }

@@ -31,6 +31,7 @@ import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.chat.api.ChatSystemMessages;
+import vn.taskconnect.chat.api.PendingRescheduleProposal;
 import vn.taskconnect.chat.api.ProposalStatus;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
@@ -305,8 +306,8 @@ public class TaskService {
         // ung tuyen), posterHasViewed luon false (chua tung mo lai trang chi tiet sau khi dang),
         // pendingPriceProposalCount luon 0 (chua co don nao nen chua co de xuat gia nao ca).
         return TaskResponse.from(task, category.name(),
-                savedImages.stream().map(TaskImage::getImageUrl).toList(), 0, 0, false, false, null, false, null, null,
-                null, 0, false, 0);
+                savedImages.stream().map(TaskImage::getImageUrl).toList(), 0, 0, false, false, null,
+                TaskResponse.PosterActionState.NONE, null, null, null, 0, false, 0, null, null);
     }
 
     /**
@@ -427,9 +428,19 @@ public class TaskService {
         // TOAN BO don cua TAT CA task trong trang nay, tranh goi ChatFacade rieng cho tung task.
         Map<UUID, Integer> pendingPriceProposalCountByTaskId = pendingPriceProposalCountByTaskId(
                 applicationsByTaskId.values().stream().flatMap(List::stream).toList());
+        // Booking tung task + de xuat doi lich dang cho (2026-10-27, thong bao cu the tren the viec)
+        // - tinh 1 lan cho CA danh sach, chi cho task ASSIGNED vi chi luc do moi doi lich duoc.
+        Map<UUID, Optional<BookingSummary>> bookingByTaskId = tasks.stream()
+                .collect(Collectors.toMap(Task::getId, this::resolveBooking));
+        Map<UUID, PendingRescheduleProposal> pendingRescheduleByApplicationId = pendingRescheduleProposalsFor(
+                tasks.stream().filter(task -> task.getStatus() == TaskStatus.ASSIGNED)
+                        .map(task -> bookingByTaskId.get(task.getId()))
+                        .flatMap(Optional::stream)
+                        .map(BookingSummary::applicationId)
+                        .collect(Collectors.toSet()));
         return tasks.stream()
                 .map(task -> {
-                    Optional<BookingSummary> booking = resolveBooking(task);
+                    Optional<BookingSummary> booking = bookingByTaskId.get(task.getId());
                     // timeChangeSummary luon null trong danh sach "Viec cua toi" - chi tinh toan
                     // (tranh N+1 query) cho man chi tiet 1 task (buildTaskResponse), xem Javadoc
                     // TimeChangeSummaryResponse.
@@ -440,14 +451,16 @@ public class TaskService {
                             budgetLockedTaskIds.contains(task.getId()),
                             suppliesLockedTaskIds.contains(task.getId()),
                             booking.map(BookingSummary::applicationId).orElse(null),
-                            resolveNeedsPosterAction(booking),
+                            resolvePosterActionState(task, booking, pendingRescheduleByApplicationId),
                             resolveFinalAmount(booking),
                             resolveTaskerName(booking),
                             null,
                             countNewApplicants(applicationsByTaskId.getOrDefault(task.getId(), List.of()),
                                     lastReadAtByTaskId.get(task.getId())),
                             viewedTaskIds.contains(task.getId()),
-                            pendingPriceProposalCountByTaskId.getOrDefault(task.getId(), 0));
+                            pendingPriceProposalCountByTaskId.getOrDefault(task.getId(), 0),
+                            booking.map(BookingSummary::heldAt).orElse(null),
+                            booking.map(BookingSummary::releasedAt).orElse(null));
                 })
                 .toList();
     }
@@ -644,8 +657,13 @@ public class TaskService {
                 .findByTaskIdAndAccountId(task.getId(), task.getPosterId()).isPresent();
         return TaskResponse.from(task, categoryName, imageUrls, pendingApplicantCount, inquiringApplicantCount,
                 budgetLocked, suppliesLocked, booking.map(BookingSummary::applicationId).orElse(null),
-                resolveNeedsPosterAction(booking), resolveFinalAmount(booking), resolveTaskerName(booking),
-                resolveTimeChangeSummary(task), newApplicantCount, posterHasViewed, pendingPriceProposalCount);
+                resolvePosterActionState(task, booking, pendingRescheduleProposalsFor(
+                        task.getStatus() == TaskStatus.ASSIGNED
+                                ? booking.map(b -> Set.of(b.applicationId())).orElse(Set.of())
+                                : Set.of())),
+                resolveFinalAmount(booking), resolveTaskerName(booking),
+                resolveTimeChangeSummary(task), newApplicantCount, posterHasViewed, pendingPriceProposalCount,
+                booking.map(BookingSummary::heldAt).orElse(null), booking.map(BookingSummary::releasedAt).orElse(null));
     }
 
     /**
@@ -724,17 +742,33 @@ public class TaskService {
         return bookingFacade.findByTaskId(task.getId());
     }
 
+    /** Goi ChatFacade 1 lan cho 1 tap application (rong thi khong goi) - xem ChatFacade.findPendingRescheduleProposals. */
+    private Map<UUID, PendingRescheduleProposal> pendingRescheduleProposalsFor(Set<UUID> applicationIds) {
+        return applicationIds.isEmpty() ? Map.of() : chatFacade.findPendingRescheduleProposals(applicationIds);
+    }
+
     /**
-     * Task ASSIGNED nay co dang "can Poster xu ly" hay khong (2026-10-06, yeu cau nguoi dung -
-     * tab "Can ban xu ly" o Viec cua toi gio bao gom ca viec da giao) - true khi Tasker da bao
-     * xong (Booking dang AWAITING_CONFIRMATION, cho Poster xac nhan hoan tat) HOAC co 1 batch
-     * chi phi phat sinh dang PENDING cho dung application thang cuoc (cho Poster duyet/tu choi).
-     * false neu task chua co booking (chua ASSIGNED, xem resolveBooking).
+     * Cac viec dang cho Poster xu ly o task nay (2026-10-06 tab "Can ban xu ly" gom ca viec da
+     * giao; 2026-10-27 tach tung ly do cu the de the viec noi ro cho gi, khong noi chung): (1) Tasker
+     * da bao xong - Booking dang AWAITING_CONFIRMATION, cho Poster nghiem thu; (2) co batch chi phi
+     * phat sinh dang PENDING cho application thang cuoc - tra tong tien cac batch do; (3) co de xuat
+     * doi lich do TASKER tao ma Poster chua tra loi (de xuat do chinh Poster tao thi KHONG tinh -
+     * luc do la Tasker phai tra loi). Tin nhan chat thuong khong tinh. NONE neu chua co booking
+     * (chua ASSIGNED, xem resolveBooking).
      */
-    private boolean resolveNeedsPosterAction(Optional<BookingSummary> booking) {
-        return booking.map(b -> b.status() == BookingStatus.AWAITING_CONFIRMATION
-                || extraCostBatchRepository.existsByApplicationIdAndStatus(b.applicationId(), ExtraCostBatchStatus.PENDING))
-                .orElse(false);
+    private TaskResponse.PosterActionState resolvePosterActionState(Task task, Optional<BookingSummary> booking,
+            Map<UUID, PendingRescheduleProposal> pendingRescheduleByApplicationId) {
+        return booking.map(b -> {
+            List<TaskExtraCostBatch> pendingBatches = extraCostBatchRepository
+                    .findByApplicationIdAndStatus(b.applicationId(), ExtraCostBatchStatus.PENDING);
+            Long pendingExtraCostTotal = pendingBatches.isEmpty() ? null
+                    : pendingBatches.stream().mapToLong(TaskExtraCostBatch::getTotalAmount).sum();
+            PendingRescheduleProposal reschedule = pendingRescheduleByApplicationId.get(b.applicationId());
+            Instant rescheduleFromTasker = reschedule != null && !task.getPosterId().equals(reschedule.proposerAccountId())
+                    ? reschedule.proposedTime() : null;
+            return new TaskResponse.PosterActionState(b.status() == BookingStatus.AWAITING_CONFIRMATION,
+                    pendingExtraCostTotal, rescheduleFromTasker);
+        }).orElse(TaskResponse.PosterActionState.NONE);
     }
 
     /**

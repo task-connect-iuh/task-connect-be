@@ -62,6 +62,11 @@ import vn.taskconnect.user.api.LocationType;
  * han muc khoang cach trong truong hop nay thay vi hien gia tri sai/gia doan (quyet dinh
  * nguoi dung, lien quan OQ-02 nhung la hien thi thong tin don thuan, khong phai loc/sap xep
  * theo ban kinh nen khong bi chan boi cau hoi do).
+ * pendingRescheduleProposedTime them (2026-10-27, yeu cau nguoi dung) - gio lam viec moi ma POSTER
+ * de xuat (RESCHEDULE_PROPOSAL dang PROPOSED, Tasker chua tra loi), doc qua
+ * ChatFacade.findPendingRescheduleProposals(). null khi khong co de xuat nao, HOAC de xuat do chinh
+ * Tasker tao (luc do la Poster phai tra loi, khong phai viec cua Tasker). Dung de the "Viec cua
+ * toi" ghi ro "Nguoi dang de xuat doi gio sang ..." va dua viec vao tab "Can ban xu ly".
  */
 public record MyApplicationResponse(
         UUID applicationId,
@@ -100,6 +105,11 @@ public record MyApplicationResponse(
         String taskRejectionReason,
         String taskCancelReason,
         Instant taskReviewedAt,
-        Double distanceKm
+        Double distanceKm,
+        Instant pendingRescheduleProposedTime,
+        // Moc NGAY tien (2026-10-28, khoi "Thong ke" o Tong quan) - cung nghia voi
+        // TaskResponse.escrowHeldAt/escrowReleasedAt; null khi chua co booking / chua giai ngan.
+        Instant escrowHeldAt,
+        Instant escrowReleasedAt
 ) {
 }

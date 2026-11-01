@@ -280,7 +280,7 @@ public class TaskApplicationController {
     @PreAuthorize("hasRole('TASK_POSTER')")
     public ApiResponse<ExtraCostMoneySummaryResponse> topUpExtraCost(
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
-        return ApiResponse.ok(extraCostService.topUp(principal.accountId(), applicationId), "Đã nạp thêm.");
+        return ApiResponse.ok(extraCostService.topUp(principal.accountId(), applicationId), "Đã thanh toán.");
     }
 
     /**

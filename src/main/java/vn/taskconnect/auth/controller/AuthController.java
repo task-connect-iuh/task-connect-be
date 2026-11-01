@@ -24,6 +24,7 @@ import vn.taskconnect.auth.dto.request.ForgotPasswordRequest;
 import vn.taskconnect.auth.dto.request.GoogleLoginRequest;
 import vn.taskconnect.auth.dto.request.GrantAdminRoleRequest;
 import vn.taskconnect.auth.dto.request.LoginRequest;
+import vn.taskconnect.auth.dto.request.RefreshTokenRequest;
 import vn.taskconnect.auth.dto.request.RegisterRequest;
 import vn.taskconnect.auth.dto.request.RequestNewEmailRequest;
 import vn.taskconnect.auth.dto.request.ResendVerificationRequest;
@@ -33,6 +34,7 @@ import vn.taskconnect.auth.dto.request.UpdatePhoneRequest;
 import vn.taskconnect.auth.dto.request.VerifyEmailChangeOtpRequest;
 import vn.taskconnect.auth.dto.request.VerifyEmailRequest;
 import vn.taskconnect.auth.dto.response.ForgotPasswordResponse;
+import vn.taskconnect.auth.dto.response.MobileTokenResponse;
 import vn.taskconnect.auth.dto.response.ResendVerificationResponse;
 import vn.taskconnect.auth.dto.response.TokenResponse;
 import vn.taskconnect.auth.service.AuthService;
@@ -58,12 +60,20 @@ public class AuthController {
      * bi "danh cap" cookie va bi coi la refresh-token-reuse, tu dong bi thu hoi toan bo
      * phien. Tach ten cookie theo app giai quyet dut diem, khong can subdomain rieng.
      * Header thieu hoac gia tri la la mac dinh ve "client".
+     *
+     * <p>App thu ba, {@code "mobile"} (task-connect-mobile, React Native/Expo): van duoc cap
+     * cookie {@code refresh_token_mobile} nhu tren (vo hai, RN fetch khong dung duoc), NHUNG
+     * con nhan them refreshToken ngay trong JSON body (xem {@link #toMobileAwareBody}) vi RN
+     * khong co cookie jar ben vung qua lan tat/mo app nhu browser - xem OQ-14,
+     * docs/OPEN-QUESTIONS.md. Day la ngoai le CO CHU DICH, pham vi gioi han dung app "mobile",
+     * khong anh huong "admin"/"client".
      */
     private static final String REFRESH_COOKIE_PREFIX = "refresh_token_";
     private static final String REFRESH_COOKIE_PATH = "/api/v1/auth";
     private static final String APP_HEADER = "X-App";
     private static final String DEFAULT_APP = "client";
-    private static final Set<String> KNOWN_APPS = Set.of("admin", "client");
+    private static final String MOBILE_APP = "mobile";
+    private static final Set<String> KNOWN_APPS = Set.of("admin", "client", MOBILE_APP);
 
     private final AuthService authService;
     private final JwtProperties jwtProperties;
@@ -81,11 +91,11 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ApiResponse<TokenResponse> login(@Valid @RequestBody LoginRequest request,
+    public ApiResponse<Object> login(@Valid @RequestBody LoginRequest request,
             @RequestHeader(name = APP_HEADER, required = false) String app, HttpServletResponse response) {
         TokenResponse tokens = authService.login(request);
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(app, tokens.refreshToken()).toString());
-        return ApiResponse.ok(tokens);
+        return ApiResponse.ok(toMobileAwareBody(app, tokens));
     }
 
     /**
@@ -95,11 +105,11 @@ public class AuthController {
      * /google/confirm-link de thuc su lien ket.
      */
     @PostMapping("/google")
-    public ApiResponse<TokenResponse> loginWithGoogle(@Valid @RequestBody GoogleLoginRequest request,
+    public ApiResponse<Object> loginWithGoogle(@Valid @RequestBody GoogleLoginRequest request,
             @RequestHeader(name = APP_HEADER, required = false) String app, HttpServletResponse response) {
         TokenResponse tokens = authService.loginWithGoogle(request);
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(app, tokens.refreshToken()).toString());
-        return ApiResponse.ok(tokens);
+        return ApiResponse.ok(toMobileAwareBody(app, tokens));
     }
 
     /**
@@ -107,36 +117,69 @@ public class AuthController {
      * dung dong y o man hoi lai (tra ve tu /google voi loi GOOGLE_LINK_CONFIRMATION_REQUIRED).
      */
     @PostMapping("/google/confirm-link")
-    public ApiResponse<TokenResponse> confirmGoogleLink(@Valid @RequestBody GoogleLoginRequest request,
+    public ApiResponse<Object> confirmGoogleLink(@Valid @RequestBody GoogleLoginRequest request,
             @RequestHeader(name = APP_HEADER, required = false) String app, HttpServletResponse response) {
         TokenResponse tokens = authService.confirmGoogleLink(request);
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(app, tokens.refreshToken()).toString());
-        return ApiResponse.ok(tokens);
+        return ApiResponse.ok(toMobileAwareBody(app, tokens));
     }
 
     @PostMapping("/refresh")
-    public ApiResponse<TokenResponse> refresh(
+    public ApiResponse<Object> refresh(
             @RequestHeader(name = APP_HEADER, required = false) String app,
+            @RequestBody(required = false) RefreshTokenRequest body,
             HttpServletRequest request, HttpServletResponse response) {
-        String refreshToken = readRefreshCookie(request, app);
+        String refreshToken = resolveRefreshToken(request, app, body);
         TokenResponse tokens = authService.refresh(refreshToken);
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(app, tokens.refreshToken()).toString());
-        return ApiResponse.ok(tokens);
+        return ApiResponse.ok(toMobileAwareBody(app, tokens));
     }
 
     @PostMapping("/logout")
     public ApiResponse<Void> logout(
             @RequestHeader(name = APP_HEADER, required = false) String app,
+            @RequestBody(required = false) RefreshTokenRequest body,
             HttpServletRequest request, HttpServletResponse response) {
-        String refreshToken = readRefreshCookie(request, app);
+        String refreshToken = resolveRefreshToken(request, app, body);
         authService.logout(refreshToken);
         response.addHeader(HttpHeaders.SET_COOKIE, clearRefreshCookie(app).toString());
         return ApiResponse.ok(null);
     }
 
-    /** Header X-App thieu hoac gia tri la ("khong phai admin/client") deu coi nhu "client". */
+    /** Header X-App thieu hoac gia tri la ("khong phai admin/client/mobile") deu coi nhu "client". */
     private String resolveApp(String app) {
         return (app != null && KNOWN_APPS.contains(app)) ? app : DEFAULT_APP;
+    }
+
+    /**
+     * Admin/client: tra nguyen TokenResponse (refreshToken van @JsonIgnore nhu truoc, khong
+     * doi gi). Mobile: anh xa sang MobileTokenResponse de lo refreshToken trong body - RN
+     * khong co cookie jar ben vung de dung cookie vua duoc set o tren, xem OQ-14. Tra Object
+     * (khong phai TokenResponse) de Jackson serialize dung theo RUNTIME type cua gia tri tra
+     * ve, khong phai theo kieu khai bao.
+     */
+    private Object toMobileAwareBody(String app, TokenResponse tokens) {
+        if (!MOBILE_APP.equals(resolveApp(app))) {
+            return tokens;
+        }
+        return new MobileTokenResponse(tokens.accessToken(), tokens.refreshToken(), tokens.tokenType(),
+                tokens.expiresInSeconds(), tokens.accountId(), tokens.status(), tokens.roles(),
+                tokens.needsPhoneVerification());
+    }
+
+    /**
+     * Uu tien cookie httpOnly (hanh vi cu, khong doi cho admin/client) - chi fallback sang
+     * body khi KHONG co cookie, truong hop cua mobile (goi /auth/refresh hoac /auth/logout
+     * bang token tu doc tu expo-secure-store, khong co cookie nao de gui kem). Voi admin/
+     * client hien tai (khong gui body nay) hai dong nay cho ket qua giong het
+     * readRefreshCookie(request, app) truoc day.
+     */
+    private String resolveRefreshToken(HttpServletRequest request, String app, RefreshTokenRequest body) {
+        String fromCookie = readRefreshCookie(request, app);
+        if (fromCookie != null) {
+            return fromCookie;
+        }
+        return body != null ? body.refreshToken() : null;
     }
 
     private String cookieName(String app) {

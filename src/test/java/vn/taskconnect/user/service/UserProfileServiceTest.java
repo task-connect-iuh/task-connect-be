@@ -223,7 +223,8 @@ class UserProfileServiceTest {
     @Test
     void should_returnEmptyOptional_when_facadeFindsNoProfile() {
         UserFacadeImpl facade = new UserFacadeImpl(repository, mock(ServiceCategoryRepository.class),
-                mock(TaskerSkillProfileRepository.class), Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+                mock(TaskerSkillProfileRepository.class), availabilityRepository,
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
         when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
 
         assertThat(facade.findProfile(ACCOUNT_ID)).isEmpty();

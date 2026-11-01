@@ -12,9 +12,18 @@ import vn.taskconnect.notification.api.NotificationFacade;
 import vn.taskconnect.notification.api.NotificationType;
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
+import vn.taskconnect.notification.api.dto.BookingTaskerArrivedNotice;
+import vn.taskconnect.notification.api.dto.BookingTaskerStartedMovingNotice;
 import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
+import vn.taskconnect.notification.api.dto.CertificationApprovedNotice;
+import vn.taskconnect.notification.api.dto.CertificationRejectedNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostApprovedNotice;
+import vn.taskconnect.notification.api.dto.ExtraCostRejectedNotice;
+import vn.taskconnect.notification.api.dto.ExtraCostSubmittedNotice;
+import vn.taskconnect.notification.api.dto.KycApprovedNotice;
+import vn.taskconnect.notification.api.dto.KycRejectedNotice;
+import vn.taskconnect.notification.api.dto.PasswordChangedNotice;
 import vn.taskconnect.notification.api.dto.PaymentReleasedNotice;
 import vn.taskconnect.notification.api.dto.PriceProposalAcceptedNotice;
 import vn.taskconnect.notification.api.dto.PriceProposalCreatedNotice;
@@ -35,7 +44,10 @@ import vn.taskconnect.notification.api.dto.TaskClosedNotice;
 import vn.taskconnect.notification.api.dto.TaskRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
+import vn.taskconnect.notification.api.dto.TaskerInviteAcceptedNotice;
+import vn.taskconnect.notification.api.dto.TaskerInviteDeclinedNotice;
 import vn.taskconnect.notification.api.dto.TaskerInviteNotice;
+import vn.taskconnect.notification.api.dto.TaskerInviteReceivedNotice;
 import vn.taskconnect.notification.entity.NotificationItem;
 import vn.taskconnect.notification.infrastructure.EmailDeliveryException;
 import vn.taskconnect.notification.infrastructure.EmailOtpTemplate;
@@ -175,6 +187,21 @@ class NotificationFacadeImpl implements NotificationFacade {
         record(notice.posterId(), NotificationType.BOOKING_REPORTED_COMPLETED,
                 "\"" + notice.taskTitle() + "\" đang chờ bạn nghiệm thu",
                 "Tasker đã báo hoàn thành công việc.", notice.taskId(), notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyBookingTaskerStartedMoving(BookingTaskerStartedMovingNotice notice) {
+        record(notice.posterId(), NotificationType.BOOKING_TASKER_MOVING,
+                "Tasker đang di chuyển đến \"" + notice.taskTitle() + "\"",
+                "Bạn có thể theo dõi vị trí của Tasker theo thời gian thực.", notice.taskId(),
+                notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyBookingTaskerArrived(BookingTaskerArrivedNotice notice) {
+        record(notice.posterId(), NotificationType.BOOKING_TASKER_ARRIVED,
+                "Tasker đã đến nơi làm việc \"" + notice.taskTitle() + "\"",
+                "Tasker vừa báo đã đến nơi.", notice.taskId(), notice.applicationId(), false);
     }
 
     @Override
@@ -331,6 +358,100 @@ class NotificationFacadeImpl implements NotificationFacade {
                 notice.rejecterName() + " đã từ chối đề xuất đổi giờ",
                 "Xem lại trong khung chat của \"" + notice.taskTitle() + "\".", notice.taskId(),
                 notice.applicationId(), notice.chatMessageId(), false, alreadyRead);
+    }
+
+    @Override
+    public void notifyKycApproved(KycApprovedNotice notice) {
+        record(notice.accountId(), NotificationType.KYC_APPROVED, "Hồ sơ xác thực danh tính đã được duyệt",
+                "Tài khoản của bạn đã xác thực danh tính thành công.", null, null, false);
+    }
+
+    @Override
+    public void notifyKycRejected(KycRejectedNotice notice) {
+        record(notice.accountId(), NotificationType.KYC_REJECTED, "Hồ sơ xác thực danh tính bị từ chối",
+                "Lý do: " + truncateReason(notice.rejectionReason()) + " Bạn có thể nộp lại hồ sơ.", null, null,
+                false);
+    }
+
+    @Override
+    public void notifyCertificationApproved(CertificationApprovedNotice notice) {
+        record(notice.accountId(), NotificationType.CERTIFICATION_APPROVED,
+                "Chứng chỉ cho \"" + notice.categoryName() + "\" đã được duyệt",
+                "Hồ sơ năng lực của bạn cho nhóm dịch vụ này đã được xác minh.", null, null, false);
+    }
+
+    @Override
+    public void notifyCertificationRejected(CertificationRejectedNotice notice) {
+        record(notice.accountId(), NotificationType.CERTIFICATION_REJECTED,
+                "Chứng chỉ cho \"" + notice.categoryName() + "\" bị từ chối",
+                "Lý do: " + truncateReason(notice.rejectionReason()) + " Bạn có thể nộp lại chứng chỉ.", null, null,
+                false);
+    }
+
+    @Override
+    public void notifyTaskerInviteReceived(TaskerInviteReceivedNotice notice) {
+        record(notice.taskerId(), NotificationType.TASKER_INVITE_RECEIVED,
+                "Bạn được mời làm \"" + notice.taskTitle() + "\"",
+                "Xem chi tiết công việc và phản hồi lời mời.", notice.taskId(), null, false);
+    }
+
+    @Override
+    public void notifyTaskerInviteAccepted(TaskerInviteAcceptedNotice notice) {
+        record(notice.posterId(), NotificationType.TASKER_INVITE_ACCEPTED,
+                notice.taskerName() + " đã nhận lời mời làm \"" + notice.taskTitle() + "\"",
+                "Công việc đã được giao. Xem lịch hẹn và trao đổi với Tasker.", notice.taskId(),
+                notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyTaskerInviteDeclined(TaskerInviteDeclinedNotice notice) {
+        record(notice.posterId(), NotificationType.TASKER_INVITE_DECLINED,
+                notice.taskerName() + " đã từ chối lời mời làm \"" + notice.taskTitle() + "\"",
+                "Bạn có thể mời Tasker khác cho công việc này.", notice.taskId(), null, false);
+    }
+
+    @Override
+    public void notifyExtraCostSubmitted(ExtraCostSubmittedNotice notice) {
+        boolean alreadyRead = chatFacade.isViewingChannel(notice.posterId(), notice.applicationId());
+        // Khong co chatMessageId nen goi thang overload 9-param (xem canh bao o notifyTaskTimeReconfirmed()).
+        record(notice.posterId(), NotificationType.EXTRA_COST_SUBMITTED,
+                notice.taskerName() + " gửi chi phí phát sinh cho \"" + notice.taskTitle() + "\"",
+                formatVnd(notice.amount()) + " đang chờ bạn duyệt.", notice.taskId(), notice.applicationId(), null,
+                false, alreadyRead);
+    }
+
+    @Override
+    public void notifyExtraCostRejected(ExtraCostRejectedNotice notice) {
+        boolean alreadyRead = chatFacade.isViewingChannel(notice.taskerId(), notice.applicationId());
+        record(notice.taskerId(), NotificationType.EXTRA_COST_REJECTED,
+                notice.posterName() + " đã từ chối chi phí phát sinh của bạn",
+                formatVnd(notice.amount()) + " cho \"" + notice.taskTitle() + "\" không được chấp nhận.",
+                notice.taskId(), notice.applicationId(), null, false, alreadyRead);
+    }
+
+    @Override
+    public void sendPasswordChangedNotice(PasswordChangedNotice notice) {
+        try {
+            emailSender.send(notice.recipientEmail(), template.passwordChangedSubject(),
+                    template.passwordChangedBody());
+        } catch (EmailDeliveryException | MailException ex) {
+            log.error("Gui canh bao doi mat khau that bai cho account {}: {}",
+                    notice.accountId(), ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * Cat ly do tu choi do Admin nhap xuong toi da 300 ky tu truoc khi nhet vao body thong bao
+     * (cot body gioi han 500 ky tu, con chua phan dau/cuoi cau co dinh) - tranh loi ghi DB khi Admin
+     * viet ly do dai. Ly do trong thi dung cau chung chung thay vi de hong cau.
+     */
+    private static String truncateReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return "không có ghi chú.";
+        }
+        String trimmed = reason.strip();
+        String clipped = trimmed.length() > 300 ? trimmed.substring(0, 297) + "..." : trimmed;
+        return clipped.endsWith(".") ? clipped : clipped + ".";
     }
 
     /** Qua tai khong co chatMessageId - dung cho 11/14 loai khong gan voi 1 tin nhan chat cu the nao. */

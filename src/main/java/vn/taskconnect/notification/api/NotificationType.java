@@ -75,5 +75,38 @@ public enum NotificationType {
     RESCHEDULE_PROPOSAL_ACCEPTED,
 
     /** De xuat doi lich vua bi ben kia Tu choi (ChatService.rejectRescheduleProposal()) - bao cho chinh nguoi da gui de xuat. */
-    RESCHEDULE_PROPOSAL_REJECTED
+    RESCHEDULE_PROPOSAL_REJECTED,
+
+    /** Tasker vua bam "Bat dau di chuyen" (BookingFacadeImpl.startMoving()) - bao cho Poster, vi tri Tasker xem duoc live (2026-10-28). */
+    BOOKING_TASKER_MOVING,
+
+    /** Tasker vua bam "Toi da den noi" (BookingFacadeImpl.markArrived()) - bao cho Poster (2026-10-28). */
+    BOOKING_TASKER_ARRIVED,
+
+    /** Admin vua duyet ho so KYC (KycVerificationService.approve()) - bao cho Tasker nop ho so (2026-10-28). */
+    KYC_APPROVED,
+
+    /** Admin vua tu choi ho so KYC (KycVerificationService.reject()) - bao cho Tasker nop ho so, kem ly do (2026-10-28). */
+    KYC_REJECTED,
+
+    /** Admin vua duyet chung chi, ho so ky nang cua category do chuyen VERIFIED (TaskerSkillService.approve()) - bao cho Tasker (2026-10-28). */
+    CERTIFICATION_APPROVED,
+
+    /** Admin vua tu choi chung chi (TaskerSkillService.reject()) - bao cho Tasker, kem ly do (2026-10-28). */
+    CERTIFICATION_REJECTED,
+
+    /** Poster vua moi truc tiep Tasker lam mot cong viec (TaskerInviteService.create(), UC09) - bao cho Tasker trong app, bo sung cho email da co (2026-10-28). */
+    TASKER_INVITE_RECEIVED,
+
+    /** Tasker vua chap nhan loi moi truc tiep (TaskerInviteService.accept()) - task da ASSIGNED, booking da tao - bao cho Poster da moi (2026-10-28). */
+    TASKER_INVITE_ACCEPTED,
+
+    /** Tasker vua tu choi loi moi truc tiep (TaskerInviteService.decline()) - bao cho Poster da moi (2026-10-28). */
+    TASKER_INVITE_DECLINED,
+
+    /** Tasker vua gui mot batch "Chi phi phat sinh" cho Poster duyet (TaskExtraCostService.submit()) - bao cho Poster (2026-10-28). */
+    EXTRA_COST_SUBMITTED,
+
+    /** Poster vua tu choi mot batch "Chi phi phat sinh" (TaskExtraCostService.reject()) - bao cho Tasker da gui batch do (2026-10-28). */
+    EXTRA_COST_REJECTED
 }

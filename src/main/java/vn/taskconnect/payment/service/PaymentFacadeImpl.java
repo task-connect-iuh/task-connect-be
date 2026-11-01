@@ -79,13 +79,13 @@ class PaymentFacadeImpl implements PaymentFacade {
     public EscrowHoldSummary topUpToTarget(UUID bookingId, long targetHeldAmount) {
         PaymentEscrowHold hold = escrowHoldRepository.findByBookingId(bookingId)
                 .orElseThrow(() -> new IllegalStateException(
-                        "Booking " + bookingId + " chưa từng được giữ tiền lần đầu, không thể nạp thêm."));
+                        "Booking " + bookingId + " chưa từng được giữ tiền lần đầu, không thể thanh toán thêm."));
         long delta = targetHeldAmount - hold.getHeldAmount();
         if (delta <= 0) {
             return toSummary(hold);
         }
         PaymentWallet wallet = findOrCreateWallet(hold.getPosterId());
-        depositSimulated(wallet, delta, bookingId, "Nạp thêm giả lập cho chi phí phát sinh đã được duyệt.");
+        depositSimulated(wallet, delta, bookingId, "Thanh toán thêm giả lập cho chi phí phát sinh đã được duyệt.");
         moveToTopUpHold(wallet, delta, bookingId);
         hold.increaseHeldAmount(delta, clock.instant());
         return toSummary(hold);

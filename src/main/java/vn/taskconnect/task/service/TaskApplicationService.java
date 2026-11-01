@@ -25,6 +25,7 @@ import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.chat.api.ChatMessageType;
 import vn.taskconnect.chat.api.ChatSystemMessages;
+import vn.taskconnect.chat.api.PendingRescheduleProposal;
 import vn.taskconnect.chat.api.ProposalStatus;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
@@ -558,6 +559,14 @@ public class TaskApplicationService {
         // chua khai bao toa do, luc do distanceKm tra ve null cho moi dong (xem Javadoc
         // MyApplicationResponse.distanceKm).
         Optional<TaskerLocationSummary> ownLocation = userFacade.findOwnLocation(taskerId);
+        // De xuat doi lich dang cho (2026-10-27) - 1 lan cho ca danh sach, chi don cua task ASSIGNED
+        // (chi luc do moi doi lich duoc, xem Javadoc MyApplicationResponse.pendingRescheduleProposedTime).
+        Map<UUID, PendingRescheduleProposal> pendingRescheduleByApplicationId = chatFacade.findPendingRescheduleProposals(
+                applications.stream()
+                        .filter(app -> taskById.containsKey(app.getTaskId())
+                                && taskById.get(app.getTaskId()).getStatus() == TaskStatus.ASSIGNED)
+                        .map(TaskApplication::getId)
+                        .collect(Collectors.toSet()));
         return applications.stream()
                 .filter(app -> taskById.containsKey(app.getTaskId()))
                 .map(app -> {
@@ -573,6 +582,10 @@ public class TaskApplicationService {
                     Double distanceKm = ownLocation
                             .map(loc -> GeoUtils.distanceKm(loc.lat(), loc.lng(), task.getLat(), task.getLng()))
                             .orElse(null);
+                    PendingRescheduleProposal reschedule = booking.isPresent()
+                            ? pendingRescheduleByApplicationId.get(app.getId()) : null;
+                    Instant rescheduleFromPoster = reschedule != null && !taskerId.equals(reschedule.proposerAccountId())
+                            ? reschedule.proposedTime() : null;
                     return new MyApplicationResponse(app.getId(), app.getStatus(), app.getInitiatedBy(),
                             app.getExpiresAt(), app.getProposedArrivalText(),
                             app.getMessage(), app.getCreatedAt(), app.getRespondedAt(), task.getId(), task.getTitle(),
@@ -585,7 +598,9 @@ public class TaskApplicationService {
                             booking.isPresent(), booking.map(BookingSummary::status).orElse(null),
                             timeChange.previousScheduledAt(), price.pendingAmount(), price.pendingProposalProposedBy(),
                             timeChange.occurredAt(), price.pendingAt(), task.getRejectionReason(),
-                            task.getCancelReason(), task.getReviewedAt(), distanceKm);
+                            task.getCancelReason(), task.getReviewedAt(), distanceKm, rescheduleFromPoster,
+                            booking.map(BookingSummary::heldAt).orElse(null),
+                            booking.map(BookingSummary::releasedAt).orElse(null));
                 })
                 .toList();
     }
@@ -750,13 +765,14 @@ public class TaskApplicationService {
         return summary;
     }
 
-    /** Tasker bam "Bat dau lam" (2026-10-07) - cung nguyen tac voi startBookingMoving(). */
+    /**
+     * Chuyen booking ARRIVED -> WORKING (2026-10-07). Client tu goi ngay sau "Toi da den noi" vi khong con nut
+     * "Bat dau lam" rieng, nen KHONG gui SYSTEM message: "da den noi" tren chat da mang nghia bat dau lam
+     * (yeu cau nguoi dung 2026-10-31, tranh 2 dong lien tiep cho cung 1 lan bam).
+     */
     @Transactional
     public BookingSummary startBookingWorking(UUID applicationId, UUID actingTaskerId) {
-        BookingSummary summary = bookingFacade.startWorking(applicationId, actingTaskerId);
-        chatFacade.postSystemMessageIfOpen(applicationId,
-                ChatSystemMessages.taskerStartedWorking(resolveDisplayName(actingTaskerId)));
-        return summary;
+        return bookingFacade.startWorking(applicationId, actingTaskerId);
     }
 
     /**

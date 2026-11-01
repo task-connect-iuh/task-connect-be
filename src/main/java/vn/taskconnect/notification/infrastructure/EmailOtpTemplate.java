@@ -72,6 +72,17 @@ public class EmailOtpTemplate {
                 + "TaskConnect";
     }
 
+    public String passwordChangedSubject() {
+        return "Mật khẩu tài khoản TaskConnect của bạn đã được thay đổi";
+    }
+
+    public String passwordChangedBody() {
+        return "Mật khẩu tài khoản TaskConnect của bạn vừa được thay đổi, các thiết bị đang đăng nhập "
+                + "đã bị đăng xuất.\n\n"
+                + "Nếu không phải bạn thực hiện thay đổi này, hãy đặt lại mật khẩu ngay và liên hệ hỗ trợ.\n\n"
+                + "TaskConnect";
+    }
+
     public String emailChangedWelcomeSubject() {
         return "Đổi email thành công";
     }

@@ -2,9 +2,18 @@ package vn.taskconnect.notification.api;
 
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
+import vn.taskconnect.notification.api.dto.BookingTaskerArrivedNotice;
+import vn.taskconnect.notification.api.dto.BookingTaskerStartedMovingNotice;
 import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
+import vn.taskconnect.notification.api.dto.CertificationApprovedNotice;
+import vn.taskconnect.notification.api.dto.CertificationRejectedNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostApprovedNotice;
+import vn.taskconnect.notification.api.dto.ExtraCostRejectedNotice;
+import vn.taskconnect.notification.api.dto.ExtraCostSubmittedNotice;
+import vn.taskconnect.notification.api.dto.KycApprovedNotice;
+import vn.taskconnect.notification.api.dto.KycRejectedNotice;
+import vn.taskconnect.notification.api.dto.PasswordChangedNotice;
 import vn.taskconnect.notification.api.dto.PaymentReleasedNotice;
 import vn.taskconnect.notification.api.dto.PriceProposalAcceptedNotice;
 import vn.taskconnect.notification.api.dto.PriceProposalCreatedNotice;
@@ -25,7 +34,10 @@ import vn.taskconnect.notification.api.dto.TaskClosedNotice;
 import vn.taskconnect.notification.api.dto.TaskRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
+import vn.taskconnect.notification.api.dto.TaskerInviteAcceptedNotice;
+import vn.taskconnect.notification.api.dto.TaskerInviteDeclinedNotice;
 import vn.taskconnect.notification.api.dto.TaskerInviteNotice;
+import vn.taskconnect.notification.api.dto.TaskerInviteReceivedNotice;
 
 /**
  * Be mat cong khai duy nhat cua module Notification. Module khac chi duoc goi qua day,
@@ -94,6 +106,12 @@ public interface NotificationFacade {
     /** Ghi 1 thong bao "chua nghiem thu" cho Poster khi Tasker vua bao da xong (chung 1 su kien voi "chua nghiem thu", quyet dinh nguoi dung). */
     void notifyBookingReportedCompleted(BookingReportedCompletedNotice notice);
 
+    /** Ghi 1 thong bao "Tasker dang di chuyen" cho Poster khi Tasker vua bam "Bat dau di chuyen". */
+    void notifyBookingTaskerStartedMoving(BookingTaskerStartedMovingNotice notice);
+
+    /** Ghi 1 thong bao "Tasker da den noi" cho Poster khi Tasker vua bam "Toi da den noi". */
+    void notifyBookingTaskerArrived(BookingTaskerArrivedNotice notice);
+
     /** Ghi 1 thong bao "da nghiem thu" cho Tasker khi Poster vua xac nhan hoan tat. */
     void notifyBookingCompleted(BookingCompletedNotice notice);
 
@@ -150,4 +168,37 @@ public interface NotificationFacade {
 
     /** Ghi 1 thong bao "de xuat doi lich bi tu choi" cho chinh nguoi da gui de xuat. */
     void notifyRescheduleProposalRejected(RescheduleProposalRejectedNotice notice);
+
+    /** Ghi 1 thong bao "ho so KYC da duoc duyet" cho Tasker da nop ho so (2026-10-28). */
+    void notifyKycApproved(KycApprovedNotice notice);
+
+    /** Ghi 1 thong bao "ho so KYC bi tu choi" kem ly do cho Tasker da nop ho so (2026-10-28). */
+    void notifyKycRejected(KycRejectedNotice notice);
+
+    /** Ghi 1 thong bao "chung chi da duoc duyet" cho Tasker da nop chung chi (2026-10-28). */
+    void notifyCertificationApproved(CertificationApprovedNotice notice);
+
+    /** Ghi 1 thong bao "chung chi bi tu choi" kem ly do cho Tasker da nop chung chi (2026-10-28). */
+    void notifyCertificationRejected(CertificationRejectedNotice notice);
+
+    /** Ghi 1 thong bao trong app "ban duoc moi lam viec" cho Tasker - bo sung cho email cua notifyTaskerInvited() (2026-10-28). */
+    void notifyTaskerInviteReceived(TaskerInviteReceivedNotice notice);
+
+    /** Ghi 1 thong bao "Tasker da chap nhan loi moi" cho Poster da moi (2026-10-28). */
+    void notifyTaskerInviteAccepted(TaskerInviteAcceptedNotice notice);
+
+    /** Ghi 1 thong bao "Tasker da tu choi loi moi" cho Poster da moi (2026-10-28). */
+    void notifyTaskerInviteDeclined(TaskerInviteDeclinedNotice notice);
+
+    /** Ghi 1 thong bao "Tasker gui chi phi phat sinh can duyet" cho Poster chu task (2026-10-28). */
+    void notifyExtraCostSubmitted(ExtraCostSubmittedNotice notice);
+
+    /** Ghi 1 thong bao "Poster tu choi chi phi phat sinh" cho Tasker da gui batch do (2026-10-28). */
+    void notifyExtraCostRejected(ExtraCostRejectedNotice notice);
+
+    /**
+     * Gui email canh bao "mat khau vua duoc doi" toi chinh chu tai khoan (2026-10-28). Cung cam ket
+     * khong nem exception nhu sendEmailChangedNotices - loi gui mail chi duoc log.
+     */
+    void sendPasswordChangedNotice(PasswordChangedNotice notice);
 }

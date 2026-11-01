@@ -28,6 +28,7 @@ import vn.taskconnect.chat.api.ChannelStatus;
 import vn.taskconnect.chat.api.ChatMessageType;
 import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.chat.api.InboxTab;
+import vn.taskconnect.chat.api.PendingRescheduleProposal;
 import vn.taskconnect.chat.api.ProposalStatus;
 import vn.taskconnect.chat.api.event.PriceProposalAcceptedEvent;
 import vn.taskconnect.chat.api.event.PriceProposalCreatedEvent;
@@ -214,6 +215,7 @@ public class ChatService {
     public ChatMessageResponse recallMessage(UUID applicationId, UUID messageId, UUID actingAccountId) {
         TaskApplicationParties parties = requireParties(applicationId);
         requireParty(parties, actingAccountId);
+        requireChannelNotClosed(applicationId);
         ChatMessage message = requireMessageInChannel(applicationId, messageId);
         if (!RECALLABLE_MESSAGE_TYPES.contains(message.getMessageType())) {
             throw new BusinessException(ErrorCode.MESSAGE_NOT_RECALLABLE);
@@ -244,6 +246,7 @@ public class ChatService {
     public ChatMessageResponse reactToMessage(UUID applicationId, UUID messageId, UUID actingAccountId, String emoji) {
         TaskApplicationParties parties = requireParties(applicationId);
         requireParty(parties, actingAccountId);
+        requireChannelNotClosed(applicationId);
         ChatMessage message = requireMessageInChannel(applicationId, messageId);
         if (message.isRecalled()) {
             throw new BusinessException(ErrorCode.MESSAGE_RECALLED);
@@ -272,6 +275,7 @@ public class ChatService {
     public ChatMessageResponse pinMessage(UUID applicationId, UUID messageId, UUID actingAccountId) {
         TaskApplicationParties parties = requireParties(applicationId);
         requireParty(parties, actingAccountId);
+        requireChannelNotClosed(applicationId);
         ChatMessage message = requireMessageInChannel(applicationId, messageId);
         if (message.isRecalled()) {
             throw new BusinessException(ErrorCode.MESSAGE_RECALLED);
@@ -297,6 +301,7 @@ public class ChatService {
     public ChatMessageResponse unpinMessage(UUID applicationId, UUID messageId, UUID actingAccountId) {
         TaskApplicationParties parties = requireParties(applicationId);
         requireParty(parties, actingAccountId);
+        requireChannelNotClosed(applicationId);
         ChatMessage message = requireMessageInChannel(applicationId, messageId);
         pinnedMessageRepository.deleteByChannelIdAndMessageId(message.getChannelId(), messageId);
         ChatMessageResponse response = toResponse(message, parties);
@@ -492,6 +497,29 @@ public class ChatService {
                 .map(channel -> messageRepository.existsByChannelIdAndMessageTypeAndProposalStatus(channel.getId(),
                         type, ProposalStatus.PROPOSED))
                 .orElse(false);
+    }
+
+    /**
+     * De xuat doi lich dang PROPOSED cua nhieu application cung luc (xem Javadoc
+     * ChatFacade.findPendingRescheduleProposals) - chi tinh kenh dang OPEN, 1 query kenh + 1 query
+     * tin nhan cho ca tap.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, PendingRescheduleProposal> findPendingRescheduleProposals(Set<UUID> applicationIds) {
+        if (applicationIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, UUID> applicationIdByChannelId = channelRepository.findByApplicationIdIn(applicationIds).stream()
+                .filter(channel -> channel.getStatus() == ChannelStatus.OPEN)
+                .collect(Collectors.toMap(ChatChannel::getId, ChatChannel::getApplicationId));
+        if (applicationIdByChannelId.isEmpty()) {
+            return Map.of();
+        }
+        return messageRepository.findByChannelIdInAndMessageTypeAndProposalStatus(applicationIdByChannelId.keySet(),
+                ChatMessageType.RESCHEDULE_PROPOSAL, ProposalStatus.PROPOSED).stream()
+                .collect(Collectors.toMap(message -> applicationIdByChannelId.get(message.getChannelId()),
+                        message -> new PendingRescheduleProposal(message.getSenderAccountId(), message.getProposedTime()),
+                        (first, second) -> first));
     }
 
     /**
@@ -741,10 +769,22 @@ public class ChatService {
         return channel;
     }
 
+    /** 409 CHANNEL_CLOSED neu kenh cua application da dong - hoi thoai da dong chi xem, khong thao tac them (react/ghim/thu hoi). */
+    private void requireChannelNotClosed(UUID applicationId) {
+        channelRepository.findByApplicationId(applicationId).ifPresent(channel -> {
+            if (channel.getStatus() == ChannelStatus.CLOSED) {
+                throw new BusinessException(ErrorCode.CHANNEL_CLOSED);
+            }
+        });
+    }
+
     /** Lay dung 1 message PRICE_PROPOSAL/RESCHEDULE_PROPOSAL dang PROPOSED thuoc dung kenh cua application - 404/409 neu khong khop. */
     private ChatMessage requirePendingProposal(UUID applicationId, UUID messageId, ChatMessageType expectedType) {
         ChatChannel channel = channelRepository.findByApplicationId(applicationId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (channel.getStatus() == ChannelStatus.CLOSED) {
+            throw new BusinessException(ErrorCode.CHANNEL_CLOSED);
+        }
         ChatMessage message = messageRepository.findById(messageId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (!message.getChannelId().equals(channel.getId()) || message.getMessageType() != expectedType) {
@@ -1123,6 +1163,11 @@ public class ChatService {
      * accountId gui deu tinh la chua doc (dac ta muc 10, them 2026-10-04).
      */
     private long countUnread(ChatChannel channel, UUID accountId) {
+        // Kenh CLOSED chi de xem lai - khong tinh chua doc (yeu cau nguoi dung 2026-10-28), tranh badge
+        // ket vinh vien vi nguoi dung khong con ly do mo hoi thoai da dong.
+        if (channel.getStatus() == ChannelStatus.CLOSED) {
+            return 0;
+        }
         Instant after = readStateRepository.findByChannelIdAndAccountId(channel.getId(), accountId)
                 .map(ChatChannelReadState::getLastReadAt)
                 .orElse(Instant.EPOCH);

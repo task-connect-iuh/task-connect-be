@@ -72,6 +72,10 @@ public class Booking {
     @Column(name = "location_updated_at")
     private Instant locationUpdatedAt;
 
+    // Thoi diem Poster xac nhan hoan tat = thoi diem giai ngan that (cung transaction, xem V74); null khi chua COMPLETED.
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -183,7 +187,13 @@ public class Booking {
             throw new IllegalStateException("Booking " + id + " khong o trang thai AWAITING_CONFIRMATION.");
         }
         this.status = BookingStatus.COMPLETED;
+        this.completedAt = now;
         this.updatedAt = now;
+    }
+
+    /** Thoi diem xac nhan hoan tat/giai ngan, null neu booking chua COMPLETED. */
+    public Instant getCompletedAt() {
+        return completedAt;
     }
 
     /** Id noi bo cua booking nay. */

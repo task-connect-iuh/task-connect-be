@@ -12,7 +12,9 @@ import vn.taskconnect.booking.api.PaymentMethod;
  * FULL_ESCROW, xem Javadoc PaymentMethod). platformFee/taskerNetAmount them 2026-10-07 - CHI
  * khac null tren ket qua tra ve cua confirmCompletion() (giai ngan vua thanh cong ngay luc do),
  * moi method khac (startMoving/reportCompleted/...) luon tra null cho 2 truong nay vi khong co
- * gi de tinh.
+ * gi de tinh. heldAt/releasedAt them 2026-10-28 (khoi "Thong ke" o Tong quan can NGAY CU THE): heldAt =
+ * luc tam giu tien (booking tao cung transaction voi PaymentFacade.holdInitial), releasedAt = luc
+ * giai ngan that (Booking.completedAt, null khi chua COMPLETED).
  */
 public record BookingSummary(
         UUID id,
@@ -25,6 +27,8 @@ public record BookingSummary(
         BookingStatus status,
         Instant scheduledAt,
         Long platformFee,
-        Long taskerNetAmount
+        Long taskerNetAmount,
+        Instant heldAt,
+        Instant releasedAt
 ) {
 }

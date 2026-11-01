@@ -17,6 +17,8 @@ import vn.taskconnect.booking.api.dto.BookingEscrowSummary;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.booking.api.event.BookingCompletedEvent;
 import vn.taskconnect.booking.api.event.BookingReportedCompletedEvent;
+import vn.taskconnect.booking.api.event.BookingTaskerArrivedEvent;
+import vn.taskconnect.booking.api.event.BookingTaskerStartedMovingEvent;
 import vn.taskconnect.booking.api.event.TaskClosedEvent;
 import vn.taskconnect.booking.entity.Booking;
 import vn.taskconnect.booking.infrastructure.BookingRealtimePublisher;
@@ -203,6 +205,9 @@ class BookingFacadeImpl implements BookingFacade {
         Instant now = clock.instant();
         booking.startMoving(now);
         realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        // Bao Poster biet qua chuong thong bao (2026-10-28) - tin SYSTEM trong chat khong con tinh chua doc.
+        eventPublisher.publishEvent(
+                new BookingTaskerStartedMovingEvent(applicationId, booking.getTaskId(), booking.getPosterId()));
         return toSummary(booking);
     }
 
@@ -220,6 +225,9 @@ class BookingFacadeImpl implements BookingFacade {
         Instant now = clock.instant();
         booking.markArrived(now);
         realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        // Bao Poster biet qua chuong thong bao (2026-10-28) - tin SYSTEM trong chat khong con tinh chua doc.
+        eventPublisher.publishEvent(
+                new BookingTaskerArrivedEvent(applicationId, booking.getTaskId(), booking.getPosterId()));
         return toSummary(booking);
     }
 
@@ -354,6 +362,6 @@ class BookingFacadeImpl implements BookingFacade {
         return new BookingSummary(booking.getId(), booking.getApplicationId(), booking.getTaskId(),
                 booking.getPosterId(), booking.getTaskerId(), booking.getFeeBaseAmount(),
                 booking.getPaymentMethod(), booking.getStatus(), booking.getScheduledAt(), platformFee,
-                taskerNetAmount);
+                taskerNetAmount, booking.getCreatedAt(), booking.getCompletedAt());
     }
 }

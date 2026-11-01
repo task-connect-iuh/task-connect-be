@@ -29,6 +29,7 @@ import vn.taskconnect.auth.api.event.EmailChangeNewOtpRequestedEvent;
 import vn.taskconnect.auth.api.event.EmailChangeOldOtpRequestedEvent;
 import vn.taskconnect.auth.api.event.EmailChangedEvent;
 import vn.taskconnect.auth.api.event.EmailVerificationRequestedEvent;
+import vn.taskconnect.auth.api.event.PasswordChangedEvent;
 import vn.taskconnect.auth.api.event.PasswordResetRequestedEvent;
 import vn.taskconnect.auth.dto.request.ChangePasswordRequest;
 import vn.taskconnect.auth.dto.request.CheckPhoneRequest;
@@ -595,6 +596,8 @@ public class AuthService {
 
         refreshTokenRepository.findByAccountIdAndRevokedAtIsNull(account.getId())
                 .forEach(refreshToken -> refreshToken.revoke(now));
+        // Gui email canh bao "mat khau vua duoc doi" (2026-10-28) - phong truong hop khong phai chinh chu thuc hien.
+        eventPublisher.publishEvent(new PasswordChangedEvent(account.getId(), account.getEmail()));
     }
 
     /**
@@ -624,6 +627,8 @@ public class AuthService {
 
         refreshTokenRepository.findByAccountIdAndRevokedAtIsNull(accountId)
                 .forEach(refreshToken -> refreshToken.revoke(now));
+        // Gui email canh bao "mat khau vua duoc doi" (2026-10-28) - phong truong hop phien dang nhap bi chiem doat.
+        eventPublisher.publishEvent(new PasswordChangedEvent(accountId, account.getEmail()));
     }
 
     /**
