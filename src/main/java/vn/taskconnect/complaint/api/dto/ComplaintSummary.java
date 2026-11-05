@@ -1,0 +1,30 @@
+package vn.taskconnect.complaint.api.dto;
+
+import java.time.Instant;
+import java.util.UUID;
+import vn.taskconnect.complaint.api.ComplaintOutcome;
+import vn.taskconnect.complaint.api.ComplaintReason;
+import vn.taskconnect.complaint.api.ComplaintStatus;
+import vn.taskconnect.complaint.api.VerdictType;
+
+/** Thong tin 1 khieu nai, tra cho module khac qua ComplaintFacade - xem Javadoc complaint.entity.Complaint. */
+public record ComplaintSummary(
+        UUID id,
+        UUID bookingId,
+        UUID posterId,
+        UUID taskerId,
+        ComplaintReason reason,
+        String description,
+        ComplaintOutcome requestedOutcome,
+        Long requestedAmount,
+        UUID refundBankAccountId,
+        ComplaintStatus status,
+        VerdictType verdictType,
+        Long verdictRefundAmount,
+        String verdictReason,
+        Integer verdictSanctionDays,
+        Instant negotiationExpiresAt,
+        Instant createdAt,
+        Instant updatedAt
+) {
+}

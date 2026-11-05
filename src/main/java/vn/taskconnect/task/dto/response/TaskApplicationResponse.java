@@ -33,6 +33,12 @@ import vn.taskconnect.task.api.TaskApplicationStatus;
  * them (bao cao nguoi dung - FE tung tu uoc luong han chot tu respondedAt, nhung UC11 "Chon
  * nguoi nay" khong doi respondedAt nen dem nguoc khong bao gio hien) - han chot that cua escrow
  * hold khi bookingStatus = PENDING_ESCROW, null moi truong hop khac (xem BookingSummary.escrowExpiresAt).
+ * bookingId them (module Khieu nai, Poster can bookingId de goi ComplaintFacade.fileComplaint() -
+ * truoc gio chi co hasBooking/bookingStatus, khong co id that) - cung lay tu Optional<BookingSummary>
+ * da duoc resolve san trong toApplicationResponse(), null khi hasBooking=false. bookingCompletedAt
+ * them cung luc - moc Poster "Xac nhan hoan tat" (BookingSummary.completedAt), de FE tinh dem
+ * nguoc 72h cua so mo khieu nai (TaskDetailPage.tsx) ma khong phai doan tu task.updatedAt (truong
+ * do bi ghi de boi cac thay doi khac sau COMPLETED).
  */
 public record TaskApplicationResponse(
         UUID id,
@@ -52,6 +58,8 @@ public record TaskApplicationResponse(
         boolean hasBooking,
         BookingStatus bookingStatus,
         Instant escrowExpiresAt,
-        List<TaskApplicationEventResponse> events
+        List<TaskApplicationEventResponse> events,
+        UUID bookingId,
+        Instant bookingCompletedAt
 ) {
 }

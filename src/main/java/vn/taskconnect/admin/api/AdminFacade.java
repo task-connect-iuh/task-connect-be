@@ -54,4 +54,16 @@ public interface AdminFacade {
 
     /** So phut toi da Poster duoc thanh toan escrow qua PayOS truoc khi tu huy, doc tu tham so "escrow_payment_timeout_minutes". */
     long getEscrowPaymentTimeoutMinutes();
+
+    /** So gio toi da Poster duoc gui khieu nai sau khi booking COMPLETED, doc tu tham so "complaint_window_hours". */
+    long getComplaintWindowHours();
+
+    /** So gio toi da cho Poster/Tasker thuong luong truoc khi tu dong leo thang phan xu Admin, doc tu tham so "complaint_negotiation_hours". */
+    long getComplaintNegotiationHours();
+
+    /** SLA (gio) Admin phai ket luan 1 khieu nai dang phan xu, doc tu tham so "complaint_arbitration_sla_hours". */
+    long getComplaintArbitrationSlaHours();
+
+    /** So ngay toi da Tasker duoc tra nghia vu hoan tien qua PayOS truoc khi bi danh dau qua han, doc tu tham so "refund_obligation_payment_deadline_days". */
+    long getRefundObligationPaymentDeadlineDays();
 }

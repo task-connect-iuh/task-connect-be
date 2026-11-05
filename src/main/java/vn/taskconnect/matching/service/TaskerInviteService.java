@@ -131,6 +131,16 @@ public class TaskerInviteService {
         if (!paymentFacade.hasVerifiedBankAccount(taskerId)) {
             throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED_FOR_INVITE);
         }
+        // Cung 3 gate voi TaskApplicationService.apply() - xem Javadoc cac method lien quan.
+        if (paymentFacade.hasOverdueFeeObligation(taskerId)) {
+            throw new BusinessException(ErrorCode.PLATFORM_FEE_OVERDUE);
+        }
+        if (paymentFacade.hasOverdueRefundObligation(taskerId)) {
+            throw new BusinessException(ErrorCode.REFUND_OBLIGATION_OVERDUE);
+        }
+        if (userFacade.isSanctioned(taskerId)) {
+            throw new BusinessException(ErrorCode.TASKER_SANCTIONED_FOR_INVITE);
+        }
         TaskerInvite invite = requireOwnedPendingInvite(taskerId, taskId, inviteId);
         TaskSummary task = taskFacade.findTask(taskId).orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
         if (task.budgetAmount() == null) {

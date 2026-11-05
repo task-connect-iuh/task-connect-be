@@ -22,9 +22,16 @@ public record ExtraCostBatchSummary(
         long totalMinAmount,
         long totalMaxAmount,
         Instant submittedAt,
-        Instant reviewedAt
+        Instant reviewedAt,
+        // Them 2026-10-31 (mo hinh khoang gia + xac nhan gia thuc te) - can thiet de the chat tu
+        // hien dem nguoc han xac nhan (APPROVED) va ly do thu hoi (WITHDRAWN) ma khong phai goi
+        // them API rieng chi de lay 2 field nay.
+        Instant confirmDeadlineAt,
+        String withdrawReasonCode,
+        String withdrawReasonNote
 ) {
 
-    public record Item(String name, long minAmount, long maxAmount, Long actualAmount, String photoUrl) {
+    public record Item(String name, long minAmount, long maxAmount, Long actualAmount, String photoUrl,
+            String receiptPhotoUrl) {
     }
 }

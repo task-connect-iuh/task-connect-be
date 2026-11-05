@@ -24,6 +24,7 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import vn.taskconnect.common.crypto.AesEncryptionService;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.complaint.api.ComplaintFacade;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.EscrowTopupStatus;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
@@ -56,10 +57,11 @@ class PaymentWebhookServiceTest {
     private final AesEncryptionService encryptionService = mock(AesEncryptionService.class);
     private final OutboxPublisher outboxPublisher = mock(OutboxPublisher.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ComplaintFacade complaintFacade = mock(ComplaintFacade.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final PaymentWebhookService service = new PaymentWebhookService(escrowHoldRepository,
             escrowTopupRepository, feeObligationRepository, webhookEventRepository, payOsClient, encryptionService,
-            outboxPublisher, objectMapper, clock);
+            outboxPublisher, objectMapper, complaintFacade, clock);
 
     @Test
     void should_rejectSignature_when_signatureInvalid() {

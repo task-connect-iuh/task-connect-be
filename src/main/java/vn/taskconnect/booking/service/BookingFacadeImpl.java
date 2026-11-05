@@ -527,6 +527,6 @@ class BookingFacadeImpl implements BookingFacade {
         return new BookingSummary(booking.getId(), booking.getApplicationId(), booking.getTaskId(),
                 booking.getPosterId(), booking.getTaskerId(), booking.getFeeBaseAmount(),
                 booking.getPaymentMethod(), booking.getStatus(), booking.getScheduledAt(), platformFee,
-                taskerNetAmount, checkoutUrl, escrowExpiresAt);
+                taskerNetAmount, checkoutUrl, escrowExpiresAt, booking.getCompletedAt());
     }
 }

@@ -17,6 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.common.crypto.AesEncryptionService;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.complaint.api.ComplaintFacade;
+import vn.taskconnect.complaint.api.RefundObligationStatus;
+import vn.taskconnect.complaint.api.dto.RefundObligationSummary;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.EscrowTopupStatus;
 import vn.taskconnect.payment.api.PlatformFeeObligationStatus;
@@ -52,6 +55,7 @@ public class PaymentWebhookService {
     private final AesEncryptionService encryptionService;
     private final OutboxPublisher outboxPublisher;
     private final ObjectMapper objectMapper;
+    private final ComplaintFacade complaintFacade;
     private final Clock clock;
 
     public PaymentWebhookService(PaymentEscrowHoldRepository escrowHoldRepository,
@@ -59,7 +63,7 @@ public class PaymentWebhookService {
             PlatformFeeObligationRepository feeObligationRepository,
             PaymentWebhookEventRepository webhookEventRepository, PayOsClient payOsClient,
             AesEncryptionService encryptionService, OutboxPublisher outboxPublisher, ObjectMapper objectMapper,
-            Clock clock) {
+            ComplaintFacade complaintFacade, Clock clock) {
         this.escrowHoldRepository = escrowHoldRepository;
         this.escrowTopupRepository = escrowTopupRepository;
         this.feeObligationRepository = feeObligationRepository;
@@ -68,6 +72,7 @@ public class PaymentWebhookService {
         this.encryptionService = encryptionService;
         this.outboxPublisher = outboxPublisher;
         this.objectMapper = objectMapper;
+        this.complaintFacade = complaintFacade;
         this.clock = clock;
     }
 
@@ -131,6 +136,12 @@ public class PaymentWebhookService {
         Optional<PlatformFeeObligation> maybeObligation = feeObligationRepository.findByPayosOrderCode(orderCode);
         if (maybeObligation.isPresent()) {
             handleFeeObligationPayment(maybeObligation.get(), webhookAmount);
+            return;
+        }
+        Optional<RefundObligationSummary> maybeRefundObligation = complaintFacade
+                .findRefundObligationByPayosOrderCode(orderCode);
+        if (maybeRefundObligation.isPresent()) {
+            handleRefundObligationPayment(maybeRefundObligation.get(), webhookAmount);
         }
         // Khong khop ban ghi nao (vd webhook test luc PayOS xac nhan URL dang ky) - bo qua im lang.
     }
@@ -241,6 +252,23 @@ public class PaymentWebhookService {
         } catch (OptimisticLockingFailureException e) {
             throw e;
         }
+    }
+
+    /**
+     * Webhook khop 1 nghia vu hoan tien khieu nai (module Complaint) - PENDING_PAYMENT/OVERDUE ->
+     * PAID. Goi qua ComplaintFacade (khong duoc truy van/doi entity cua module Complaint truc
+     * tiep, xem Javadoc ComplaintFacade.markRefundObligationPaid()). KHONG publish outbox -
+     * RefundPayoutJob tu quet status=PAID dinh ky, khong co module khac can bao bat dong bo.
+     */
+    private void handleRefundObligationPayment(RefundObligationSummary obligation, long webhookAmount) {
+        if (obligation.status() == RefundObligationStatus.PAID
+                || obligation.status() == RefundObligationStatus.REFUNDED_TO_POSTER) {
+            return;
+        }
+        if (webhookAmount != obligation.taskerPaymentAmount()) {
+            throw new BusinessException(ErrorCode.WEBHOOK_AMOUNT_MISMATCH);
+        }
+        complaintFacade.markRefundObligationPaid(obligation.id(), webhookAmount);
     }
 
     private String stringOrNull(Object value) {

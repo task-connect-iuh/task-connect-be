@@ -12,7 +12,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import vn.taskconnect.user.api.dto.ServiceCategorySummary;
 import vn.taskconnect.user.entity.ServiceCategory;
+import vn.taskconnect.user.repository.KycVerificationRepository;
 import vn.taskconnect.user.repository.ServiceCategoryRepository;
+import vn.taskconnect.user.repository.TaskerAvailabilityRepository;
 import vn.taskconnect.user.repository.TaskerSkillProfileRepository;
 import vn.taskconnect.user.repository.UserProfileRepository;
 
@@ -35,6 +37,8 @@ class ServiceCategoryServiceTest {
             setField(category, "id", id);
             setField(category, "code", code);
             setField(category, "name", name);
+            setField(category, "description", null);
+            setField(category, "keywords", null);
             setField(category, "minExperienceYears", minExperienceYears);
             setField(category, "active", true);
             return category;
@@ -69,10 +73,12 @@ class ServiceCategoryServiceTest {
         UserProfileRepository profileRepository = mock(UserProfileRepository.class);
         when(repository.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(dienLanh));
         UserFacadeImpl facade = new UserFacadeImpl(profileRepository, repository,
-                mock(TaskerSkillProfileRepository.class), Clock.systemUTC());
+                mock(TaskerSkillProfileRepository.class), mock(TaskerAvailabilityRepository.class),
+                mock(KycVerificationRepository.class), Clock.systemUTC());
 
         List<ServiceCategorySummary> result = facade.listActiveServiceCategories();
 
-        assertThat(result).containsExactly(new ServiceCategorySummary(categoryId, "DIEN_LANH", "Điện lạnh", 2));
+        assertThat(result)
+                .containsExactly(new ServiceCategorySummary(categoryId, "DIEN_LANH", "Điện lạnh", null, null, 2));
     }
 }

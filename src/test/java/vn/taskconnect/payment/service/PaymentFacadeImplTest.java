@@ -27,6 +27,7 @@ import vn.taskconnect.common.config.AppFrontendProperties;
 import vn.taskconnect.common.crypto.AesEncryptionService;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.complaint.api.ComplaintFacade;
 import vn.taskconnect.payment.api.BankAccountStatus;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.EscrowTopupStatus;
@@ -78,6 +79,7 @@ class PaymentFacadeImplTest {
     private final PayOsClient payOsClient = mock(PayOsClient.class);
     private final AdminFacade adminFacade = mock(AdminFacade.class);
     private final UserFacade userFacade = mock(UserFacade.class);
+    private final ComplaintFacade complaintFacade = mock(ComplaintFacade.class);
     private final AesEncryptionService encryptionService = mock(AesEncryptionService.class);
     private final AppFrontendProperties frontendProperties = new AppFrontendProperties("https://app.test");
     private final OutboxPublisher outboxPublisher = mock(OutboxPublisher.class);
@@ -86,7 +88,15 @@ class PaymentFacadeImplTest {
     private final PaymentFacadeImpl facade = new PaymentFacadeImpl(
             walletRepository, transactionRepository, escrowHoldRepository, escrowTopupRepository,
             bankAccountRepository, withdrawRequestRepository, feeObligationRepository, payOsClient, adminFacade,
-            userFacade, encryptionService, frontendProperties, outboxPublisher, transactionManager, clock);
+            userFacade, complaintFacade, encryptionService, frontendProperties, outboxPublisher, transactionManager,
+            clock);
+
+    {
+        // Mac dinh khong co no hoan tien qua han - tra nguyen so tien goc, mirror hanh vi that
+        // cua ComplaintFacade.applyPayoutTowardRefundDebt() khi Tasker khong co RefundObligation OVERDUE.
+        when(complaintFacade.applyPayoutTowardRefundDebt(any(), anyLong()))
+                .thenAnswer(invocation -> invocation.getArgument(1));
+    }
 
     @Test
     void should_createPendingHold_when_holdInitialCalled() {

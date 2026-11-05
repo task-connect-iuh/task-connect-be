@@ -82,6 +82,11 @@ public class UserProfile {
     @Column(name = "kyc_status", nullable = false, length = 20)
     private KycStatus kycStatus;
 
+    // Khoa nhan viec moi den thoi diem nay - Admin set qua ComplaintFacade.giveVerdict() khi
+    // co sanctionDays, null neu khong dang bi che tai. Xem V102__add_sanctioned_until_to_user_profiles.sql.
+    @Column(name = "sanctioned_until")
+    private Instant sanctionedUntil;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -204,6 +209,17 @@ public class UserProfile {
     /** Trang thai KYC hien tai, dong bo tu module KYC (Buoc 4) khi duoc duyet/tu choi. */
     public KycStatus getKycStatus() {
         return kycStatus;
+    }
+
+    /** Khoa nhan viec moi den thoi diem nay, null neu khong bi che tai - xem ComplaintFacade.giveVerdict(). */
+    public void sanctionUntil(Instant until, Instant now) {
+        this.sanctionedUntil = until;
+        this.updatedAt = now;
+    }
+
+    /** Thoi diem het che tai nhan viec, null neu khong dang bi khoa. */
+    public Instant getSanctionedUntil() {
+        return sanctionedUntil;
     }
 
     /** Thoi diem tao ho so lan dau, khong doi sau do. */

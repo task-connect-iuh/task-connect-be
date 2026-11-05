@@ -154,4 +154,21 @@ class UserFacadeImpl implements UserFacade {
                 .filter(profile -> profile.getLocationLat() != null && profile.getLocationLng() != null)
                 .map(profile -> new TaskerLocationSummary(profile.getLocationLat(), profile.getLocationLng()));
     }
+
+    /** Con hieu luc khi co ho so VA sanctionedUntil dang sau thoi diem hien tai - xem Javadoc UserFacade. */
+    @Override
+    public boolean isSanctioned(UUID accountId) {
+        return profileRepository.findByAccountId(accountId)
+                .map(UserProfile::getSanctionedUntil)
+                .map(until -> until.isAfter(clock.instant()))
+                .orElse(false);
+    }
+
+    /** Ghi thang sanctionedUntil - xem Javadoc UserFacade. Khong lam gi neu chua co ho so (bat bien he thong). */
+    @Override
+    @Transactional
+    public void sanctionUntil(UUID accountId, Instant until) {
+        profileRepository.findByAccountId(accountId)
+                .ifPresent(profile -> profile.sanctionUntil(until, clock.instant()));
+    }
 }

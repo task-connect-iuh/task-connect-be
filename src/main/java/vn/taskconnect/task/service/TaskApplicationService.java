@@ -220,6 +220,15 @@ public class TaskApplicationService {
         if (paymentFacade.hasOverdueFeeObligation(taskerId)) {
             throw new BusinessException(ErrorCode.PLATFORM_FEE_OVERDUE);
         }
+        // Chan ung tuyen neu con no hoan tien khieu nai qua han, hoac dang trong thoi gian bi che tai
+        // (giveVerdict() co sanctionDays > 0) - xem Javadoc PaymentFacade.hasOverdueRefundObligation()/
+        // UserFacade.isSanctioned().
+        if (paymentFacade.hasOverdueRefundObligation(taskerId)) {
+            throw new BusinessException(ErrorCode.REFUND_OBLIGATION_OVERDUE);
+        }
+        if (userFacade.isSanctioned(taskerId)) {
+            throw new BusinessException(ErrorCode.TASKER_SANCTIONED_FOR_APPLY);
+        }
         Task task = requireOpenTaskForNewApplication(taskerId, taskId);
         if (request.proposedPrice() != null && (request.priceReason() == null || request.priceReason().isBlank())) {
             throw new BusinessException(ErrorCode.PRICE_REASON_REQUIRED);
@@ -611,7 +620,8 @@ public class TaskApplicationService {
                             isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
                             timeChange.previousScheduledAt(), price.pendingAmount(), price.pendingProposalProposedBy(),
                             timeChange.occurredAt(), price.pendingAt(), task.getRejectionReason(),
-                            task.getCancelReason(), task.getReviewedAt(), distanceKm);
+                            task.getCancelReason(), task.getReviewedAt(), distanceKm,
+                            booking.map(BookingSummary::completedAt).orElse(null));
                 })
                 .toList();
     }
@@ -1097,7 +1107,8 @@ public class TaskApplicationService {
                 application.getStatus(), application.getInitiatedBy(), application.getExpiresAt(),
                 application.getCreatedAt(), application.getRespondedAt(), price.agreedAmount(), price.pendingAmount(),
                 price.pendingProposalProposedBy(), isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
-                booking.map(BookingSummary::escrowExpiresAt).orElse(null), toEventResponses(application));
+                booking.map(BookingSummary::escrowExpiresAt).orElse(null), toEventResponses(application),
+                booking.map(BookingSummary::id).orElse(null), booking.map(BookingSummary::completedAt).orElse(null));
     }
 
     /**

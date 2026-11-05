@@ -30,6 +30,7 @@ public record BookingSummary(
         Long platformFee,
         Long taskerNetAmount,
         String checkoutUrl,
-        Instant escrowExpiresAt
+        Instant escrowExpiresAt,
+        Instant completedAt
 ) {
 }

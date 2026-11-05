@@ -235,6 +235,8 @@ public enum ErrorCode {
             "Bạn cần liên kết tài khoản ngân hàng đã xác minh trước khi ứng tuyển công việc."),
     PLATFORM_FEE_OVERDUE("TSK-409-PLATFORM_FEE_OVERDUE", HttpStatus.CONFLICT,
             "Bạn còn một khoản phí nền tảng quá hạn chưa nộp. Hãy thanh toán khoản đó trước khi ứng tuyển việc mới."),
+    TASKER_SANCTIONED_FOR_APPLY("TSK-403-TASKER_SANCTIONED", HttpStatus.FORBIDDEN,
+            "Bạn đang bị tạm khóa nhận việc do vi phạm, vui lòng thử lại sau khi hết thời hạn."),
 
     // --- MATCH ---
     NO_TASKER_FOUND("MATCH-404-NO_TASKER_FOUND", HttpStatus.NOT_FOUND,
@@ -249,6 +251,8 @@ public enum ErrorCode {
             "Không thể mời chính bạn làm công việc do bạn đăng."),
     BANK_ACCOUNT_NOT_VERIFIED_FOR_INVITE("MATCH-409-BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
             "Bạn cần liên kết tài khoản ngân hàng đã xác minh trước khi nhận lời mời làm việc."),
+    TASKER_SANCTIONED_FOR_INVITE("MATCH-403-TASKER_SANCTIONED", HttpStatus.FORBIDDEN,
+            "Bạn đang bị tạm khóa nhận việc do vi phạm, vui lòng thử lại sau khi hết thời hạn."),
 
     // --- AI ---
     // Khong phai loi cung chan response - AiFacade khong bao gio nem exception (xem Javadoc
@@ -311,6 +315,8 @@ public enum ErrorCode {
             "Không tìm thấy yêu cầu chi trả này."),
     WITHDRAW_REQUEST_NOT_FAILED("PAY-409-WITHDRAW_REQUEST_NOT_FAILED", HttpStatus.CONFLICT,
             "Chỉ có thể thử lại một yêu cầu chi trả đã thất bại."),
+    REFUND_OBLIGATION_OVERDUE("PAY-409-REFUND_OBLIGATION_OVERDUE", HttpStatus.CONFLICT,
+            "Bạn có nghĩa vụ hoàn tiền quá hạn, vui lòng thanh toán trước khi nhận việc mới."),
 
     // --- CHT ---
     FORBIDDEN_CHANNEL("CHT-403-FORBIDDEN_CHANNEL", HttpStatus.FORBIDDEN,
@@ -346,7 +352,51 @@ public enum ErrorCode {
 
     // --- NTF ---
     NOTIFICATION_NOT_FOUND("NTF-404-NOTIFICATION_NOT_FOUND", HttpStatus.NOT_FOUND,
-            "Không tìm thấy thông báo này.");
+            "Không tìm thấy thông báo này."),
+
+    // --- CPL ---
+    CPL_WINDOW_EXPIRED("CPL-409-CPL_WINDOW_EXPIRED", HttpStatus.CONFLICT,
+            "Đã quá thời hạn gửi khiếu nại cho công việc này."),
+    CPL_BOOKING_NOT_COMPLETED("CPL-409-CPL_BOOKING_NOT_COMPLETED", HttpStatus.CONFLICT,
+            "Chỉ khiếu nại được khi công việc đã hoàn tất."),
+    CPL_ALREADY_EXISTS("CPL-409-CPL_ALREADY_EXISTS", HttpStatus.CONFLICT,
+            "Công việc này đã có khiếu nại trước đó."),
+    CPL_BANK_ACCOUNT_NOT_VERIFIED("CPL-409-CPL_BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
+            "Tài khoản ngân hàng nhận hoàn tiền chưa được xác minh."),
+    CPL_BANK_ACCOUNT_NOT_OWNED("CPL-400-CPL_BANK_ACCOUNT_NOT_OWNED", HttpStatus.BAD_REQUEST,
+            "Tài khoản ngân hàng này không thuộc về bạn."),
+    CPL_REFUND_AMOUNT_REQUIRED("CPL-400-CPL_REFUND_AMOUNT_REQUIRED", HttpStatus.BAD_REQUEST,
+            "Vui lòng nhập số tiền yêu cầu hoàn trả."),
+    CPL_NOT_FOUND("CPL-404-CPL_NOT_FOUND", HttpStatus.NOT_FOUND,
+            "Không tìm thấy khiếu nại này."),
+    CPL_NOT_PARTICIPANT("CPL-403-CPL_NOT_PARTICIPANT", HttpStatus.FORBIDDEN,
+            "Bạn không liên quan đến khiếu nại này."),
+    CPL_CANNOT_WITHDRAW("CPL-409-CPL_CANNOT_WITHDRAW", HttpStatus.CONFLICT,
+            "Khiếu nại này không còn ở trạng thái cho phép rút."),
+    CPL_NO_PENDING_PROPOSAL("CPL-404-CPL_NO_PENDING_PROPOSAL", HttpStatus.NOT_FOUND,
+            "Không tìm thấy đề xuất đang chờ xử lý."),
+    CPL_PROPOSAL_NOT_PENDING("CPL-409-CPL_PROPOSAL_NOT_PENDING", HttpStatus.CONFLICT,
+            "Đề xuất này đã được xử lý rồi."),
+    CPL_CANNOT_ACCEPT_OWN_PROPOSAL("CPL-403-CPL_CANNOT_ACCEPT_OWN_PROPOSAL", HttpStatus.FORBIDDEN,
+            "Bạn không thể tự chấp nhận đề xuất của chính mình."),
+    CPL_NOT_NEGOTIATING("CPL-409-CPL_NOT_NEGOTIATING", HttpStatus.CONFLICT,
+            "Khiếu nại này không còn ở giai đoạn thương lượng."),
+    CPL_NOT_IN_ARBITRATION("CPL-409-CPL_NOT_IN_ARBITRATION", HttpStatus.CONFLICT,
+            "Khiếu nại này không ở trạng thái đang phân xử."),
+    CPL_ADMIN_CANNOT_PROPOSE("CPL-403-CPL_ADMIN_CANNOT_PROPOSE", HttpStatus.FORBIDDEN,
+            "Admin không được gửi đề xuất thương lượng."),
+    CPL_VERDICT_AMOUNT_INVALID("CPL-400-CPL_VERDICT_AMOUNT_INVALID", HttpStatus.BAD_REQUEST,
+            "Số tiền kết luận hoàn trả không hợp lệ."),
+    CPL_VERDICT_REASON_REQUIRED("CPL-400-CPL_VERDICT_REASON_REQUIRED", HttpStatus.BAD_REQUEST,
+            "Vui lòng nhập lý do kết luận."),
+    CPL_SANCTION_DAYS_INVALID("CPL-400-CPL_SANCTION_DAYS_INVALID", HttpStatus.BAD_REQUEST,
+            "Số ngày chế tài không hợp lệ."),
+    CPL_REFUND_OBLIGATION_NOT_FOUND("CPL-404-CPL_REFUND_OBLIGATION_NOT_FOUND", HttpStatus.NOT_FOUND,
+            "Khiếu nại này chưa có nghĩa vụ hoàn tiền nào."),
+    CPL_MAX_ATTACHMENTS_EXCEEDED("CPL-400-CPL_MAX_ATTACHMENTS_EXCEEDED", HttpStatus.BAD_REQUEST,
+            "Vượt quá số lượng tệp đính kèm tối đa cho phép cho một khiếu nại."),
+    CPL_UNSUPPORTED_ATTACHMENT_TYPE("CPL-400-CPL_UNSUPPORTED_ATTACHMENT_TYPE", HttpStatus.BAD_REQUEST,
+            "Định dạng tệp đính kèm không được hỗ trợ.");
 
     private final String code;
     private final HttpStatus status;

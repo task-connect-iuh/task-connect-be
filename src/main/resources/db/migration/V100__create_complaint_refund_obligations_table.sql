@@ -1,0 +1,32 @@
+CREATE TABLE `complaint_refund_obligations` (
+  `id` BINARY(16) NOT NULL,
+  `complaint_id` BINARY(16) NOT NULL,
+  `booking_id` BINARY(16) NOT NULL,
+  `tasker_id` BINARY(16) NOT NULL,
+  `poster_id` BINARY(16) NOT NULL,
+  `total_refund_amount` BIGINT UNSIGNED NOT NULL,
+  `tasker_payment_amount` BIGINT UNSIGNED NOT NULL,
+  `platform_contribution_amount` BIGINT UNSIGNED NOT NULL,
+  `poster_bank_account_id` BINARY(16) NOT NULL,
+  `payos_order_code` VARCHAR(100) NULL,
+  `checkout_url` VARCHAR(500) NULL,
+  `payos_payout_id` VARCHAR(100) NULL,
+  `paid_amount` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'PENDING_PAYMENT',
+  `due_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `paid_at` DATETIME(3) NULL,
+  `refunded_at` DATETIME(3) NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `ck_complaint_refund_obligations_status`
+    CHECK (`status` IN ('PENDING_PAYMENT', 'PAID', 'REFUNDED_TO_POSTER', 'OVERDUE')),
+  CONSTRAINT `uq_complaint_refund_obligations_complaint` UNIQUE (`complaint_id`),
+  CONSTRAINT `uq_complaint_refund_obligations_order_code` UNIQUE (`payos_order_code`),
+  CONSTRAINT `fk_complaint_refund_obligations_complaint` FOREIGN KEY (`complaint_id`) REFERENCES `complaint_complaints` (`id`),
+  CONSTRAINT `fk_complaint_refund_obligations_booking` FOREIGN KEY (`booking_id`) REFERENCES `booking_bookings` (`id`),
+  CONSTRAINT `fk_complaint_refund_obligations_tasker` FOREIGN KEY (`tasker_id`) REFERENCES `auth_accounts` (`id`),
+  CONSTRAINT `fk_complaint_refund_obligations_poster` FOREIGN KEY (`poster_id`) REFERENCES `auth_accounts` (`id`),
+  CONSTRAINT `fk_complaint_refund_obligations_bank_account` FOREIGN KEY (`poster_bank_account_id`) REFERENCES `payment_bank_accounts` (`id`),
+  KEY `idx_complaint_refund_obligations_tasker_status` (`tasker_id`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='Nghia vu Tasker tra 92% hoan tien (8% con lai TaskConnect tu bu) sau khi khieu nai duoc AGREED/RESOLVED - xem RefundObligation.java.';

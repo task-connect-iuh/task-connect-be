@@ -62,6 +62,10 @@ import vn.taskconnect.user.api.LocationType;
  * han muc khoang cach trong truong hop nay thay vi hien gia tri sai/gia doan (quyet dinh
  * nguoi dung, lien quan OQ-02 nhung la hien thi thong tin don thuan, khong phai loc/sap xep
  * theo ban kinh nen khong bi chan boi cau hoi do).
+ * bookingCompletedAt them (module Khieu nai) - null khi hasBooking=false/booking chua
+ * COMPLETED, nguoc lai la moc "Xac nhan hoan tat" that cua booking, cung nguon du lieu voi
+ * TaskApplicationResponse.bookingCompletedAt ben phia Poster - dung de man chi tiet khieu nai
+ * (KhieuNaiDetailPage.tsx) hien the "DA GIAI NGAN" o ca 2 phia.
  */
 public record MyApplicationResponse(
         UUID applicationId,
@@ -100,6 +104,7 @@ public record MyApplicationResponse(
         String taskRejectionReason,
         String taskCancelReason,
         Instant taskReviewedAt,
-        Double distanceKm
+        Double distanceKm,
+        Instant bookingCompletedAt
 ) {
 }
