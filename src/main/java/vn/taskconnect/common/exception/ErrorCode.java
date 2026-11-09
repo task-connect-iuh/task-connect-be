@@ -396,7 +396,9 @@ public enum ErrorCode {
     CPL_MAX_ATTACHMENTS_EXCEEDED("CPL-400-CPL_MAX_ATTACHMENTS_EXCEEDED", HttpStatus.BAD_REQUEST,
             "Vượt quá số lượng tệp đính kèm tối đa cho phép cho một khiếu nại."),
     CPL_UNSUPPORTED_ATTACHMENT_TYPE("CPL-400-CPL_UNSUPPORTED_ATTACHMENT_TYPE", HttpStatus.BAD_REQUEST,
-            "Định dạng tệp đính kèm không được hỗ trợ.");
+            "Định dạng tệp đính kèm không được hỗ trợ."),
+    CPL_MESSAGE_EMPTY("CPL-400-CPL_MESSAGE_EMPTY", HttpStatus.BAD_REQUEST,
+            "Tin nhắn phải có nội dung hoặc ít nhất một tệp đính kèm.");
 
     private final String code;
     private final HttpStatus status;

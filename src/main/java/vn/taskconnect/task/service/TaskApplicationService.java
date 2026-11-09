@@ -621,7 +621,8 @@ public class TaskApplicationService {
                             timeChange.previousScheduledAt(), price.pendingAmount(), price.pendingProposalProposedBy(),
                             timeChange.occurredAt(), price.pendingAt(), task.getRejectionReason(),
                             task.getCancelReason(), task.getReviewedAt(), distanceKm,
-                            booking.map(BookingSummary::completedAt).orElse(null));
+                            booking.map(BookingSummary::completedAt).orElse(null),
+                            booking.map(BookingSummary::paymentMethod).orElse(null));
                 })
                 .toList();
     }
@@ -1108,7 +1109,8 @@ public class TaskApplicationService {
                 application.getCreatedAt(), application.getRespondedAt(), price.agreedAmount(), price.pendingAmount(),
                 price.pendingProposalProposedBy(), isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
                 booking.map(BookingSummary::escrowExpiresAt).orElse(null), toEventResponses(application),
-                booking.map(BookingSummary::id).orElse(null), booking.map(BookingSummary::completedAt).orElse(null));
+                booking.map(BookingSummary::id).orElse(null), booking.map(BookingSummary::completedAt).orElse(null),
+                booking.map(BookingSummary::paymentMethod).orElse(null));
     }
 
     /**

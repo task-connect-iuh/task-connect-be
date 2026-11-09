@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import vn.taskconnect.complaint.api.ComplaintReason;
 import vn.taskconnect.complaint.api.ComplaintStatus;
 import vn.taskconnect.complaint.entity.Complaint;
 
@@ -22,5 +23,15 @@ public interface ComplaintRepository extends JpaRepository<Complaint, UUID> {
 
     List<Complaint> findByTaskerId(UUID taskerId);
 
-    Page<Complaint> findByStatus(ComplaintStatus status, Pageable pageable);
+    // 1 status hay nhieu status (vd tab "Ket luan" gop AGREED/RESOLVED/REJECTED/WITHDRAWN cua
+    // Admin) deu goi qua day - truyen List.of(mot status) cho truong hop loc don.
+    Page<Complaint> findByStatusIn(List<ComplaintStatus> statuses, Pageable pageable);
+
+    Page<Complaint> findByStatusInAndReason(List<ComplaintStatus> statuses, ComplaintReason reason, Pageable pageable);
+
+    long countByStatusIn(List<ComplaintStatus> statuses);
+
+    // Dung cho man chi tiet khieu nai cua Admin - dem lich su khieu nai truoc do cua 1 tai khoan,
+    // bat ke tai khoan nay dong vai Poster hay Tasker trong tung khieu nai.
+    long countByPosterIdOrTaskerId(UUID posterId, UUID taskerId);
 }

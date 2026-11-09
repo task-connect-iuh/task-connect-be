@@ -14,10 +14,14 @@ import vn.taskconnect.complaint.api.RefundObligationStatus;
 
 /**
  * Nghia vu Tasker tra lai tien cho Poster sau khi 1 Complaint duoc AGREED/RESOLVED voi so tien
- * hoan > 0 - mirror PlatformFeeObligation. Tasker tra {@code taskerPaymentAmount} (= R x 92%, lam
- * tron XUONG) qua PayOS 2 buoc (giong PaymentEscrowTopup: tao PENDING_PAYMENT truoc, attachCheckoutUrl()
- * gan sau); {@code platformContributionAmount} (= R - taskerPaymentAmount, phan le + 8%) TaskConnect
- * tu bu, KHONG thu Tasker. Webhook/markPaid() xac nhan Tasker da tra thi {@code PAID}; sau do
+ * hoan > 0 - mirror PlatformFeeObligation. Booking FULL_ESCROW: Tasker tra {@code taskerPaymentAmount}
+ * (= R x 92%, lam tron XUONG), {@code platformContributionAmount} (= R - taskerPaymentAmount, phan
+ * le + 8%) TaskConnect tu bu, KHONG thu Tasker - vi he thong da thuc su giu/giai ngan 92% do truoc
+ * khi khieu nai mo ra. Booking FEE_ONLY_ESCROW (tien mat): Tasker tra DU 100% R, platformContributionAmount
+ * = 0 - he thong chua tung giu dong nao cua khoan tien cong goc nen khong co gi de tu bu (quyet dinh
+ * nguoi dung 2026-11-07, xem ComplaintFacadeImpl.createRefundObligation()). Ca 2 truong hop deu tra
+ * qua PayOS 2 buoc (giong PaymentEscrowTopup: tao PENDING_PAYMENT truoc, attachCheckoutUrl() gan
+ * sau). Webhook/markPaid() xac nhan Tasker da tra thi {@code PAID}; sau do
  * RefundPayoutJob chi ho TOAN BO R (khong phai chi taskerPaymentAmount) ve
  * {@code posterBankAccountId} qua payosPayoutId, chuyen {@code REFUNDED_TO_POSTER}. Qua dueAt ma
  * chua PAID thi RefundObligationExpiryJob chuyen OVERDUE - chan Tasker nhan viec moi

@@ -43,8 +43,43 @@ public interface ComplaintFacade {
     /** Danh sach khieu nai lien quan den Tasker nay, moi nhat truoc. */
     List<ComplaintSummary> listForTasker(UUID taskerId);
 
-    /** Danh sach khieu nai theo trang thai, co phan trang - dung cho man quan ly khieu nai cua Admin. */
-    Page<ComplaintSummary> listForAdmin(ComplaintStatus status, Pageable pageable);
+    /**
+     * Danh sach khieu nai theo 1 hoac nhieu trang thai, co phan trang - dung cho man quan ly
+     * khieu nai cua Admin. Nhieu trang thai dung cho tab gop (vd "Ket luan" = AGREED + RESOLVED +
+     * REJECTED + WITHDRAWN). reason truyen null neu khong loc theo ly do.
+     */
+    Page<ComplaintSummary> listForAdmin(List<ComplaintStatus> statuses, ComplaintReason reason, Pageable pageable);
+
+    /**
+     * So khieu nai (bat ke trang thai) ma tai khoan nay tung lien quan, du voi vai tro Poster hay
+     * Tasker - dung de Admin xem "lich su khieu nai truoc do" cua 2 ben trong man phan xu.
+     */
+    long countComplaintsInvolving(UUID accountId);
+
+    /** Tong so khieu nai trong he thong, bat ke trang thai - dung cho the stat "Tong so khieu nai". */
+    long countAllComplaints();
+
+    /**
+     * Tai khoan nay co duoc xem/nhan thong bao thoi gian thuc cua khieu nai do khong - Poster/
+     * Tasker cua chinh khieu nai do, hoac bat ky ai mang vai tro ADMIN. Dung de
+     * StompAuthChannelInterceptor (ha tang WebSocket chung) xet quyen SUBSCRIBE
+     * "/topic/complaints/{id}" va "/topic/complaints/{id}/status" - tra false (khong nem loi) neu
+     * complaintId khong ton tai.
+     */
+    boolean isParticipantOrAdmin(UUID complaintId, UUID accountId);
+
+    /**
+     * So khieu nai dang o 1 trong cac trang thai da cho - dung cho cac the stat theo nhom tren
+     * hang doi cua Admin (vd rieng NEGOTIATING, rieng ARBITRATION, hoac gop 4 trang thai ket luan).
+     */
+    long countComplaintsByStatuses(List<ComplaintStatus> statuses);
+
+    /**
+     * Tong con lai Tasker phai tra cho toan bo nghia vu hoan tien dang PENDING_PAYMENT/OVERDUE
+     * (chua tru phan da tra) - dung cho stat tile "khoan hoan cho Tasker tra" tren hang doi
+     * khieu nai cua Admin.
+     */
+    long sumPendingRefundObligationAmount();
 
     /**
      * Poster rut khieu nai. Nem BusinessException(CPL-404-CPL_NOT_FOUND) neu khong ton tai,
@@ -97,8 +132,12 @@ public interface ComplaintFacade {
      */
     void rejectProposal(UUID complaintId, UUID messageId, UUID userId);
 
-    /** Toan bo luong tin nhan cua 1 khieu nai, cu truoc moi sau (de hien thi thread). */
-    List<ComplaintMessageSummary> listMessages(UUID complaintId);
+    /**
+     * Toan bo luong tin nhan cua 1 khieu nai, cu truoc moi sau (de hien thi thread). viewerId dung
+     * de loc tin nhan EVIDENCE_REQUEST danh dau "rieng tu" - chi Admin va nguoi bi
+     * evidenceRequestTargetUserId nhac den moi thay, ben con lai khong thay tin nhan do.
+     */
+    List<ComplaintMessageSummary> listMessages(UUID complaintId, UUID viewerId);
 
     /**
      * Poster/Tasker chu dong "Moi Admin phan xu ngay" (khong can cho het 48h). Nem BusinessException
@@ -119,7 +158,7 @@ public interface ComplaintFacade {
      * khong dang ARBITRATION.
      */
     ComplaintMessageSummary sendEvidenceRequest(UUID complaintId, UUID adminId, UUID targetUserId, String body,
-            Instant dueAt);
+            Instant dueAt, boolean isPrivate);
 
     /**
      * Admin ket luan khieu nai dang ARBITRATION - RESOLVED (verdictType=REFUND_POSTER, tao

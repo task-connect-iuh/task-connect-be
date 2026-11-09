@@ -18,6 +18,7 @@ public record ComplaintMessageSummary(
         UUID evidenceRequestTargetUserId,
         Instant evidenceRequestDueAt,
         boolean evidenceRequestAnswered,
+        boolean evidenceRequestPrivate,
         List<AttachmentSummary> attachments,
         Instant createdAt
 ) {

@@ -17,6 +17,9 @@ public record RefundObligationSummary(
         long paidAmount,
         RefundObligationStatus status,
         Instant dueAt,
-        String checkoutUrl
+        String checkoutUrl,
+        Instant createdAt,
+        Instant paidAt,
+        Instant refundedAt
 ) {
 }

@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import vn.taskconnect.booking.api.BookingStatus;
+import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.task.api.SuppliesStatus;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
@@ -66,6 +67,11 @@ import vn.taskconnect.user.api.LocationType;
  * COMPLETED, nguoc lai la moc "Xac nhan hoan tat" that cua booking, cung nguon du lieu voi
  * TaskApplicationResponse.bookingCompletedAt ben phia Poster - dung de man chi tiet khieu nai
  * (KhieuNaiDetailPage.tsx) hien the "DA GIAI NGAN" o ca 2 phia.
+ * paymentMethod them (module Khieu nai, 2026-11-09) - cung nguon du lieu voi
+ * TaskApplicationResponse.paymentMethod ben phia Poster (BookingSummary.paymentMethod), null khi
+ * hasBooking=false. FE dung de tinh dung ty le chia hoan tien 92/8 (FULL_ESCROW) hay Tasker tra
+ * lai toan bo (FEE_ONLY_ESCROW) o man khieu nai - truoc khi co field nay FE luon mac dinh coi
+ * nhu FULL_ESCROW du booking la FEE_ONLY_ESCROW (nguoi dung bao loi 2026-11-09).
  */
 public record MyApplicationResponse(
         UUID applicationId,
@@ -105,6 +111,7 @@ public record MyApplicationResponse(
         String taskCancelReason,
         Instant taskReviewedAt,
         Double distanceKm,
-        Instant bookingCompletedAt
+        Instant bookingCompletedAt,
+        PaymentMethod paymentMethod
 ) {
 }

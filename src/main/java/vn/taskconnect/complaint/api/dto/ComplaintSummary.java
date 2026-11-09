@@ -24,6 +24,9 @@ public record ComplaintSummary(
         String verdictReason,
         Integer verdictSanctionDays,
         Instant negotiationExpiresAt,
+        // Moc chuyen sang ARBITRATION (null neu chua tung escalate) - dung de Admin tinh dem
+        // nguoc SLA 24h phan xu (xem Complaint.getEscalatedAt()).
+        Instant escalatedAt,
         Instant createdAt,
         Instant updatedAt
 ) {

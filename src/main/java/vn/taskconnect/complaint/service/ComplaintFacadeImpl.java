@@ -17,10 +17,12 @@ import vn.taskconnect.auth.api.AuthFacade;
 import vn.taskconnect.auth.api.dto.AccountSummary;
 import vn.taskconnect.booking.api.BookingFacade;
 import vn.taskconnect.booking.api.BookingStatus;
+import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.common.config.AppFrontendProperties;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.common.storage.S3PresignedUploadService;
 import vn.taskconnect.complaint.api.AttachmentFileType;
 import vn.taskconnect.complaint.api.ComplaintFacade;
 import vn.taskconnect.complaint.api.ComplaintMessageType;
@@ -58,6 +60,8 @@ class ComplaintFacadeImpl implements ComplaintFacade {
 
     private static final int MAX_ATTACHMENTS_PER_COMPLAINT = 8;
     private static final long TASKER_REFUND_SHARE_PERCENT = 92;
+    /** Cung TTL voi ChatService.ATTACHMENT_GET_URL_TTL - du dai 1 phien xem thread khieu nai. */
+    private static final Duration ATTACHMENT_GET_URL_TTL = Duration.ofMinutes(15);
 
     private final ComplaintRepository complaintRepository;
     private final ComplaintMessageRepository messageRepository;
@@ -67,6 +71,7 @@ class ComplaintFacadeImpl implements ComplaintFacade {
     private final PaymentFacade paymentFacade;
     private final AdminFacade adminFacade;
     private final AuthFacade authFacade;
+    private final S3PresignedUploadService s3Service;
     private final vn.taskconnect.user.api.UserFacade userFacade;
     private final ComplaintWebSocketPublisher publisher;
     private final AppFrontendProperties frontendProperties;
@@ -77,7 +82,7 @@ class ComplaintFacadeImpl implements ComplaintFacade {
             RefundObligationRepository refundObligationRepository, BookingFacade bookingFacade,
             PaymentFacade paymentFacade, AdminFacade adminFacade, AuthFacade authFacade,
             vn.taskconnect.user.api.UserFacade userFacade, ComplaintWebSocketPublisher publisher,
-            AppFrontendProperties frontendProperties, Clock clock) {
+            AppFrontendProperties frontendProperties, Clock clock, S3PresignedUploadService s3Service) {
         this.complaintRepository = complaintRepository;
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
@@ -88,6 +93,7 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         this.authFacade = authFacade;
         this.userFacade = userFacade;
         this.publisher = publisher;
+        this.s3Service = s3Service;
         this.frontendProperties = frontendProperties;
         this.clock = clock;
     }
@@ -147,8 +153,42 @@ class ComplaintFacadeImpl implements ComplaintFacade {
 
     @Override
     @Transactional(readOnly = true)
-    public Page<ComplaintSummary> listForAdmin(ComplaintStatus status, Pageable pageable) {
-        return complaintRepository.findByStatus(status, pageable).map(this::toSummary);
+    public Page<ComplaintSummary> listForAdmin(List<ComplaintStatus> statuses, ComplaintReason reason, Pageable pageable) {
+        Page<Complaint> page = reason == null ? complaintRepository.findByStatusIn(statuses, pageable)
+                : complaintRepository.findByStatusInAndReason(statuses, reason, pageable);
+        return page.map(this::toSummary);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countComplaintsInvolving(UUID accountId) {
+        return complaintRepository.countByPosterIdOrTaskerId(accountId, accountId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countAllComplaints() {
+        return complaintRepository.count();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countComplaintsByStatuses(List<ComplaintStatus> statuses) {
+        return complaintRepository.countByStatusIn(statuses);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isParticipantOrAdmin(UUID complaintId, UUID accountId) {
+        return complaintRepository.findById(complaintId)
+                .map(complaint -> isParticipant(complaint, accountId) || isAdmin(accountId))
+                .orElse(false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long sumPendingRefundObligationAmount() {
+        return refundObligationRepository.sumPendingTaskerAmount();
     }
 
     @Override
@@ -192,6 +232,9 @@ class ComplaintFacadeImpl implements ComplaintFacade {
     @Transactional
     public ComplaintMessageSummary sendMessage(UUID complaintId, UUID senderId, String body,
             List<String> attachmentFileUrls) {
+        if ((body == null || body.isBlank()) && (attachmentFileUrls == null || attachmentFileUrls.isEmpty())) {
+            throw new BusinessException(ErrorCode.CPL_MESSAGE_EMPTY);
+        }
         Complaint complaint = requireComplaint(complaintId);
         requireParticipantOrAdmin(complaint, senderId);
         requireAttachmentBudget(complaintId, attachmentFileUrls);
@@ -249,6 +292,7 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         if (proposal.getProposalAmount() != null && proposal.getProposalAmount() > 0) {
             createRefundObligation(complaint, proposal.getProposalAmount(), now);
         }
+        publisher.publishMessage(complaintId, toMessageSummary(proposal));
         ComplaintMessage system = saveSystemMessage(complaintId, "De xuat hoan tien da duoc chap nhan.", now);
         publisher.publishMessage(complaintId, toMessageSummary(system));
         ComplaintSummary summary = toSummary(complaint);
@@ -266,14 +310,18 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         Instant now = clock.instant();
         proposal.markProposalRejected(now);
         messageRepository.save(proposal);
+        publisher.publishMessage(complaintId, toMessageSummary(proposal));
         ComplaintMessage system = saveSystemMessage(complaintId, "De xuat hoan tien da bi tu choi.", now);
         publisher.publishMessage(complaintId, toMessageSummary(system));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<ComplaintMessageSummary> listMessages(UUID complaintId) {
+    public List<ComplaintMessageSummary> listMessages(UUID complaintId, UUID viewerId) {
+        boolean viewerIsAdmin = isAdmin(viewerId);
         return messageRepository.findByComplaintIdOrderByCreatedAtAsc(complaintId).stream()
+                .filter(m -> !m.isEvidenceRequestPrivate() || viewerIsAdmin
+                        || viewerId.equals(m.getEvidenceRequestTargetUserId()))
                 .map(this::toMessageSummary).toList();
     }
 
@@ -311,15 +359,21 @@ class ComplaintFacadeImpl implements ComplaintFacade {
     @Override
     @Transactional
     public ComplaintMessageSummary sendEvidenceRequest(UUID complaintId, UUID adminId, UUID targetUserId,
-            String body, Instant dueAt) {
+            String body, Instant dueAt, boolean isPrivate) {
         Complaint complaint = requireComplaint(complaintId);
         requireArbitration(complaint);
         Instant now = clock.instant();
         ComplaintMessage request = ComplaintMessage.evidenceRequest(UUID.randomUUID(), complaintId, adminId,
-                targetUserId, body, dueAt, now);
+                targetUserId, body, dueAt, isPrivate, now);
         messageRepository.save(request);
         ComplaintMessageSummary summary = toMessageSummary(request);
-        publisher.publishMessage(complaintId, summary);
+        // isPrivate = true thi KHONG broadcast qua topic chung /topic/complaint/{id} (Poster/Tasker
+        // cung subscribe 1 topic, khong co co che loc theo nguoi nhan o tang WebSocket) - neu khong se
+        // lo tin nhan rieng tu cho ca ben khong duoc nhac den ngay khi no vua gui. Ben duoc nhac den se
+        // thay tin nhan nay o lan fetch REST ke tiep (listMessages() da loc dung o tren).
+        if (!isPrivate) {
+            publisher.publishMessage(complaintId, summary);
+        }
         return summary;
     }
 
@@ -522,7 +576,14 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         if (refundObligationRepository.findByComplaintId(complaint.getId()).isPresent()) {
             return;
         }
-        long taskerPaymentAmount = totalRefundAmount * TASKER_REFUND_SHARE_PERCENT / 100;
+        // FEE_ONLY_ESCROW (tien mat): he thong chua tung giu/thu gi tu khoan tien cong goc (Poster
+        // da tra tay 100% cho Tasker), nen khong co phan 8% da thu de TaskConnect tu bu lai nhu
+        // FULL_ESCROW - Tasker phai tra du 100% totalRefundAmount (quyet dinh nguoi dung 2026-11-07).
+        // PlatformFeeObligation (phi nen tang cho booking do) la nghia vu rieng, khong bi anh huong.
+        PaymentMethod paymentMethod = bookingFacade.findById(complaint.getBookingId())
+                .map(BookingSummary::paymentMethod).orElse(PaymentMethod.FULL_ESCROW);
+        long taskerPaymentAmount = paymentMethod == PaymentMethod.FEE_ONLY_ESCROW ? totalRefundAmount
+                : totalRefundAmount * TASKER_REFUND_SHARE_PERCENT / 100;
         long platformContributionAmount = totalRefundAmount - taskerPaymentAmount;
         Instant dueAt = now.plus(Duration.ofDays(adminFacade.getRefundObligationPaymentDeadlineDays()));
         RefundObligation obligation = RefundObligation.pending(UUID.randomUUID(), complaint.getId(),
@@ -573,26 +634,35 @@ class ComplaintFacadeImpl implements ComplaintFacade {
                 complaint.getRequestedOutcome(), complaint.getRequestedAmount(), complaint.getRefundBankAccountId(),
                 complaint.getStatus(), complaint.getVerdictType(), complaint.getVerdictRefundAmount(),
                 complaint.getVerdictReason(), complaint.getVerdictSanctionDays(), complaint.getNegotiationExpiresAt(),
-                complaint.getCreatedAt(), complaint.getUpdatedAt());
+                complaint.getEscalatedAt(), complaint.getCreatedAt(), complaint.getUpdatedAt());
     }
 
+    /**
+     * a.getFileUrl() thuc ra la objectKey rieng tu (prefix "complaint-attachments/...", khong
+     * public-read - xem ComplaintAttachmentUploadService), khong phai URL doc duoc truc tiep.
+     * Phai ky lai thanh presigned GET MOI lan goi (cung mau ChatService.toAttachmentResponse()),
+     * neu khong FE nhan nguyen objectKey roi gan vao <img src>/<video src> se khong hien gi ca -
+     * bug thuc te da gap (nguoi dung bao "Bang chung" van khong hien du dem file > 0).
+     */
     private ComplaintMessageSummary toMessageSummary(ComplaintMessage message) {
         List<ComplaintMessageSummary.AttachmentSummary> attachments = attachmentRepository
                 .findByComplaintMessageId(message.getId()).stream()
-                .map(a -> new ComplaintMessageSummary.AttachmentSummary(a.getId(), a.getFileUrl(),
+                .map(a -> new ComplaintMessageSummary.AttachmentSummary(a.getId(),
+                        s3Service.createPresignedGetUrl(a.getFileUrl(), ATTACHMENT_GET_URL_TTL),
                         a.getFileType().name(), a.getFileSizeBytes()))
                 .toList();
         return new ComplaintMessageSummary(message.getId(), message.getComplaintId(), message.getSenderAccountId(),
                 message.getMessageType(), message.getBody(), message.getProposalAmount(),
                 message.getProposalStatus(), message.getEvidenceRequestTargetUserId(),
-                message.getEvidenceRequestDueAt(), message.isEvidenceRequestAnswered(), attachments,
-                message.getCreatedAt());
+                message.getEvidenceRequestDueAt(), message.isEvidenceRequestAnswered(),
+                message.isEvidenceRequestPrivate(), attachments, message.getCreatedAt());
     }
 
     private RefundObligationSummary toRefundSummary(RefundObligation obligation) {
         return new RefundObligationSummary(obligation.getId(), obligation.getComplaintId(), obligation.getBookingId(),
                 obligation.getTaskerId(), obligation.getPosterId(), obligation.getTotalRefundAmount(),
                 obligation.getTaskerPaymentAmount(), obligation.getPlatformContributionAmount(),
-                obligation.getPaidAmount(), obligation.getStatus(), obligation.getDueAt(), obligation.getCheckoutUrl());
+                obligation.getPaidAmount(), obligation.getStatus(), obligation.getDueAt(), obligation.getCheckoutUrl(),
+                obligation.getCreatedAt(), obligation.getPaidAt(), obligation.getRefundedAt());
     }
 }

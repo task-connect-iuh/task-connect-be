@@ -114,8 +114,9 @@ public class ComplaintController {
 
     /** Toan bo luong tin nhan cua 1 khieu nai. */
     @GetMapping("/{id}/messages")
-    public ApiResponse<List<ComplaintMessageSummary>> listMessages(@PathVariable UUID id) {
-        return ApiResponse.ok(complaintFacade.listMessages(id));
+    public ApiResponse<List<ComplaintMessageSummary>> listMessages(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID id) {
+        return ApiResponse.ok(complaintFacade.listMessages(id, principal.accountId()));
     }
 
     /** Poster/Tasker gui de xuat so tien hoan. */

@@ -59,6 +59,12 @@ public class ComplaintMessage {
     @Column(name = "evidence_request_answered", nullable = false)
     private boolean evidenceRequestAnswered;
 
+    // Chi co y nghia khi messageType = EVIDENCE_REQUEST: true neu Admin chon "rieng tu" - chi
+    // nguoi bi evidenceRequestTargetUserId nhac den va Admin duoc thay tin nhan nay, loc o
+    // ComplaintFacadeImpl.listMessages() truoc khi tra ve cho Poster/Tasker con lai.
+    @Column(name = "evidence_request_private", nullable = false)
+    private boolean evidenceRequestPrivate;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -105,9 +111,9 @@ public class ComplaintMessage {
         return message;
     }
 
-    /** Admin yeu cau 1 ben bo sung bang chung. */
+    /** Admin yeu cau 1 ben bo sung bang chung - isPrivate=true thi chi targetUserId va Admin thay. */
     public static ComplaintMessage evidenceRequest(UUID id, UUID complaintId, UUID adminAccountId,
-            UUID targetUserId, String body, Instant dueAt, Instant now) {
+            UUID targetUserId, String body, Instant dueAt, boolean isPrivate, Instant now) {
         ComplaintMessage message = new ComplaintMessage();
         message.id = id;
         message.complaintId = complaintId;
@@ -117,6 +123,7 @@ public class ComplaintMessage {
         message.evidenceRequestTargetUserId = targetUserId;
         message.evidenceRequestDueAt = dueAt;
         message.evidenceRequestAnswered = false;
+        message.evidenceRequestPrivate = isPrivate;
         message.createdAt = now;
         return message;
     }
@@ -191,6 +198,10 @@ public class ComplaintMessage {
 
     public boolean isEvidenceRequestAnswered() {
         return evidenceRequestAnswered;
+    }
+
+    public boolean isEvidenceRequestPrivate() {
+        return evidenceRequestPrivate;
     }
 
     public Instant getCreatedAt() {

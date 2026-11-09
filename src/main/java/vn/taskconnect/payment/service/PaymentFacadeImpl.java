@@ -981,6 +981,8 @@ class PaymentFacadeImpl implements PaymentFacade {
             payout = payOsClient.createPayout(idempotencyKey, amount, description, bankAccount.getBankBin(),
                     bankAccountNumber, idempotencyKey);
         } catch (PayOsApiException e) {
+            log.warn("PayOS payoutToBankAccount that bai cho bankAccountId={}, ownerAccountId={}, amount={}: {}",
+                    bankAccountId, ownerAccountId, amount, e.getMessage());
             throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
         }
         return payout.id();

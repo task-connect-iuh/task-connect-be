@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import vn.taskconnect.booking.api.BookingStatus;
+import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
 
@@ -38,7 +39,12 @@ import vn.taskconnect.task.api.TaskApplicationStatus;
  * da duoc resolve san trong toApplicationResponse(), null khi hasBooking=false. bookingCompletedAt
  * them cung luc - moc Poster "Xac nhan hoan tat" (BookingSummary.completedAt), de FE tinh dem
  * nguoc 72h cua so mo khieu nai (TaskDetailPage.tsx) ma khong phai doan tu task.updatedAt (truong
- * do bi ghi de boi cac thay doi khac sau COMPLETED).
+ * do bi ghi de boi cac thay doi khac sau COMPLETED). paymentMethod them (module Khieu nai,
+ * 2026-11-09) - lay thang tu BookingSummary.paymentMethod (da co san tu 2026-10-02, chi chua
+ * tung duoc expose qua DTO nay), null khi hasBooking=false. FE dung de tinh dung ty le chia hoan
+ * tien 92/8 (FULL_ESCROW) hay Tasker tra lai toan bo (FEE_ONLY_ESCROW) o man khieu nai - truoc
+ * khi co field nay FE luon doc undefined/null va mac dinh coi nhu FULL_ESCROW, sai voi booking
+ * FEE_ONLY_ESCROW (nguoi dung bao loi 2026-11-09).
  */
 public record TaskApplicationResponse(
         UUID id,
@@ -60,6 +66,7 @@ public record TaskApplicationResponse(
         Instant escrowExpiresAt,
         List<TaskApplicationEventResponse> events,
         UUID bookingId,
-        Instant bookingCompletedAt
+        Instant bookingCompletedAt,
+        PaymentMethod paymentMethod
 ) {
 }
