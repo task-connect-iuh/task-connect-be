@@ -110,21 +110,66 @@ public interface ComplaintFacade {
     ComplaintMessageSummary sendMessage(UUID complaintId, UUID senderId, String body, List<String> attachmentFileUrls);
 
     /**
-     * Poster/Tasker gui de xuat so tien hoan. Neu nguoi nay dang co 1 de xuat PENDING truoc do,
+     * Poster/Tasker gui de xuat so tien hoan, HOAC de xuat "lam lai, khong hoan tien"
+     * (isRedoOffer=true, 2026-11-09) - khi do amount bi bo qua (ep 0), reworkItems la danh sach
+     * hang muc can lam lai, bat buoc khong rong (nem BusinessException(CPL-400-
+     * CPL_REWORK_ITEMS_REQUIRED) neu rong). Neu nguoi nay dang co 1 de xuat PENDING truoc do,
      * tu dong chuyen de xuat cu sang SUPERSEDED. Nem BusinessException(CPL-404-CPL_NOT_FOUND) neu
      * khong ton tai, BusinessException(CPL-403-CPL_NOT_PARTICIPANT) neu senderId khong phai
      * Poster/Tasker cua khieu nai nay (Admin khong duoc de xuat - BusinessException(CPL-403-
      * CPL_ADMIN_CANNOT_PROPOSE)), BusinessException(CPL-409-...) neu khieu nai khong con NEGOTIATING.
      */
-    ComplaintMessageSummary sendProposal(UUID complaintId, UUID senderId, long amount, String note);
+    ComplaintMessageSummary sendProposal(UUID complaintId, UUID senderId, long amount, String note,
+            boolean isRedoOffer, List<String> reworkItems);
 
     /**
      * Ben kia (khong phai nguoi gui) chap nhan 1 de xuat - chuyen Complaint sang AGREED, tao
-     * RefundObligation neu amount > 0. Nem BusinessException(CPL-404-CPL_NOT_FOUND) neu khong
-     * ton tai, BusinessException(CPL-409-CPL_PROPOSAL_NOT_PENDING) neu de xuat khong con PENDING,
-     * BusinessException(CPL-403-CPL_CANNOT_ACCEPT_OWN_PROPOSAL) neu userId chinh la nguoi gui.
+     * RefundObligation neu amount > 0, HOAC (2026-11-09) neu de xuat la isRedoOffer thi goi
+     * BookingFacade.startRework() thay vi tao RefundObligation (khong thu phi/hoan tien gi).
+     * Nem BusinessException(CPL-404-CPL_NOT_FOUND) neu khong ton tai,
+     * BusinessException(CPL-409-CPL_PROPOSAL_NOT_PENDING) neu de xuat khong con PENDING,
+     * BusinessException(CPL-403-CPL_CANNOT_ACCEPT_OWN_PROPOSAL) neu userId chinh la nguoi gui,
+     * BusinessException(CPL-409-CPL_REWORK_NOT_ALLOWED) neu la de xuat redo nhung booking da dung
+     * het luot lam lai.
      */
     ComplaintSummary acceptProposal(UUID complaintId, UUID messageId, UUID userId);
+
+    /**
+     * Tasker nop ket qua lam lai vao thread khieu nai (2026-11-09) - tao 1 ComplaintMessage
+     * (MESSAGE, co dinh kem checkedItems/note/anh) + 1 system message, de Poster thay ngay. Goi tu
+     * TaskApplicationService NGAY SAU BookingFacade.submitRework() thanh cong (2 buoc tach rieng,
+     * tranh circular bean dependency giua Booking va Complaint - xem Javadoc
+     * BookingFacade.submitRework()). Nem BusinessException(CPL-404-CPL_NOT_FOUND) neu booking nay
+     * chua tung co khieu nai nao (khong nen xay ra - chi goi duoc tu luong rework, luon gan voi 1
+     * khieu nai da REQUIRE_REDO/redo-offer).
+     */
+    ComplaintMessageSummary recordReworkSubmission(UUID bookingId, UUID taskerId, List<String> checkedItems,
+            String note, List<String> attachmentFileUrls);
+
+    /**
+     * Poster tu choi ket qua lam lai (chua dat yeu cau, 2026-11-09) - mo lai CHINH khieu nai nay
+     * (khong tao moi) sang ARBITRATION vong 2. Goi tu TaskApplicationService (bookingId, KHONG
+     * phai complaintId - noi goi chi biet booking). Nem BusinessException(CPL-404-CPL_NOT_FOUND)
+     * neu booking nay chua tung co khieu nai nao, BusinessException(CPL-409-
+     * CPL_REWORK_NOT_ALLOWED) neu khieu nai da tung mo lai 1 lan roi (cap 1 lan/khieu nai).
+     */
+    ComplaintSummary reopenAfterRework(UUID bookingId, String reworkFailReason);
+
+    /**
+     * Tasker khong nop gi truoc han lam lai, VA requestedAmount cua khieu nai nay > 0 - tu dong
+     * tao RefundObligation (KHONG qua Admin, quyet dinh nguoi dung 2026-11-09). Goi tu
+     * BookingReworkDeadlineExpiryJob SAU khi job da goi BookingFacade.failRework().
+     */
+    void autoRefundOnReworkMissed(UUID complaintId);
+
+    /**
+     * Tasker khong nop gi truoc han lam lai, VA requestedAmount cua khieu nai nay == null/0 -
+     * KHONG tu dong, bat buoc mo lai khieu nai sang ARBITRATION vong 2 de Admin tu quyet (quyet
+     * dinh nguoi dung 2026-11-09, moi nhat - khac voi nhanh co requestedAmount > 0 o tren). Goi tu
+     * BookingReworkDeadlineExpiryJob - Booking VAN giu IN_REWORK cho toi khi Admin ket luan (xem
+     * BookingFacade.closeReworkAfterArbitration()).
+     */
+    void escalateReworkMissedToArbitration(UUID complaintId);
 
     /**
      * Ben kia tu choi 1 de xuat. Nem cac loi tuong tu {@link #acceptProposal}, tru khong co loi
@@ -169,9 +214,19 @@ public interface ComplaintFacade {
      * CPL_VERDICT_AMOUNT_INVALID) neu REFUND_POSTER ma refundAmount am hoac vuot requestedAmount/
      * gia tri booking, BusinessException(CPL-400-CPL_VERDICT_REASON_REQUIRED) neu reason trong,
      * BusinessException(CPL-400-CPL_SANCTION_DAYS_INVALID) neu sanctionDays am.
+     *
+     * <p>Addendum (2026-11-09) - them VerdictType.REQUIRE_REDO: cung di RESOLVED nhu REFUND_POSTER
+     * (chi REJECT_COMPLAINT moi di REJECTED), KHONG tao RefundObligation, goi
+     * BookingFacade.startRework(bookingId, reworkDeadlineDays) sau khi luu verdict - bat buoc
+     * reworkDeadlineDays/reworkItems khong rong (BusinessException(CPL-400-
+     * CPL_REWORK_ITEMS_REQUIRED)), va khieu nai CHUA tung mo lai 1 lan nao (BusinessException(
+     * CPL-409-CPL_REWORK_NOT_ALLOWED) - lop chan cuoi, UI phai tu an option nay). Neu khieu nai
+     * nay dang la vong phan xu thu 2 (complaint.isReopened()) va verdict la REFUND_POSTER/
+     * REJECT_COMPLAINT, goi them BookingFacade.closeReworkAfterArbitration(bookingId) de dong
+     * booking dang IN_REWORK lai.
      */
     ComplaintSummary giveVerdict(UUID complaintId, UUID adminId, VerdictType verdictType, Long refundAmount,
-            String reason, Integer sanctionDays);
+            String reason, Integer sanctionDays, Integer reworkDeadlineDays, List<String> reworkItems);
 
     /**
      * Buoc 2 (Tasker tra tien) cua RefundObligation da tao - goi PayOsClient.createPaymentLink()

@@ -67,6 +67,13 @@ public record TaskApplicationResponse(
         List<TaskApplicationEventResponse> events,
         UUID bookingId,
         Instant bookingCompletedAt,
-        PaymentMethod paymentMethod
+        PaymentMethod paymentMethod,
+        // Them 2026-11-09 (rework "lam lai, khong hoan tien") - cung nguon du lieu voi
+        // BookingSummary.reworkDueAt/reworkSubmittedAt/reworkReviewDueAt/reworkCount, null/0 khi
+        // hasBooking=false hoac booking chua tung vao IN_REWORK.
+        Instant reworkDueAt,
+        Instant reworkSubmittedAt,
+        Instant reworkReviewDueAt,
+        int reworkCount
 ) {
 }

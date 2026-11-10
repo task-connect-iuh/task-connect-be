@@ -1,5 +1,7 @@
 package vn.taskconnect.booking.repository;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -24,4 +26,17 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
      * hop PayOS thuc).
      */
     boolean existsByTaskIdAndStatus(UUID taskId, BookingStatus status);
+
+    /**
+     * Booking dang IN_REWORK, Tasker da nop nhung qua 48h Poster chua nghiem thu - dung cho
+     * BookingReworkReviewExpiryJob (2026-11-09, coi nhu dat, tu dong confirmRework()).
+     */
+    List<Booking> findByStatusAndReworkSubmittedAtIsNotNullAndReworkReviewDueAtBefore(BookingStatus status,
+            Instant now);
+
+    /**
+     * Booking dang IN_REWORK, Tasker chua nop gi va qua han lam lai - dung cho
+     * BookingReworkDeadlineExpiryJob (2026-11-09).
+     */
+    List<Booking> findByStatusAndReworkSubmittedAtIsNullAndReworkDueAtBefore(BookingStatus status, Instant now);
 }

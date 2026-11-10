@@ -20,7 +20,10 @@ public record ComplaintMessageSummary(
         boolean evidenceRequestAnswered,
         boolean evidenceRequestPrivate,
         List<AttachmentSummary> attachments,
-        Instant createdAt
+        Instant createdAt,
+        // Them 2026-11-09 (lam lai khong hoan tien) - chi co y nghia khi messageType == PROPOSAL.
+        boolean isRedoOffer,
+        List<String> reworkItems
 ) {
     public record AttachmentSummary(UUID id, String fileUrl, String fileType, long fileSizeBytes) {
     }

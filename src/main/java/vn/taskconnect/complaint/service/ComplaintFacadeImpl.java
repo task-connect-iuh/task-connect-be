@@ -249,13 +249,17 @@ class ComplaintFacadeImpl implements ComplaintFacade {
 
     @Override
     @Transactional
-    public ComplaintMessageSummary sendProposal(UUID complaintId, UUID senderId, long amount, String note) {
+    public ComplaintMessageSummary sendProposal(UUID complaintId, UUID senderId, long amount, String note,
+            boolean isRedoOffer, List<String> reworkItems) {
         Complaint complaint = requireComplaint(complaintId);
         if (isAdmin(senderId)) {
             throw new BusinessException(ErrorCode.CPL_ADMIN_CANNOT_PROPOSE);
         }
         requireParticipant(complaint, senderId);
         requireNegotiating(complaint);
+        if (isRedoOffer && (reworkItems == null || reworkItems.isEmpty())) {
+            throw new BusinessException(ErrorCode.CPL_REWORK_ITEMS_REQUIRED);
+        }
 
         Instant now = clock.instant();
         messageRepository.findTopByComplaintIdAndMessageTypeAndProposalStatusOrderByCreatedAtDesc(complaintId,
@@ -266,8 +270,8 @@ class ComplaintFacadeImpl implements ComplaintFacade {
                     messageRepository.save(existing);
                 });
 
-        ComplaintMessage proposal = ComplaintMessage.proposal(UUID.randomUUID(), complaintId, senderId, amount, note,
-                now);
+        ComplaintMessage proposal = ComplaintMessage.proposal(UUID.randomUUID(), complaintId, senderId,
+                isRedoOffer ? 0 : amount, note, isRedoOffer, joinReworkItems(reworkItems), now);
         messageRepository.save(proposal);
         ComplaintMessageSummary summary = toMessageSummary(proposal);
         publisher.publishMessage(complaintId, summary);
@@ -288,12 +292,24 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         proposal.markProposalAccepted(now);
         messageRepository.save(proposal);
         complaint.markAgreed(now);
-        complaintRepository.save(complaint);
-        if (proposal.getProposalAmount() != null && proposal.getProposalAmount() > 0) {
-            createRefundObligation(complaint, proposal.getProposalAmount(), now);
+        if (proposal.isRedoOffer()) {
+            complaint.setReworkItems(proposal.getReworkItems());
+            complaintRepository.save(complaint);
+            try {
+                bookingFacade.startRework(complaint.getBookingId(), adminFacade.getReworkDeadlineDefaultDays());
+            } catch (BusinessException e) {
+                throw new BusinessException(ErrorCode.CPL_REWORK_NOT_ALLOWED);
+            }
+        } else {
+            complaintRepository.save(complaint);
+            if (proposal.getProposalAmount() != null && proposal.getProposalAmount() > 0) {
+                createRefundObligation(complaint, proposal.getProposalAmount(), now);
+            }
         }
         publisher.publishMessage(complaintId, toMessageSummary(proposal));
-        ComplaintMessage system = saveSystemMessage(complaintId, "De xuat hoan tien da duoc chap nhan.", now);
+        String acceptedMessage = proposal.isRedoOffer() ? "De xuat lam lai da duoc chap nhan."
+                : "De xuat hoan tien da duoc chap nhan.";
+        ComplaintMessage system = saveSystemMessage(complaintId, acceptedMessage, now);
         publisher.publishMessage(complaintId, toMessageSummary(system));
         ComplaintSummary summary = toSummary(complaint);
         publisher.publishStatusChange(complaintId, summary);
@@ -380,7 +396,7 @@ class ComplaintFacadeImpl implements ComplaintFacade {
     @Override
     @Transactional
     public ComplaintSummary giveVerdict(UUID complaintId, UUID adminId, VerdictType verdictType, Long refundAmount,
-            String reason, Integer sanctionDays) {
+            String reason, Integer sanctionDays, Integer reworkDeadlineDays, List<String> reworkItems) {
         Complaint complaint = requireComplaint(complaintId);
         requireArbitration(complaint);
         if (reason == null || reason.isBlank()) {
@@ -395,25 +411,106 @@ class ComplaintFacadeImpl implements ComplaintFacade {
                 throw new BusinessException(ErrorCode.CPL_VERDICT_AMOUNT_INVALID);
             }
         }
+        if (verdictType == VerdictType.REQUIRE_REDO) {
+            if (complaint.isReopened()) {
+                throw new BusinessException(ErrorCode.CPL_REWORK_NOT_ALLOWED);
+            }
+            if (reworkDeadlineDays == null || reworkDeadlineDays <= 0 || reworkItems == null
+                    || reworkItems.isEmpty()) {
+                throw new BusinessException(ErrorCode.CPL_REWORK_ITEMS_REQUIRED);
+            }
+        }
 
         Instant now = clock.instant();
+        boolean wasReopened = complaint.isReopened();
         complaint.giveVerdict(verdictType, verdictType == VerdictType.REFUND_POSTER ? refundAmount : null, reason,
-                sanctionDays, now);
+                sanctionDays, verdictType == VerdictType.REQUIRE_REDO ? joinReworkItems(reworkItems) : null, now);
         complaintRepository.save(complaint);
         if (verdictType == VerdictType.REFUND_POSTER && refundAmount != null && refundAmount > 0) {
             createRefundObligation(complaint, refundAmount, now);
         }
+        if (verdictType == VerdictType.REQUIRE_REDO) {
+            bookingFacade.startRework(complaint.getBookingId(), reworkDeadlineDays);
+        } else if (wasReopened) {
+            bookingFacade.closeReworkAfterArbitration(complaint.getBookingId());
+        }
         if (sanctionDays != null && sanctionDays > 0) {
             userFacade.sanctionUntil(complaint.getTaskerId(), now.plus(Duration.ofDays(sanctionDays)));
         }
-        String verdictMessage = verdictType == VerdictType.REFUND_POSTER
-                ? "Admin ket luan: hoan tien cho Poster."
-                : "Admin ket luan: tu choi khieu nai.";
+        String verdictMessage = switch (verdictType) {
+            case REFUND_POSTER -> "Admin ket luan: hoan tien cho Poster.";
+            case REQUIRE_REDO -> "Admin ket luan: Tasker phai lam lai.";
+            case REJECT_COMPLAINT -> "Admin ket luan: tu choi khieu nai.";
+        };
         ComplaintMessage system = saveSystemMessage(complaintId, verdictMessage, now);
         publisher.publishMessage(complaintId, toMessageSummary(system));
         ComplaintSummary summary = toSummary(complaint);
         publisher.publishStatusChange(complaintId, summary);
         return summary;
+    }
+
+    @Override
+    @Transactional
+    public ComplaintMessageSummary recordReworkSubmission(UUID bookingId, UUID taskerId, List<String> checkedItems,
+            String note, List<String> attachmentFileUrls) {
+        Complaint complaint = complaintRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.CPL_NOT_FOUND));
+        Instant now = clock.instant();
+        String body = joinReworkItems(checkedItems) + (note == null || note.isBlank() ? "" : "\n" + note);
+        ComplaintMessage message = ComplaintMessage.message(UUID.randomUUID(), complaint.getId(), taskerId, body,
+                now);
+        messageRepository.save(message);
+        saveAttachments(message.getId(), attachmentFileUrls, now);
+        ComplaintMessageSummary summary = toMessageSummary(message);
+        publisher.publishMessage(complaint.getId(), summary);
+        ComplaintMessage system = saveSystemMessage(complaint.getId(), "Tasker da nop ket qua lam lai.", now);
+        publisher.publishMessage(complaint.getId(), toMessageSummary(system));
+        return summary;
+    }
+
+    @Override
+    @Transactional
+    public ComplaintSummary reopenAfterRework(UUID bookingId, String reworkFailReason) {
+        Complaint complaint = complaintRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.CPL_NOT_FOUND));
+        Instant now = clock.instant();
+        try {
+            complaint.reopen(reworkFailReason, now);
+        } catch (IllegalStateException e) {
+            throw new BusinessException(ErrorCode.CPL_REWORK_NOT_ALLOWED);
+        }
+        complaintRepository.save(complaint);
+        ComplaintMessage system = saveSystemMessage(complaint.getId(),
+                "Poster chua dong y ket qua lam lai, khieu nai duoc mo lai de Admin phan xu.", now);
+        publisher.publishMessage(complaint.getId(), toMessageSummary(system));
+        ComplaintSummary summary = toSummary(complaint);
+        publisher.publishStatusChange(complaint.getId(), summary);
+        return summary;
+    }
+
+    @Override
+    @Transactional
+    public void autoRefundOnReworkMissed(UUID complaintId) {
+        Complaint complaint = requireComplaint(complaintId);
+        Instant now = clock.instant();
+        createRefundObligation(complaint, complaint.getRequestedAmount(), now);
+        ComplaintMessage system = saveSystemMessage(complaintId,
+                "Tasker khong nop ket qua lam lai dung han, he thong tu dong tao nghia vu hoan tien.", now);
+        publisher.publishMessage(complaintId, toMessageSummary(system));
+    }
+
+    @Override
+    @Transactional
+    public void escalateReworkMissedToArbitration(UUID complaintId) {
+        Complaint complaint = requireComplaint(complaintId);
+        Instant now = clock.instant();
+        complaint.reopen("TASKER_MISSED_DEADLINE", now);
+        complaintRepository.save(complaint);
+        ComplaintMessage system = saveSystemMessage(complaintId,
+                "Tasker khong nop ket qua lam lai dung han, khieu nai duoc chuyen cho Admin phan xu.", now);
+        publisher.publishMessage(complaintId, toMessageSummary(system));
+        ComplaintSummary summary = toSummary(complaint);
+        publisher.publishStatusChange(complaintId, summary);
     }
 
     @Override
@@ -634,7 +731,25 @@ class ComplaintFacadeImpl implements ComplaintFacade {
                 complaint.getRequestedOutcome(), complaint.getRequestedAmount(), complaint.getRefundBankAccountId(),
                 complaint.getStatus(), complaint.getVerdictType(), complaint.getVerdictRefundAmount(),
                 complaint.getVerdictReason(), complaint.getVerdictSanctionDays(), complaint.getNegotiationExpiresAt(),
-                complaint.getEscalatedAt(), complaint.getCreatedAt(), complaint.getUpdatedAt());
+                complaint.getEscalatedAt(), complaint.getCreatedAt(), complaint.getUpdatedAt(),
+                complaint.isReopened(), complaint.getReopenedAt(), complaint.getReworkFailReason(),
+                splitReworkItems(complaint.getReworkItems()));
+    }
+
+    /** Noi danh sach hang muc lam lai bang "\n" de luu vao 1 cot TEXT - rong/null -> null. */
+    private String joinReworkItems(List<String> reworkItems) {
+        if (reworkItems == null || reworkItems.isEmpty()) {
+            return null;
+        }
+        return String.join("\n", reworkItems);
+    }
+
+    /** Tach lai danh sach hang muc lam lai tu cot TEXT - null/rong -> list rong (khong null, de FE khong phai tu kiem tra). */
+    private List<String> splitReworkItems(String reworkItems) {
+        if (reworkItems == null || reworkItems.isBlank()) {
+            return List.of();
+        }
+        return List.of(reworkItems.split("\n"));
     }
 
     /**
@@ -655,7 +770,8 @@ class ComplaintFacadeImpl implements ComplaintFacade {
                 message.getMessageType(), message.getBody(), message.getProposalAmount(),
                 message.getProposalStatus(), message.getEvidenceRequestTargetUserId(),
                 message.getEvidenceRequestDueAt(), message.isEvidenceRequestAnswered(),
-                message.isEvidenceRequestPrivate(), attachments, message.getCreatedAt());
+                message.isEvidenceRequestPrivate(), attachments, message.getCreatedAt(), message.isRedoOffer(),
+                splitReworkItems(message.getReworkItems()));
     }
 
     private RefundObligationSummary toRefundSummary(RefundObligation obligation) {

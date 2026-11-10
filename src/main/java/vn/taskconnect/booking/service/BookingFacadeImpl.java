@@ -499,6 +499,81 @@ class BookingFacadeImpl implements BookingFacade {
                 booking.getTaskerId()));
     }
 
+    /**
+     * COMPLETED -> IN_REWORK (them 2026-11-09) - goi tu ComplaintFacadeImpl, chi biet bookingId
+     * (khong phai applicationId) nen tra cuu truc tiep qua bookingRepository.findById(). KHONG
+     * goi nguoc lai ComplaintFacade o day (xem Javadoc BookingFacade.startRework()).
+     */
+    @Override
+    @Transactional
+    public BookingSummary startRework(UUID bookingId, int reworkDeadlineDays) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        if (booking.getStatus() != BookingStatus.COMPLETED || booking.getReworkCount() != 0) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_IN_REWORK);
+        }
+        Instant now = clock.instant();
+        booking.startRework(now.plus(java.time.Duration.ofDays(reworkDeadlineDays)), now);
+        realtimePublisher.publishStatusChange(booking.getApplicationId(), booking.getStatus(), now);
+        return toSummary(booking);
+    }
+
+    /** Tasker nop ket qua lam lai (2026-11-09) - xem Javadoc BookingFacade.submitRework(). */
+    @Override
+    @Transactional
+    public BookingSummary submitRework(UUID applicationId, UUID actingTaskerId) {
+        Booking booking = requireBooking(applicationId);
+        if (!booking.getTaskerId().equals(actingTaskerId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (booking.getStatus() != BookingStatus.IN_REWORK || booking.getReworkSubmittedAt() != null) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_IN_REWORK);
+        }
+        Instant now = clock.instant();
+        booking.submitRework(now.plus(java.time.Duration.ofHours(48)), now);
+        realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        return toSummary(booking);
+    }
+
+    /** Poster xac nhan lam lai dat yeu cau (2026-11-09) - xem Javadoc BookingFacade.confirmRework(). */
+    @Override
+    @Transactional
+    public BookingSummary confirmRework(UUID applicationId, UUID actingPosterId) {
+        Booking booking = requireBooking(applicationId);
+        if (!booking.getPosterId().equals(actingPosterId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (booking.getStatus() != BookingStatus.IN_REWORK || booking.getReworkSubmittedAt() == null) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_IN_REWORK);
+        }
+        Instant now = clock.instant();
+        booking.confirmRework(now);
+        realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        return toSummary(booking);
+    }
+
+    /** Dong booking sau vong phan xu thu 2 (2026-11-09) - xem Javadoc BookingFacade.closeReworkAfterArbitration(). */
+    @Override
+    @Transactional
+    public void closeReworkAfterArbitration(UUID bookingId) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        Instant now = clock.instant();
+        booking.closeReworkAfterArbitration(now);
+        realtimePublisher.publishStatusChange(booking.getApplicationId(), booking.getStatus(), now);
+    }
+
+    /** Tasker bo lo han lam lai, co hoan tien tu dong (2026-11-09) - xem Javadoc BookingFacade.failRework(). */
+    @Override
+    @Transactional
+    public void failRework(UUID bookingId) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        Instant now = clock.instant();
+        booking.failRework(now);
+        realtimePublisher.publishStatusChange(booking.getApplicationId(), booking.getStatus(), now);
+    }
+
     /** Booking phai ton tai cho application nay - BOOKING_NOT_FOUND neu UC11 chua tung chon ung vien nay. */
     private Booking requireBooking(UUID applicationId) {
         return bookingRepository.findByApplicationId(applicationId)
@@ -527,6 +602,7 @@ class BookingFacadeImpl implements BookingFacade {
         return new BookingSummary(booking.getId(), booking.getApplicationId(), booking.getTaskId(),
                 booking.getPosterId(), booking.getTaskerId(), booking.getFeeBaseAmount(),
                 booking.getPaymentMethod(), booking.getStatus(), booking.getScheduledAt(), platformFee,
-                taskerNetAmount, checkoutUrl, escrowExpiresAt, booking.getCompletedAt());
+                taskerNetAmount, checkoutUrl, escrowExpiresAt, booking.getCompletedAt(), booking.getReworkDueAt(),
+                booking.getReworkSubmittedAt(), booking.getReworkReviewDueAt(), booking.getReworkCount());
     }
 }

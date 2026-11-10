@@ -28,7 +28,9 @@ import vn.taskconnect.task.dto.request.ConfirmExtraCostPriceRequest;
 import vn.taskconnect.task.dto.request.ExtraCostImageUploadUrlRequest;
 import vn.taskconnect.task.dto.request.InquireRequest;
 import vn.taskconnect.task.dto.request.InviteTaskerRequest;
+import vn.taskconnect.task.dto.request.RejectReworkRequest;
 import vn.taskconnect.task.dto.request.SubmitExtraCostBatchRequest;
+import vn.taskconnect.task.dto.request.SubmitReworkRequest;
 import vn.taskconnect.task.dto.request.UpdateBookingLocationRequest;
 import vn.taskconnect.task.dto.request.WithdrawExtraCostBatchRequest;
 import vn.taskconnect.task.dto.response.BookingRedirectResponse;
@@ -491,6 +493,33 @@ public class TaskApplicationController {
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
         return ApiResponse.ok(applicationService
                 .requestPlatformFeeObligationCheckoutLink(applicationId, principal.accountId()).orElse(null));
+    }
+
+    /** Tasker nop ket qua lam lai (2026-11-09) - Booking van IN_REWORK, mo cua so 48h cho Poster nghiem thu. */
+    @PostMapping("/applications/{applicationId}/booking/rework/submit")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<BookingSummary> submitBookingRework(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId, @Valid @RequestBody SubmitReworkRequest request) {
+        return ApiResponse.ok(applicationService.submitRework(applicationId, principal.accountId(),
+                request.checkedItems(), request.note(), request.attachmentFileUrls()), "Đã nộp kết quả làm lại.");
+    }
+
+    /** Poster xac nhan lam lai dat yeu cau (2026-11-09) - Booking IN_REWORK -> COMPLETED. */
+    @PostMapping("/applications/{applicationId}/booking/rework/confirm")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingSummary> confirmBookingRework(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.confirmRework(applicationId, principal.accountId()),
+                "Đã xác nhận kết quả làm lại.");
+    }
+
+    /** Poster tu choi ket qua lam lai (2026-11-09) - mo lai khieu nai sang phan xu vong 2, Booking van IN_REWORK. */
+    @PostMapping("/applications/{applicationId}/booking/rework/reject")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingSummary> rejectBookingRework(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId, @Valid @RequestBody RejectReworkRequest request) {
+        return ApiResponse.ok(applicationService.rejectRework(applicationId, principal.accountId(), request.reason()),
+                "Đã mở lại khiếu nại để Admin phân xử.");
     }
 
     /** Xin presigned URL de Tasker tu tai 1 anh minh chung chi phi phat sinh len S3. */

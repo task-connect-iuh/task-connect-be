@@ -112,6 +112,12 @@ public record MyApplicationResponse(
         Instant taskReviewedAt,
         Double distanceKm,
         Instant bookingCompletedAt,
-        PaymentMethod paymentMethod
+        PaymentMethod paymentMethod,
+        // Them 2026-11-09 (rework "lam lai, khong hoan tien") - cung nguon du lieu voi
+        // TaskApplicationResponse ben phia Poster (xem Javadoc do).
+        Instant reworkDueAt,
+        Instant reworkSubmittedAt,
+        Instant reworkReviewDueAt,
+        int reworkCount
 ) {
 }

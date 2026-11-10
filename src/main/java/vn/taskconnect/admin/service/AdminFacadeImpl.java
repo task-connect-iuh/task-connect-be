@@ -29,6 +29,7 @@ class AdminFacadeImpl implements AdminFacade {
     private static final String KEY_COMPLAINT_NEGOTIATION_HOURS = "complaint_negotiation_hours";
     private static final String KEY_COMPLAINT_ARBITRATION_SLA_HOURS = "complaint_arbitration_sla_hours";
     private static final String KEY_REFUND_OBLIGATION_PAYMENT_DEADLINE_DAYS = "refund_obligation_payment_deadline_days";
+    private static final String KEY_REWORK_DEADLINE_DEFAULT_DAYS = "rework_deadline_default_days";
 
     private final AdminSystemParameterRepository repository;
 
@@ -148,6 +149,12 @@ class AdminFacadeImpl implements AdminFacade {
     @Override
     public long getRefundObligationPaymentDeadlineDays() {
         return Long.parseLong(requireParam(KEY_REFUND_OBLIGATION_PAYMENT_DEADLINE_DAYS));
+    }
+
+    /** Doc va parse "rework_deadline_default_days" thanh so nguyen. */
+    @Override
+    public int getReworkDeadlineDefaultDays() {
+        return Integer.parseInt(requireParam(KEY_REWORK_DEADLINE_DEFAULT_DAYS));
     }
 
     /** Doc gia tri chuoi tho cua 1 tham so - nem IllegalStateException neu chua seed (loi cau hinh, khong phai loi nguoi dung). */

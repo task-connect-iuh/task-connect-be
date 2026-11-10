@@ -98,6 +98,18 @@ public class Complaint {
     @Column(name = "resolved_at")
     private Instant resolvedAt;
 
+    @Column(name = "is_reopened", nullable = false)
+    private boolean isReopened;
+
+    @Column(name = "reopened_at")
+    private Instant reopenedAt;
+
+    @Column(name = "rework_fail_reason", length = 500)
+    private String reworkFailReason;
+
+    @Column(name = "rework_items", length = 4000)
+    private String reworkItems;
+
     protected Complaint() {
         // JPA
     }
@@ -158,16 +170,50 @@ public class Complaint {
         this.updatedAt = now;
     }
 
-    /** Admin ket luan - ARBITRATION -> (RESOLVED | REJECTED), luu lai toan bo chi tiet ket luan. */
+    /**
+     * Admin ket luan - ARBITRATION -> (RESOLVED | REJECTED), luu lai toan bo chi tiet ket luan.
+     * REQUIRE_REDO cung di toi RESOLVED (giong REFUND_POSTER) - chi REJECT_COMPLAINT moi di
+     * REJECTED. reworkItems chi co y nghia khi verdictType == REQUIRE_REDO.
+     */
     public void giveVerdict(VerdictType verdictType, Long verdictRefundAmount, String verdictReason,
-            Integer verdictSanctionDays, Instant now) {
+            Integer verdictSanctionDays, String reworkItems, Instant now) {
         requireStatus(ComplaintStatus.ARBITRATION);
         this.verdictType = verdictType;
         this.verdictRefundAmount = verdictRefundAmount;
         this.verdictReason = verdictReason;
         this.verdictSanctionDays = verdictSanctionDays;
-        this.status = verdictType == VerdictType.REFUND_POSTER ? ComplaintStatus.RESOLVED : ComplaintStatus.REJECTED;
+        this.status = verdictType == VerdictType.REJECT_COMPLAINT ? ComplaintStatus.REJECTED : ComplaintStatus.RESOLVED;
+        if (verdictType == VerdictType.REQUIRE_REDO) {
+            this.reworkItems = reworkItems;
+        }
         this.resolvedAt = now;
+        this.updatedAt = now;
+    }
+
+    /** Luu danh sach hang muc lam lai khi 2 ben tu thoa thuan (acceptProposal voi isRedoOffer). */
+    public void setReworkItems(String reworkItems) {
+        this.reworkItems = reworkItems;
+    }
+
+    /**
+     * Mo lai CHINH complaint nay sang ARBITRATION vong 2 - dung khi Poster reject rework, hoac
+     * Tasker khong nop gi truoc han ma requestedAmount == 0 (bat buoc qua Admin, quyet dinh nguoi
+     * dung). Chi cho phep tu RESOLVED/AGREED VA chua tung reopen (toi da 1 lan/complaint). Nem
+     * IllegalStateException neu pham 1 trong 2 dieu kien tren - gate "dep" (BusinessException) da
+     * lam o ComplaintFacadeImpl truoc khi toi day.
+     */
+    public void reopen(String reworkFailReason, Instant now) {
+        if (status != ComplaintStatus.RESOLVED && status != ComplaintStatus.AGREED) {
+            throw new IllegalStateException("Khieu nai " + id + " khong o trang thai cho phep mo lai.");
+        }
+        if (isReopened) {
+            throw new IllegalStateException("Khieu nai " + id + " da duoc mo lai 1 lan roi.");
+        }
+        this.status = ComplaintStatus.ARBITRATION;
+        this.isReopened = true;
+        this.reopenedAt = now;
+        this.escalatedAt = now;
+        this.reworkFailReason = reworkFailReason;
         this.updatedAt = now;
     }
 
@@ -259,5 +305,21 @@ public class Complaint {
 
     public Instant getResolvedAt() {
         return resolvedAt;
+    }
+
+    public boolean isReopened() {
+        return isReopened;
+    }
+
+    public Instant getReopenedAt() {
+        return reopenedAt;
+    }
+
+    public String getReworkFailReason() {
+        return reworkFailReason;
+    }
+
+    public String getReworkItems() {
+        return reworkItems;
     }
 }

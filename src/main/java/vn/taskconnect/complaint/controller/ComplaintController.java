@@ -124,7 +124,7 @@ public class ComplaintController {
     public ApiResponse<ComplaintMessageSummary> sendProposal(@AuthenticationPrincipal AuthenticatedPrincipal principal,
             @PathVariable UUID id, @Valid @RequestBody SendProposalRequest request) {
         ComplaintMessageSummary summary = complaintFacade.sendProposal(id, principal.accountId(), request.amount(),
-                request.note());
+                request.note(), request.isRedoOffer(), request.reworkItems());
         return ApiResponse.ok(summary);
     }
 

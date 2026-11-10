@@ -238,6 +238,21 @@ public final class ChatSystemMessages {
         return taskerName + " đã báo công việc hoàn tất, đang chờ bạn kiểm tra và xác nhận.";
     }
 
+    /** SYSTEM message khi Tasker nop ket qua lam lai (2026-11-09) - xem Javadoc TaskApplicationService.submitRework(). */
+    public static String taskerSubmittedRework(String taskerName) {
+        return taskerName + " đã nộp kết quả làm lại, đang chờ bạn kiểm tra trong vòng 48 giờ.";
+    }
+
+    /** SYSTEM message khi Poster xac nhan ket qua lam lai dat yeu cau (2026-11-09). */
+    public static String posterConfirmedRework() {
+        return "Người đăng đã xác nhận kết quả làm lại đạt yêu cầu.";
+    }
+
+    /** SYSTEM message khi Poster tu choi ket qua lam lai, mo lai khieu nai (2026-11-09). */
+    public static String posterRejectedRework(String reason) {
+        return "Người đăng chưa đồng ý kết quả làm lại: " + reason + " Khiếu nại được mở lại để Admin phân xử.";
+    }
+
     /**
      * SYSTEM message khi Poster bam "Xac nhan hoan tat" va giai ngan THAT thanh cong (2026-10-07,
      * quyet dinh nguoi dung) - gui cho Tasker, bao so tien THUC SU da vao vi (da tru phi nen tang).

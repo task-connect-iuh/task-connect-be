@@ -38,5 +38,9 @@ public enum BookingStatus {
     /** Poster da bam "Xac nhan hoan tat" (xem confirmCompletion()) - dong thoi Task chuyen COMPLETED qua TaskFacade.completeTask(). */
     COMPLETED,
     /** Escrow PENDING het han thanh toan (Poster khong tra qua PayOS kip trong thoi han) - chi den tu PENDING_ESCROW, xem Javadoc Booking.cancelFromPendingEscrow(). */
-    CANCELLED
+    CANCELLED,
+    /** Dang lam lai (khong hoan tien) - chi den tu COMPLETED, toi da 1 lan/booking, xem Javadoc Booking.startRework(). */
+    IN_REWORK,
+    /** Tasker khong nop gi truoc han lam lai (xem Javadoc Booking.failRework()) - chi dung khi Complaint co requestedAmount > 0, tu dong tao RefundObligation. */
+    REWORK_FAILED
 }

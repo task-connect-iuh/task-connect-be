@@ -65,6 +65,14 @@ public class ComplaintMessage {
     @Column(name = "evidence_request_private", nullable = false)
     private boolean evidenceRequestPrivate;
 
+    // Chi co y nghia khi messageType = PROPOSAL: true neu day la de xuat "lam lai, khong hoan
+    // tien" (them 2026-11-09) thay vi de xuat so tien hoan thong thuong.
+    @Column(name = "is_redo_offer", nullable = false)
+    private boolean isRedoOffer;
+
+    @Column(name = "rework_items", length = 4000)
+    private String reworkItems;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -96,9 +104,13 @@ public class ComplaintMessage {
         return message;
     }
 
-    /** De xuat so tien hoan - luon bat dau PENDING, chi Poster/Tasker duoc gui (kiem o service). */
+    /**
+     * De xuat so tien hoan - luon bat dau PENDING, chi Poster/Tasker duoc gui (kiem o service).
+     * isRedoOffer/reworkItems them 2026-11-09 - khi isRedoOffer=true day la de xuat "lam lai,
+     * khong hoan tien", proposalAmount luon 0 (bi ignore o ComplaintFacadeImpl.sendProposal()).
+     */
     public static ComplaintMessage proposal(UUID id, UUID complaintId, UUID senderAccountId, long proposalAmount,
-            String note, Instant now) {
+            String note, boolean isRedoOffer, String reworkItems, Instant now) {
         ComplaintMessage message = new ComplaintMessage();
         message.id = id;
         message.complaintId = complaintId;
@@ -107,6 +119,8 @@ public class ComplaintMessage {
         message.body = note;
         message.proposalAmount = proposalAmount;
         message.proposalStatus = ProposalStatus.PENDING;
+        message.isRedoOffer = isRedoOffer;
+        message.reworkItems = reworkItems;
         message.createdAt = now;
         return message;
     }
@@ -202,6 +216,14 @@ public class ComplaintMessage {
 
     public boolean isEvidenceRequestPrivate() {
         return evidenceRequestPrivate;
+    }
+
+    public boolean isRedoOffer() {
+        return isRedoOffer;
+    }
+
+    public String getReworkItems() {
+        return reworkItems;
     }
 
     public Instant getCreatedAt() {

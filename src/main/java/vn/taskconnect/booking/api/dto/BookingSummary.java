@@ -31,6 +31,11 @@ public record BookingSummary(
         Long taskerNetAmount,
         String checkoutUrl,
         Instant escrowExpiresAt,
-        Instant completedAt
+        Instant completedAt,
+        // Them 2026-11-09 (lam lai khong hoan tien) - xem Javadoc Booking.startRework()/submitRework().
+        Instant reworkDueAt,
+        Instant reworkSubmittedAt,
+        Instant reworkReviewDueAt,
+        int reworkCount
 ) {
 }

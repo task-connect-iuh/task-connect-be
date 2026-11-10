@@ -66,4 +66,7 @@ public interface AdminFacade {
 
     /** So ngay toi da Tasker duoc tra nghia vu hoan tien qua PayOS truoc khi bi danh dau qua han, doc tu tham so "refund_obligation_payment_deadline_days". */
     long getRefundObligationPaymentDeadlineDays();
+
+    /** So ngay mac dinh Tasker duoc lam lai khi 2 ben tu thoa thuan (khong qua Admin), doc tu tham so "rework_deadline_default_days". */
+    int getReworkDeadlineDefaultDays();
 }

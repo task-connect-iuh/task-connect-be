@@ -81,6 +81,18 @@ public class Booking {
     @Column(name = "completed_at")
     private Instant completedAt;
 
+    @Column(name = "rework_due_at")
+    private Instant reworkDueAt;
+
+    @Column(name = "rework_submitted_at")
+    private Instant reworkSubmittedAt;
+
+    @Column(name = "rework_review_due_at")
+    private Instant reworkReviewDueAt;
+
+    @Column(name = "rework_count", nullable = false)
+    private int reworkCount;
+
     protected Booking() {
         // JPA
     }
@@ -246,6 +258,84 @@ public class Booking {
         this.updatedAt = now;
     }
 
+    /**
+     * Admin ket luan REQUIRE_REDO hoac 2 ben tu thoa thuan lam lai - COMPLETED -> IN_REWORK. Nem
+     * IllegalStateException neu khong dang COMPLETED, HOAC neu reworkCount != 0 (toi da 1 lan lam
+     * lai/booking, quyet dinh nguoi dung) - lop bao ve invariant cuoi cung, gate "dep" (nem
+     * BusinessException) da lam o tang goi (BookingFacadeImpl/ComplaintFacadeImpl) truoc khi toi day.
+     */
+    public void startRework(Instant dueAt, Instant now) {
+        if (status != BookingStatus.COMPLETED) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai COMPLETED.");
+        }
+        if (reworkCount != 0) {
+            throw new IllegalStateException("Booking " + id + " da dung het luot lam lai.");
+        }
+        this.status = BookingStatus.IN_REWORK;
+        this.reworkDueAt = dueAt;
+        this.reworkSubmittedAt = null;
+        this.reworkReviewDueAt = null;
+        this.reworkCount = 1;
+        this.updatedAt = now;
+    }
+
+    /** Tasker nop lai ket qua lam lai - danh dau da nop, mo cua so 48h cho Poster nghiem thu lai. */
+    public void submitRework(Instant reviewDueAt, Instant now) {
+        if (status != BookingStatus.IN_REWORK) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai IN_REWORK.");
+        }
+        if (reworkSubmittedAt != null) {
+            throw new IllegalStateException("Booking " + id + " da nop ket qua lam lai.");
+        }
+        this.reworkSubmittedAt = now;
+        this.reworkReviewDueAt = reviewDueAt;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Poster xac nhan dat yeu cau (hoac job tu-confirm sau khi qua reworkReviewDueAt, coi nhu
+     * dat) - IN_REWORK -> COMPLETED. KHONG doi completedAt tro lai 72h mo khieu nai moi - danh
+     * dau nay chi dung 1 lan cho ca doi booking (xem Javadoc Complaint - UNIQUE(booking_id)).
+     */
+    public void confirmRework(Instant now) {
+        if (status != BookingStatus.IN_REWORK) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai IN_REWORK.");
+        }
+        if (reworkSubmittedAt == null) {
+            throw new IllegalStateException("Booking " + id + " chua nop ket qua lam lai.");
+        }
+        this.status = BookingStatus.COMPLETED;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Tasker khong nop gi truoc reworkDueAt VA complaint co requestedAmount > 0 (tu dong tao
+     * RefundObligation, khong qua Admin) - IN_REWORK -> REWORK_FAILED.
+     */
+    public void failRework(Instant now) {
+        if (status != BookingStatus.IN_REWORK) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai IN_REWORK.");
+        }
+        if (reworkSubmittedAt != null) {
+            throw new IllegalStateException("Booking " + id + " da nop ket qua lam lai.");
+        }
+        this.status = BookingStatus.REWORK_FAILED;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Dong booking sau khi Admin ket luan vong phan xu thu 2 (Poster reject rework, hoac Tasker
+     * khong nop gi + requestedAmount == 0 phai qua Admin) - IN_REWORK -> COMPLETED. KHONG doi
+     * completedAt (tranh gay hieu lam "vua hoan tat lan nua").
+     */
+    public void closeReworkAfterArbitration(Instant now) {
+        if (status != BookingStatus.IN_REWORK) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai IN_REWORK.");
+        }
+        this.status = BookingStatus.COMPLETED;
+        this.updatedAt = now;
+    }
+
     /** Id noi bo cua booking nay. */
     public UUID getId() {
         return id;
@@ -319,5 +409,25 @@ public class Booking {
     /** Thoi diem Poster "Xac nhan hoan tat" - null neu chua COMPLETED. Moc tinh cua so 72h mo khieu nai. */
     public Instant getCompletedAt() {
         return completedAt;
+    }
+
+    /** Han chot Tasker phai nop ket qua lam lai, null neu chua tung IN_REWORK. */
+    public Instant getReworkDueAt() {
+        return reworkDueAt;
+    }
+
+    /** Thoi diem Tasker nop ket qua lam lai, null neu chua nop. */
+    public Instant getReworkSubmittedAt() {
+        return reworkSubmittedAt;
+    }
+
+    /** Han chot Poster phai nghiem thu lai (48h sau khi nop), null neu chua nop. */
+    public Instant getReworkReviewDueAt() {
+        return reworkReviewDueAt;
+    }
+
+    /** So lan da lam lai (toi da 1, quyet dinh nguoi dung). */
+    public int getReworkCount() {
+        return reworkCount;
     }
 }

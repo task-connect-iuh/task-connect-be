@@ -193,4 +193,50 @@ public interface BookingFacade {
      * Nem BOOKING_NOT_FOUND neu application chua tung co booking.
      */
     void closeTaskAfterReviews(UUID applicationId);
+
+    /**
+     * Admin ket luan REQUIRE_REDO, hoac 2 ben tu thoa thuan lam lai (chap nhan 1 de xuat redo) -
+     * COMPLETED -> IN_REWORK (them 2026-11-09, UC khieu nai "lam lai, khong hoan tien"). Goi tu
+     * ComplaintFacadeImpl (biet bookingId, khong biet applicationId) - KHONG goi nguoc lai
+     * ComplaintFacade tu module Booking (tranh circular bean dependency, Complaint da phu thuoc
+     * BookingFacade tu truoc). Nem BOOKING_NOT_FOUND neu bookingId khong ton tai,
+     * BOOKING_NOT_IN_REWORK neu booking khong dang COMPLETED hoac da dung het 1 lan lam lai.
+     */
+    BookingSummary startRework(UUID bookingId, int reworkDeadlineDays);
+
+    /**
+     * Tasker bam "Nop ket qua lam lai" - danh dau da nop, mo cua so 48h (hang so co dinh, khong
+     * phai tham so Admin) cho Poster nghiem thu lai. KHONG luu checkedItems/note/anh o day - noi
+     * goi (TaskApplicationService) tu goi tiep ComplaintFacade.recordReworkSubmission() de luu
+     * vao thread khieu nai, tranh circular bean dependency voi Complaint module. Nem
+     * BOOKING_NOT_FOUND, FORBIDDEN neu actingTaskerId khong phai tasker cua booking nay,
+     * BOOKING_NOT_IN_REWORK neu booking khong dang IN_REWORK hoac da nop roi.
+     */
+    BookingSummary submitRework(UUID applicationId, UUID actingTaskerId);
+
+    /**
+     * Poster xac nhan lam lai dat yeu cau (hoac job tu-confirm sau 48h, coi nhu dat) -
+     * IN_REWORK -> COMPLETED, KHONG doi completedAt. Nem BOOKING_NOT_FOUND, FORBIDDEN neu
+     * actingPosterId khong phai poster cua booking nay, BOOKING_NOT_IN_REWORK neu booking khong
+     * dang IN_REWORK hoac Tasker chua nop.
+     */
+    BookingSummary confirmRework(UUID applicationId, UUID actingPosterId);
+
+    /**
+     * Dong booking sau khi Admin ket luan vong phan xu thu 2 (Poster reject rework, hoac Tasker
+     * khong nop gi + requestedAmount == 0) - IN_REWORK -> COMPLETED, KHONG doi completedAt. Goi
+     * tu ComplaintFacadeImpl.giveVerdict() khi complaint.isReopened(). Nem BOOKING_NOT_FOUND neu
+     * bookingId khong ton tai.
+     */
+    void closeReworkAfterArbitration(UUID bookingId);
+
+    /**
+     * Tasker khong nop gi truoc han lam lai, VA requestedAmount cua complaint > 0 (tu dong tao
+     * RefundObligation, khong qua Admin) - IN_REWORK -> REWORK_FAILED. Goi tu
+     * BookingReworkDeadlineExpiryJob TRUOC khi goi ComplaintFacade.autoRefundOnReworkMissed(), vi
+     * job nam o module Booking (query BookingRepository) nen khong vi pham circular bean
+     * dependency khi tu goi facade cua chinh module minh. Nem BOOKING_NOT_FOUND neu bookingId
+     * khong ton tai.
+     */
+    void failRework(UUID bookingId);
 }

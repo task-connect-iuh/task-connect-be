@@ -281,6 +281,8 @@ public enum ErrorCode {
             "Tasker này chưa liên kết tài khoản ngân hàng đã xác minh, không thể tạo booking."),
     EXTRA_COST_NOT_FULLY_PAID("BKG-409-EXTRA_COST_NOT_FULLY_PAID", HttpStatus.CONFLICT,
             "Còn chi phí phát sinh đã duyệt chưa thanh toán, nạp đủ tiền trước khi xác nhận hoàn tất."),
+    BOOKING_NOT_IN_REWORK("BKG-409-BOOKING_NOT_IN_REWORK", HttpStatus.CONFLICT,
+            "Booking này không ở trạng thái đang làm lại."),
 
     // --- RVW ---
     TASK_NOT_COMPLETED("RVW-409-TASK_NOT_COMPLETED", HttpStatus.CONFLICT,
@@ -398,7 +400,11 @@ public enum ErrorCode {
     CPL_UNSUPPORTED_ATTACHMENT_TYPE("CPL-400-CPL_UNSUPPORTED_ATTACHMENT_TYPE", HttpStatus.BAD_REQUEST,
             "Định dạng tệp đính kèm không được hỗ trợ."),
     CPL_MESSAGE_EMPTY("CPL-400-CPL_MESSAGE_EMPTY", HttpStatus.BAD_REQUEST,
-            "Tin nhắn phải có nội dung hoặc ít nhất một tệp đính kèm.");
+            "Tin nhắn phải có nội dung hoặc ít nhất một tệp đính kèm."),
+    CPL_REWORK_NOT_ALLOWED("CPL-409-CPL_REWORK_NOT_ALLOWED", HttpStatus.CONFLICT,
+            "Booking này đã dùng hết lượt làm lại, hoặc khiếu nại đã từng được mở lại rồi."),
+    CPL_REWORK_ITEMS_REQUIRED("CPL-400-CPL_REWORK_ITEMS_REQUIRED", HttpStatus.BAD_REQUEST,
+            "Vui lòng nhập danh sách hạng mục cần làm lại.");
 
     private final String code;
     private final HttpStatus status;

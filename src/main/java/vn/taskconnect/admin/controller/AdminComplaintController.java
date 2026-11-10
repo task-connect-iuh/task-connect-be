@@ -100,7 +100,8 @@ public class AdminComplaintController {
     public ApiResponse<ComplaintSummary> giveVerdict(@AuthenticationPrincipal AuthenticatedPrincipal principal,
             @PathVariable UUID id, @Valid @RequestBody GiveVerdictRequest request) {
         ComplaintSummary summary = complaintFacade.giveVerdict(id, principal.accountId(), request.verdictType(),
-                request.refundAmount(), request.reason(), request.sanctionDays());
+                request.refundAmount(), request.reason(), request.sanctionDays(), request.reworkDeadlineDays(),
+                request.reworkItems());
         return ApiResponse.ok(summary, "Đã ra kết luận.");
     }
 }

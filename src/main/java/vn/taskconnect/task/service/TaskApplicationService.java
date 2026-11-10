@@ -30,6 +30,7 @@ import vn.taskconnect.chat.api.ProposalStatus;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.common.geo.GeoUtils;
+import vn.taskconnect.complaint.api.ComplaintFacade;
 import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.payment.api.dto.WithdrawRequestSummary;
@@ -103,6 +104,7 @@ public class TaskApplicationService {
     private final AdminFacade adminFacade;
     private final PaymentFacade paymentFacade;
     private final TaskExtraCostService extraCostService;
+    private final ComplaintFacade complaintFacade;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
@@ -112,7 +114,7 @@ public class TaskApplicationService {
             TaskApplicantReadStateRepository applicantReadStateRepository, TaskEditEventRepository editEventRepository,
             TaskEditChangeRepository editChangeRepository,
             UserFacade userFacade, ChatFacade chatFacade, BookingFacade bookingFacade, AdminFacade adminFacade,
-            PaymentFacade paymentFacade, TaskExtraCostService extraCostService,
+            PaymentFacade paymentFacade, TaskExtraCostService extraCostService, ComplaintFacade complaintFacade,
             ApplicationEventPublisher eventPublisher, Clock clock) {
         this.taskRepository = taskRepository;
         this.imageRepository = imageRepository;
@@ -128,6 +130,7 @@ public class TaskApplicationService {
         this.adminFacade = adminFacade;
         this.paymentFacade = paymentFacade;
         this.extraCostService = extraCostService;
+        this.complaintFacade = complaintFacade;
         this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
@@ -622,7 +625,11 @@ public class TaskApplicationService {
                             timeChange.occurredAt(), price.pendingAt(), task.getRejectionReason(),
                             task.getCancelReason(), task.getReviewedAt(), distanceKm,
                             booking.map(BookingSummary::completedAt).orElse(null),
-                            booking.map(BookingSummary::paymentMethod).orElse(null));
+                            booking.map(BookingSummary::paymentMethod).orElse(null),
+                            booking.map(BookingSummary::reworkDueAt).orElse(null),
+                            booking.map(BookingSummary::reworkSubmittedAt).orElse(null),
+                            booking.map(BookingSummary::reworkReviewDueAt).orElse(null),
+                            booking.map(BookingSummary::reworkCount).orElse(0));
                 })
                 .toList();
     }
@@ -1025,6 +1032,53 @@ public class TaskApplicationService {
     }
 
     /**
+     * Tasker nop ket qua lam lai (2026-11-09) - tach 2 buoc: BookingFacade.submitRework() (doi
+     * trang thai Booking, mo cua so 48h), roi ComplaintFacade.recordReworkSubmission() (luu
+     * checkedItems/note/anh vao thread khieu nai) - tranh circular bean dependency giua Booking
+     * va Complaint (xem Javadoc BookingFacade.submitRework()).
+     */
+    @Transactional
+    public BookingSummary submitRework(UUID applicationId, UUID actingTaskerId, List<String> checkedItems,
+            String note, List<String> attachmentFileUrls) {
+        BookingSummary summary = bookingFacade.submitRework(applicationId, actingTaskerId);
+        complaintFacade.recordReworkSubmission(summary.id(), actingTaskerId, checkedItems, note,
+                attachmentFileUrls);
+        chatFacade.postSystemMessageIfOpen(applicationId,
+                ChatSystemMessages.taskerSubmittedRework(resolveDisplayName(actingTaskerId)));
+        return summary;
+    }
+
+    /** Poster xac nhan ket qua lam lai dat yeu cau (2026-11-09) - uy quyen thang cho BookingFacade. */
+    @Transactional
+    public BookingSummary confirmRework(UUID applicationId, UUID actingPosterId) {
+        BookingSummary summary = bookingFacade.confirmRework(applicationId, actingPosterId);
+        chatFacade.postSystemMessageIfOpen(applicationId, ChatSystemMessages.posterConfirmedRework());
+        return summary;
+    }
+
+    /**
+     * Poster tu choi ket qua lam lai (2026-11-09) - Booking KHONG doi trang thai o day (van
+     * IN_REWORK, cho den khi Admin ket luan vong 2 - xem Javadoc BookingFacade), CHI mo lai
+     * khieu nai qua ComplaintFacade.reopenAfterRework(). Kiem tra quyen/trang thai truc tiep tren
+     * BookingSummary (khong goi them BookingFacade.rejectRework() rieng - khong can, vi khong co
+     * entity nao cua Booking phai doi).
+     */
+    @Transactional
+    public BookingSummary rejectRework(UUID applicationId, UUID actingPosterId, String reason) {
+        BookingSummary summary = bookingFacade.findByApplicationId(applicationId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        if (!summary.posterId().equals(actingPosterId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (summary.status() != BookingStatus.IN_REWORK || summary.reworkSubmittedAt() == null) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_IN_REWORK);
+        }
+        complaintFacade.reopenAfterRework(summary.id(), reason);
+        chatFacade.postSystemMessageIfOpen(applicationId, ChatSystemMessages.posterRejectedRework(reason));
+        return summary;
+    }
+
+    /**
      * Tasker xem nghia vu nop phi nen tang (luong "tra tien mat", quyet dinh nguoi dung
      * 2026-10-15) gan voi booking cua application nay - rong neu booking do la FULL_ESCROW (chua
      * tung tao nghia vu nao) hoac chua den luc confirmCompletion() tao ra. Nem BOOKING_NOT_FOUND
@@ -1110,7 +1164,11 @@ public class TaskApplicationService {
                 price.pendingProposalProposedBy(), isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
                 booking.map(BookingSummary::escrowExpiresAt).orElse(null), toEventResponses(application),
                 booking.map(BookingSummary::id).orElse(null), booking.map(BookingSummary::completedAt).orElse(null),
-                booking.map(BookingSummary::paymentMethod).orElse(null));
+                booking.map(BookingSummary::paymentMethod).orElse(null),
+                booking.map(BookingSummary::reworkDueAt).orElse(null),
+                booking.map(BookingSummary::reworkSubmittedAt).orElse(null),
+                booking.map(BookingSummary::reworkReviewDueAt).orElse(null),
+                booking.map(BookingSummary::reworkCount).orElse(0));
     }
 
     /**
