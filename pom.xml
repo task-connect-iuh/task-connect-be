@@ -24,6 +24,7 @@
         <awssdk.version>2.46.18</awssdk.version>
         <google-api-client.version>2.9.0</google-api-client.version>
         <firebase-admin.version>9.5.0</firebase-admin.version>
+        <poi.version>5.3.0</poi.version>
     </properties>
 
     <dependencyManagement>
@@ -155,6 +156,18 @@
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <optional>true</optional>
+        </dependency>
+
+        <!-- Xuat file Excel .xlsx cho trang Tong quan Admin -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi</artifactId>
+            <version>${poi.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>${poi.version}</version>
         </dependency>
 
         <!-- Test. Rule 40 cam thay MariaDB bang H2 -->

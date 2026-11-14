@@ -50,13 +50,9 @@ import vn.taskconnect.user.api.LocationType;
  * thoi gian nay de gop banner "doi thoi gian" va "de xuat gia" thanh 1 the duy nhat, sap xep thu
  * tu hien thi theo thoi gian xay ra truoc-sau thay vi thu tu co dinh (yeu cau nguoi dung, man
  * ApplicationRow o TaskerJobsPage.tsx).
- * taskRejectionReason/taskCancelReason/taskReviewedAt them (2026-10-13, yeu cau nguoi dung) -
- * doc lai Task.rejectionReason/cancelReason/reviewedAt (da co san tu truoc, TaskResponse ben
- * Poster da dung) de FE dung cho the "Ung tuyen da dong" cua Tasker khi task bi Admin tu choi
- * hoac Poster huy - taskReviewedAt la thoi diem Admin xu ly hau kiem gan nhat (chi khac null khi
- * task da tung bi Admin tu choi/xac nhan khong vi pham), dung lam moc thoi gian cho truong hop
- * taskStatus=REJECTED vi don ung tuyen khong co respondedAt rieng cho su kien nay (status cua
- * chinh don khong doi khi Admin tu choi CA cong viec).
+ * taskCancelReason them (2026-10-13, yeu cau nguoi dung) - doc lai Task.cancelReason (da co
+ * san tu truoc, TaskResponse ben Poster da dung) de FE dung cho the "Ung tuyen da dong" cua
+ * Tasker khi Poster huy viec.
  * distanceKm them (2026-10-15, yeu cau nguoi dung) - khoang cach haversine giua toa do ho so
  * Tasker (UserFacade.findOwnLocation) va taskLat/taskLng, dung cho the "Viec cua toi" o
  * TaskerJobsPage.tsx. Null neu Tasker chua khai bao toa do trong ho so (tai khoan cu) - FE an
@@ -107,9 +103,7 @@ public record MyApplicationResponse(
         TaskApplicationInitiator pendingProposalProposedBy,
         Instant timeChangedAt,
         Instant pendingProposalAt,
-        String taskRejectionReason,
         String taskCancelReason,
-        Instant taskReviewedAt,
         Double distanceKm,
         Instant bookingCompletedAt,
         PaymentMethod paymentMethod,

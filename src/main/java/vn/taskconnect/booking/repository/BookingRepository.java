@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.entity.Booking;
 
@@ -39,4 +41,38 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
      * BookingReworkDeadlineExpiryJob (2026-11-09).
      */
     List<Booking> findByStatusAndReworkSubmittedAtIsNullAndReworkDueAtBefore(BookingStatus status, Instant now);
+
+    /** Dem so booking theo tung trang thai - dung cho AdminDashboardService (donut "Phan bo trang thai Booking"). */
+    @Query("select b.status as status, count(b) as cnt from Booking b group by b.status")
+    List<BookingStatusCount> countByStatusGrouped();
+
+    /** Thoi diem tao cua moi booking trong [from, to) - dung cho AdminDashboardService gom nhom "Booking moi". */
+    @Query("select b.createdAt from Booking b where b.createdAt >= :from and b.createdAt < :to")
+    List<Instant> findCreatedAtByCreatedAtBetween(@Param("from") Instant from, @Param("to") Instant to);
+
+    /**
+     * Cac booking COMPLETED co completedAt trong [from, to) - dung cho AdminDashboardService
+     * tinh lai doanh thu phi nen tang (xem Javadoc BookingFacade.listCompletedBookingRevenuePoints()).
+     */
+    @Query("select b.completedAt as completedAt, b.feeBaseAmount as feeBaseAmount, "
+            + "b.platformFeeRate as platformFeeRate from Booking b "
+            + "where b.status = vn.taskconnect.booking.api.BookingStatus.COMPLETED "
+            + "and b.completedAt >= :from and b.completedAt < :to")
+    List<CompletedBookingRevenueRow> findCompletedRevenueRows(@Param("from") Instant from, @Param("to") Instant to);
+
+    /** Projection cho countByStatusGrouped() - interface-based projection cua Spring Data JPA. */
+    interface BookingStatusCount {
+        BookingStatus getStatus();
+
+        long getCnt();
+    }
+
+    /** Projection cho findCompletedRevenueRows(). */
+    interface CompletedBookingRevenueRow {
+        Instant getCompletedAt();
+
+        long getFeeBaseAmount();
+
+        java.math.BigDecimal getPlatformFeeRate();
+    }
 }

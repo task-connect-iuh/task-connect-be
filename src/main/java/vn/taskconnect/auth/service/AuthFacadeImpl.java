@@ -1,6 +1,8 @@
 package vn.taskconnect.auth.service;
 
+import java.time.Instant;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -33,5 +35,10 @@ class AuthFacadeImpl implements AuthFacade {
                         accountRoleRepository.findByAccountId(accountId).stream()
                                 .map(AuthAccountRole::getRole)
                                 .collect(Collectors.toCollection(LinkedHashSet::new))));
+    }
+
+    @Override
+    public List<Instant> listAccountCreatedTimestamps(Instant from, Instant to) {
+        return accountRepository.findCreatedAtByCreatedAtBetween(from, to);
     }
 }

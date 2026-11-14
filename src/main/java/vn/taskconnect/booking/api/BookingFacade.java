@@ -2,9 +2,12 @@ package vn.taskconnect.booking.api;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import vn.taskconnect.booking.api.dto.BookingEscrowSummary;
+import vn.taskconnect.booking.api.dto.BookingRevenuePoint;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 
 /**
@@ -184,6 +187,19 @@ public interface BookingFacade {
     void payoutReleasedEarnings(UUID applicationId);
 
     /**
+     * Thanh toan THAT da hoan tat chua cho booking cua application nay - FULL_ESCROW: payout cho
+     * Tasker da COMPLETED qua PayOS (PaymentWithdrawReconciliationJob xac nhan, khong phai webhook
+     * - xem Javadoc PaymentWithdrawReconciliationJob); FEE_ONLY_ESCROW: nghia vu phi nen tang da
+     * PAID (webhook PayOS that). false neu booking chua tung settlement (vd chua COMPLETED) hoac
+     * con dang PENDING/PROCESSING/OVERDUE. Dung de ReviewFacadeImpl.submit() khoa danh gia cho toi
+     * khi thanh toan THAT xong - tranh buoc "Thanh toan" va "Danh gia" tick cung luc o FE (bao cao
+     * nguoi dung 2026-11-10: truoc day FE cho phep danh gia ngay sau nghiem thu, khong co tin
+     * hieu rieng de tick "Thanh toan" truoc "Danh gia"). Nem BOOKING_NOT_FOUND neu application
+     * chua tung co booking.
+     */
+    boolean isSettlementComplete(UUID applicationId);
+
+    /**
      * Dong Task gan voi application nay sau khi CA HAI ben da cong khai danh gia (UC15,
      * 2026-10-14, quyet dinh nguoi dung) - goi tu ReviewFacadeImpl.submit() ngay sau khi phat
      * hien danh gia cua ca hai ben vua duoc publish() cung luc. Booking dong vai tro cau noi vi
@@ -239,4 +255,55 @@ public interface BookingFacade {
      * khong ton tai.
      */
     void failRework(UUID bookingId);
+
+    /**
+     * Poster huy booking truoc gio hen (tinh nang 2026-11-11, quyet dinh nguoi dung) - CONFIRMED
+     * -> CANCELLED, dong thoi huy han Task gan voi application nay (ASSIGNED -> CANCELLED thang,
+     * qua TaskFacade.cancelAfterBookingCancelled() - SUA LAI cung ngay: ban dau mo lai ve OPEN de
+     * tim Tasker khac, nguoi dung quyet dinh KHONG ghep lai nua, coi nhu huy han luon). Luong co giu escrow
+     * thuc (FULL_ESCROW) goi them PaymentFacade.refund() (hoan DU 100%, khong tru phi) CUNG
+     * transaction nay - chi doi trang thai escrow, KHONG goi PayOS (xem Javadoc
+     * PaymentFacade.refund()); tien that chi payout ve Poster o buoc rieng
+     * {@link #payoutCancellationRefund(UUID)}. Nem BOOKING_NOT_FOUND neu application chua tung
+     * duoc chon o UC11, FORBIDDEN neu actingPosterId khong phai poster cua booking nay,
+     * BOOKING_NOT_CONFIRMED neu booking khong con dang CONFIRMED (da MOVING/ARRIVED/WORKING...),
+     * BOOKING_CANCELLATION_WINDOW_EXPIRED neu con lai it hon
+     * AdminFacade.getBookingCancellationWindowHours() gio truoc scheduledAt - qua cua so nay thi
+     * cam tuyet doi, khong co duong complaint/admin (quyet dinh nguoi dung).
+     */
+    BookingSummary cancelByPoster(UUID applicationId, UUID actingPosterId);
+
+    /**
+     * Buoc 2 cua huy booking - chi ho PayOS thuc hoan tien ve dung tai khoan nguon Poster, uy
+     * quyen PaymentFacade.payoutEscrowRefund(). Goi SAU khi cancelByPoster() da commit (controller
+     * goi 2 buoc lien tiep, KHONG cung 1 transaction - cam goi API ben ngoai trong transaction
+     * dang mo). KHONG lam gi voi luong FEE_ONLY_ESCROW (chua tung giu tien thuc). KHONG
+     * @Transactional. Idempotent, an toan goi lai (EscrowRefundPayoutJob tu dong retry neu PayOS
+     * loi tam thoi). Nem BOOKING_NOT_FOUND neu application chua tung duoc chon o UC11.
+     */
+    void payoutCancellationRefund(UUID applicationId);
+
+    /**
+     * Anh chup so luong booking theo tung trang thai HIEN TAI (khong loc theo thoi gian) - dung
+     * boi AdminDashboardService cho donut "Phan bo trang thai Booking" (xem
+     * design_handoff_admin_dashboard/README.md muc 2/6). Tra du moi gia tri cua
+     * {@link BookingStatus}, ke ca 0, de legend FE on dinh.
+     */
+    Map<BookingStatus, Long> countBookingsByStatus();
+
+    /**
+     * Thoi diem tao cua moi booking trong khoang {@code [from, to)} - dung boi
+     * AdminDashboardService de gom nhom "Booking moi" theo Ngay/Thang/Quy/Nam (admin tu bucket).
+     */
+    List<Instant> listBookingCreatedTimestamps(Instant from, Instant to);
+
+    /**
+     * Cac booking COMPLETED co {@code completedAt} trong khoang {@code [from, to)} - dung boi
+     * AdminDashboardService de tinh lai doanh thu phi nen tang (phi khong luu san tren Booking).
+     * Moi phan tu mang theo {@code feeBaseAmount}/{@code platformFeeRate} da chot san tren chinh
+     * booking do - admin layer tu nhan + lam tron XUONG TUNG booking roi moi cong tong, dung dung
+     * cong thuc trong {@code BookingFacadeImpl.confirmCompletion()} (xem Javadoc
+     * BookingRevenuePoint).
+     */
+    List<BookingRevenuePoint> listCompletedBookingRevenuePoints(Instant from, Instant to);
 }

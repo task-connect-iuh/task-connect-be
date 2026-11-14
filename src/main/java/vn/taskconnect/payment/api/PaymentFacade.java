@@ -101,15 +101,27 @@ public interface PaymentFacade {
     EscrowHoldSummary release(UUID bookingId, long taskerNetAmount);
 
     /**
-     * Hoan tien (moi) - dung khi huy 1 booking con dang CONFIRMED (truoc khi Tasker bam "Bat dau
-     * di chuyen" - quy tac huy ngoai pham vi module Payment, Booking tu quyet dinh khi nao duoc
-     * goi method nay). Cong lai TOAN BO heldAmount hien tai vao vi Poster (khong tru phi - khac
-     * release(), huy truoc khi lam viec thi hoan du 100%), ghi 1 dong payment_wallet_transactions
-     * loai ESCROW_REFUND, chuyen payment_escrow_holds.status sang REFUNDED. Nem
+     * Hoan tien - dung khi huy 1 booking con dang CONFIRMED (truoc khi Tasker bam "Bat dau di
+     * chuyen" - quy tac huy ngoai pham vi module Payment, Booking tu quyet dinh khi nao duoc goi
+     * method nay). Hoan DU 100% heldAmount (khong tru phi - khac release()), CHI doi
+     * payment_escrow_holds.status sang REFUNDED trong transaction nay - KHONG goi PayOS (cam goi
+     * API ben ngoai trong transaction). Tien that chi thuc su ve tay Poster sau khi caller goi
+     * tiep {@link #payoutEscrowRefund(UUID)} (buoc rieng, non-transactional). Nem
      * BusinessException(PAY-404-ESCROW_NOT_FOUND) neu booking chua tung duoc giu tien,
      * BusinessException(PAY-409-ESCROW_NOT_HELD) neu da giai ngan hoac hoan tien roi (goi lai lan 2).
      */
     EscrowHoldSummary refund(UUID bookingId);
+
+    /**
+     * Chi ho PayOS thuc hoan tien ve dung tai khoan ngan hang Poster da dung de thanh toan luc
+     * tao escrow (payer_bank_bin/payer_account_number_enc capture luc markHeld()) - buoc TIEP
+     * THEO cua refund(), goi SAU khi transaction cua refund() da commit (khong @Transactional -
+     * co goi PayOsClient). Khong lam gi (no-op) neu hold chua REFUNDED hoac da co
+     * refundPayosPayoutId roi (idempotent, an toan goi lai nhieu lan tu EscrowRefundPayoutJob).
+     * Nem BusinessException(PAY-503-PAYOS_UNAVAILABLE) neu PayOS loi - caller (controller/job)
+     * tu quyet dinh retry, khong duoc chan response chinh cua buoc huy booking.
+     */
+    void payoutEscrowRefund(UUID bookingId);
 
     /**
      * So du vi hien tai cua 1 tai khoan (Checkpoint 7 - rut tien Tasker). Tra ve balance = 0 (KHONG
@@ -199,6 +211,15 @@ public interface PaymentFacade {
      * nhanh loi PayOS, chi tra ve WithdrawRequestSummary voi status PENDING + nextRetryAt.
      */
     WithdrawRequestSummary payoutReleasedEarnings(UUID bookingId);
+
+    /**
+     * Trang thai yeu cau chi tra tu dong gan voi 1 booking (tao boi {@link #release}) - rong neu
+     * booking do chua tung duoc giai ngan (release() chua goi, hoac la FEE_ONLY_ESCROW khong co
+     * buoc nay, xem Javadoc BookingFacadeImpl.payoutReleasedEarnings()). Dung de Booking/Task doc
+     * xem payout THAT su da COMPLETED (PayOS xac nhan qua PaymentWithdrawReconciliationJob) hay
+     * con PENDING/PROCESSING - xem Javadoc BookingFacade.isSettlementComplete().
+     */
+    Optional<WithdrawRequestSummary> findPayoutStatus(UUID bookingId);
 
     /**
      * Tao nghia vu nop phi nen tang cho 1 booking tra tien mat (PaymentMethod.FEE_ONLY_ESCROW,

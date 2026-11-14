@@ -56,6 +56,12 @@ public class Booking {
     @Column(name = "payment_method", nullable = false, length = 20, updatable = false)
     private PaymentMethod paymentMethod;
 
+    @Column(name = "platform_fee_rate", nullable = false, precision = 10, scale = 4, updatable = false)
+    private BigDecimal platformFeeRate;
+
+    @Column(name = "booking_cancellation_window_hours", nullable = false, updatable = false)
+    private long bookingCancellationWindowHours;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
     private BookingStatus status;
@@ -81,6 +87,9 @@ public class Booking {
     @Column(name = "completed_at")
     private Instant completedAt;
 
+    @Column(name = "complaint_deadline_at")
+    private Instant complaintDeadlineAt;
+
     @Column(name = "rework_due_at")
     private Instant reworkDueAt;
 
@@ -104,11 +113,16 @@ public class Booking {
      * tien thanh cong ngay trong request nay - phai cho Poster thanh toan that qua PayOS, xem
      * BookingFacadeImpl.createFromApplication()); booking CHI chuyen CONFIRMED sau khi webhook
      * PayOS xac nhan (qua confirmFromPendingEscrow(), goi tu PaymentEscrowEventConsumer). scheduledAt
-     * ke thua tu task luc tao (co the doi sau qua RESCHEDULE_PROPOSAL, Round B6).
+     * ke thua tu task luc tao (co the doi sau qua RESCHEDULE_PROPOSAL, Round B6). platformFeeRate
+     * (tham so moi, quyet dinh nguoi dung 2026-11-13) chot (snapshot) NGAY LUC TAO tu
+     * AdminFacade.getPlatformFeeRate() - doi tham so sau do KHONG anh huong phi cua booking nay
+     * nua (xem BookingFacadeImpl.confirmCompletion(), doc tu cot nay thay vi doc truc tiep AdminFacade).
+     * bookingCancellationWindowHours (cung quyet dinh nguoi dung, cung ngay) chot tuong tu - xem
+     * Javadoc getBookingCancellationWindowHours().
      */
     public static Booking createFromApplication(UUID id, UUID applicationId, UUID taskId, UUID posterId,
-            UUID taskerId, long feeBaseAmount, PaymentMethod paymentMethod, Instant initialScheduledAt,
-            Instant now) {
+            UUID taskerId, long feeBaseAmount, PaymentMethod paymentMethod, BigDecimal platformFeeRate,
+            long bookingCancellationWindowHours, Instant initialScheduledAt, Instant now) {
         Booking booking = new Booking();
         booking.id = id;
         booking.applicationId = applicationId;
@@ -117,6 +131,8 @@ public class Booking {
         booking.taskerId = taskerId;
         booking.feeBaseAmount = feeBaseAmount;
         booking.paymentMethod = paymentMethod;
+        booking.platformFeeRate = platformFeeRate;
+        booking.bookingCancellationWindowHours = bookingCancellationWindowHours;
         booking.status = BookingStatus.PENDING_ESCROW;
         booking.scheduledAt = initialScheduledAt;
         booking.createdAt = now;
@@ -132,10 +148,14 @@ public class Booking {
      * CONFIRMED neu chua giu tien thanh cong") - ngoai le nay CHI danh cho FEE_ONLY_ESCROW, Tasker
      * thay vao do no lai phi nen tang cho TaskConnect SAU KHI Poster xac nhan hoan tat (xem
      * BookingFacadeImpl.confirmCompletion()/PaymentFacade.createFeeObligation()). CAM goi factory
-     * nay voi FULL_ESCROW - dung createFromApplication() cho truong hop do.
+     * nay voi FULL_ESCROW - dung createFromApplication() cho truong hop do. platformFeeRate va
+     * bookingCancellationWindowHours chot NGAY LUC TAO, cung co che voi createFromApplication()
+     * - xem Javadoc o do (booking FEE_ONLY_ESCROW van bat dau CONFIRMED nen van co the bi Poster
+     * huy qua cancelByPoster(), can chot gia tri nay nhu nhau).
      */
     public static Booking createConfirmedForCashPayment(UUID id, UUID applicationId, UUID taskId, UUID posterId,
-            UUID taskerId, long feeBaseAmount, Instant initialScheduledAt, Instant now) {
+            UUID taskerId, long feeBaseAmount, BigDecimal platformFeeRate, long bookingCancellationWindowHours,
+            Instant initialScheduledAt, Instant now) {
         Booking booking = new Booking();
         booking.id = id;
         booking.applicationId = applicationId;
@@ -144,6 +164,8 @@ public class Booking {
         booking.taskerId = taskerId;
         booking.feeBaseAmount = feeBaseAmount;
         booking.paymentMethod = PaymentMethod.FEE_ONLY_ESCROW;
+        booking.platformFeeRate = platformFeeRate;
+        booking.bookingCancellationWindowHours = bookingCancellationWindowHours;
         booking.status = BookingStatus.CONFIRMED;
         booking.scheduledAt = initialScheduledAt;
         booking.createdAt = now;
@@ -244,17 +266,34 @@ public class Booking {
     }
 
     /**
+     * Poster huy booking truoc gio hen (tinh nang moi 2026-11-11) - CONFIRMED -> CANCELLED. Chi
+     * cho phep khi con dang CONFIRMED (truoc khi Tasker bam "Bat dau di chuyen") - qua MOVING/
+     * ARRIVED/WORKING thi khong con duong huy nao (quyet dinh nguoi dung: khong qua complaint/
+     * admin). Dieu kien con >= bao nhieu gio truoc scheduledAt do BookingFacadeImpl kiem tra
+     * truoc khi goi method nay (AdminFacade.getBookingCancellationWindowHours()), khong lap lai
+     * o day. Nem IllegalStateException neu khong dang CONFIRMED.
+     */
+    public void cancelByPoster(Instant now) {
+        if (status != BookingStatus.CONFIRMED) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai CONFIRMED.");
+        }
+        this.status = BookingStatus.CANCELLED;
+        this.updatedAt = now;
+    }
+
+    /**
      * Poster bam "Xac nhan hoan tat" (2026-10-05) - AWAITING_CONFIRMATION -> COMPLETED. Nem
      * IllegalStateException neu khong dang AWAITING_CONFIRMATION. Dong bo Task sang COMPLETED la
      * trach nhiem cua BookingFacadeImpl (goi TaskFacade.completeTask() ngay sau method nay trong
      * cung transaction), khong lam o day - Booking khong duoc biet gi ve module Task.
      */
-    public void confirmCompletion(Instant now) {
+    public void confirmCompletion(Instant now, Instant complaintDeadlineAt) {
         if (status != BookingStatus.AWAITING_CONFIRMATION) {
             throw new IllegalStateException("Booking " + id + " khong o trang thai AWAITING_CONFIRMATION.");
         }
         this.status = BookingStatus.COMPLETED;
         this.completedAt = now;
+        this.complaintDeadlineAt = complaintDeadlineAt;
         this.updatedAt = now;
     }
 
@@ -371,6 +410,27 @@ public class Booking {
         return paymentMethod;
     }
 
+    /**
+     * Ty le phi nen tang chot (snapshot) NGAY LUC TAO booking tu AdminFacade.getPlatformFeeRate()
+     * (quyet dinh nguoi dung 2026-11-13) - doi tham so platform_fee_rate sau khi booking da tao
+     * KHONG anh huong gia tri nay nua. Dung thay cho doc truc tiep AdminFacade luc tinh phi o
+     * confirmCompletion() (xem BookingFacadeImpl).
+     */
+    public BigDecimal getPlatformFeeRate() {
+        return platformFeeRate;
+    }
+
+    /**
+     * So gio toi thieu con lai truoc scheduledAt de Poster duoc huy lich hen, chot (snapshot) NGAY
+     * LUC TAO booking tu AdminFacade.getBookingCancellationWindowHours() (quyet dinh nguoi dung
+     * 2026-11-13, cung ly do voi getPlatformFeeRate()) - doi tham so sau khi booking da tao KHONG
+     * anh huong booking nay nua. Dung thay cho doc truc tiep AdminFacade trong cancelByPoster()
+     * (xem BookingFacadeImpl).
+     */
+    public long getBookingCancellationWindowHours() {
+        return bookingCancellationWindowHours;
+    }
+
     /** Trang thai hien tai - CONFIRMED tu 2026-10-02 (xem Javadoc BookingStatus). */
     public BookingStatus getStatus() {
         return status;
@@ -409,6 +469,17 @@ public class Booking {
     /** Thoi diem Poster "Xac nhan hoan tat" - null neu chua COMPLETED. Moc tinh cua so 72h mo khieu nai. */
     public Instant getCompletedAt() {
         return completedAt;
+    }
+
+    /**
+     * Han chot Poster duoc gui khieu nai - chot (snapshot) ngay luc confirmCompletion() theo
+     * AdminFacade.getComplaintWindowHours() tai thoi diem do, KHONG tinh lai sau nay (xem
+     * design_handoff_system_parameters/README.md muc 2.3 - doi tham so sau khi booking da
+     * COMPLETED khong duoc anh huong nguoc lai han nay). Null neu booking tao truoc khi co cot
+     * nay va chua duoc backfill (xem V109).
+     */
+    public Instant getComplaintDeadlineAt() {
+        return complaintDeadlineAt;
     }
 
     /** Han chot Tasker phai nop ket qua lam lai, null neu chua tung IN_REWORK. */

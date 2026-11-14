@@ -22,13 +22,11 @@ import vn.taskconnect.auth.dto.request.ChangePasswordRequest;
 import vn.taskconnect.auth.dto.request.CheckPhoneRequest;
 import vn.taskconnect.auth.dto.request.ForgotPasswordRequest;
 import vn.taskconnect.auth.dto.request.GoogleLoginRequest;
-import vn.taskconnect.auth.dto.request.GrantAdminRoleRequest;
 import vn.taskconnect.auth.dto.request.LoginRequest;
 import vn.taskconnect.auth.dto.request.RegisterRequest;
 import vn.taskconnect.auth.dto.request.RequestNewEmailRequest;
 import vn.taskconnect.auth.dto.request.ResendVerificationRequest;
 import vn.taskconnect.auth.dto.request.ResetPasswordRequest;
-import vn.taskconnect.auth.dto.request.RevokeAdminRoleRequest;
 import vn.taskconnect.auth.dto.request.UpdatePhoneRequest;
 import vn.taskconnect.auth.dto.request.VerifyEmailChangeOtpRequest;
 import vn.taskconnect.auth.dto.request.VerifyEmailRequest;
@@ -296,28 +294,5 @@ public class AuthController {
             @Valid @RequestBody VerifyEmailChangeOtpRequest request) {
         authService.confirmEmailChange(principal.accountId(), request);
         return ApiResponse.ok(null, "Đổi email thành công.");
-    }
-
-    /**
-     * Chi super-admin: gan role ADMIN cho tai khoan co email trong request. Yeu cau
-     * hasRole('ADMIN') o day chi loc bot request tu tai khoan khong phai admin nao ca -
-     * kiem tra "co dung la super-admin hay khong" nam o AuthService.grantAdminRole(), vi
-     * admin thuong cung mang ROLE_ADMIN nhung khong duoc phep goi endpoint nay.
-     */
-    @PostMapping("/admins/grant")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ApiResponse<Void> grantAdminRole(@AuthenticationPrincipal AuthenticatedPrincipal principal,
-            @Valid @RequestBody GrantAdminRoleRequest request) {
-        authService.grantAdminRole(principal.accountId(), request);
-        return ApiResponse.ok(null, "Đã gán quyền quản trị.");
-    }
-
-    /** Chi super-admin: thu hoi role ADMIN cua tai khoan co email trong request. */
-    @PostMapping("/admins/revoke")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ApiResponse<Void> revokeAdminRole(@AuthenticationPrincipal AuthenticatedPrincipal principal,
-            @Valid @RequestBody RevokeAdminRoleRequest request) {
-        authService.revokeAdminRole(principal.accountId(), request);
-        return ApiResponse.ok(null, "Đã thu hồi quyền quản trị.");
     }
 }

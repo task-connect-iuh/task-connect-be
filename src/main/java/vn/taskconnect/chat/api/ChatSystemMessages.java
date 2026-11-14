@@ -18,14 +18,6 @@ public final class ChatSystemMessages {
     public static final String TASK_ASSIGNED_TO_ANOTHER = "Công việc đã được giao cho Tasker khác.";
 
     /**
-     * SYSTEM message khi Admin tu choi mot cong viec dang hau kiem (TaskService.rejectFlaggedTask,
-     * chuyen Task.status sang REJECTED) - gui vao TAT CA kenh con OPEN cua cac don ung tuyen
-     * thuoc task nay kem dong kenh (xem TaskService.rejectFlaggedTask), MO RONG ngoai dac ta Chat
-     * goc (tinh nang hau kiem thuoc module Task, theo yeu cau nguoi dung).
-     */
-    public static final String TASK_REJECTED_BY_ADMIN = "Quản trị viên đã huỷ bỏ công việc này.";
-
-    /**
      * SYSTEM message vao kenh cua ung vien THANG khi Poster bam "Chon nguoi nay" (UC11) - dac ta
      * khong cho san chuoi chinh xac cho truong hop nay (chi co san TASK_ASSIGNED_TO_ANOTHER cho
      * cac ung vien thua), suy luan theo van phong cac message khac. Them 2026-09-21 theo bao cao
@@ -42,7 +34,7 @@ public final class ChatSystemMessages {
     /**
      * SYSTEM message khi Poster tu huy cong viec luc con OPEN/PENDING_REVIEW (UC07) - gui vao
      * TAT CA kenh con OPEN cua cac don ung tuyen thuoc task nay kem dong kenh (xem
-     * TaskService.cancelTask), MO RONG ngoai dac ta Chat goc giong TASK_REJECTED_BY_ADMIN.
+     * TaskService.cancelTask), MO RONG ngoai dac ta Chat goc.
      */
     public static final String TASK_CANCELLED_BY_POSTER = "Công việc đã bị huỷ.";
 
@@ -282,6 +274,15 @@ public final class ChatSystemMessages {
 
     /** SYSTEM message khi BEN THU HAI gui danh gia - ca hai danh gia cung cong khai ngay luc nay. */
     public static final String REVIEWS_PUBLISHED = "Cả hai đã gửi đánh giá - xem ngay trong phần Đánh giá.";
+
+    /**
+     * SYSTEM message khi Poster huy 1 lich hen dang CONFIRMED truoc gio hen >= nguong
+     * AdminFacade.getBookingCancellationWindowHours() (tinh nang moi 2026-11-11, quyet dinh
+     * nguoi dung) - xem Javadoc BookingFacade.cancelByPoster().
+     */
+    public static String bookingCancelledByPoster(String posterName) {
+        return posterName + " đã huỷ lịch hẹn này.";
+    }
 
     /** Dinh dang tien theo .claude/rules/22-vietnamese-copy.md: dau cham ngan nghin, ky hieu ₫ sau co khoang trang. */
     private static String formatVnd(long amount) {

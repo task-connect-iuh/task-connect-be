@@ -51,6 +51,7 @@ import vn.taskconnect.task.dto.response.BookingRedirectResponse;
 import vn.taskconnect.task.dto.response.ConfirmApplicationResponse;
 import vn.taskconnect.task.dto.response.EarningLedgerEntryResponse;
 import vn.taskconnect.task.dto.response.MyApplicationResponse;
+import vn.taskconnect.task.dto.response.BookingPayoutStatusResponse;
 import vn.taskconnect.task.dto.response.MyPlatformFeeObligationResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationEventResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationResponse;
@@ -622,8 +623,8 @@ public class TaskApplicationService {
                             imageUrlsByTaskId.getOrDefault(task.getId(), List.of()), price.agreedAmount(),
                             isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
                             timeChange.previousScheduledAt(), price.pendingAmount(), price.pendingProposalProposedBy(),
-                            timeChange.occurredAt(), price.pendingAt(), task.getRejectionReason(),
-                            task.getCancelReason(), task.getReviewedAt(), distanceKm,
+                            timeChange.occurredAt(), price.pendingAt(),
+                            task.getCancelReason(), distanceKm,
                             booking.map(BookingSummary::completedAt).orElse(null),
                             booking.map(BookingSummary::paymentMethod).orElse(null),
                             booking.map(BookingSummary::reworkDueAt).orElse(null),
@@ -1048,6 +1049,23 @@ public class TaskApplicationService {
         return summary;
     }
 
+    /**
+     * Poster huy 1 lich hen dang CONFIRMED truoc gio hen (tinh nang moi 2026-11-11, quyet dinh
+     * nguoi dung) - uy quyen thang cho BookingFacade.cancelByPoster() (da tu kiem tra quyen,
+     * trang thai, cua so gio, dong bo Task ve OPEN, doi trang thai escrow neu co trong CUNG
+     * transaction nay - xem Javadoc BookingFacade.cancelByPoster()). Khong goi
+     * BookingFacade.payoutCancellationRefund() o day - buoc goi PayOS KHONG duoc nam trong
+     * transaction, controller goi tiep buoc do SAU khi method nay tra ve, cung pattern voi
+     * requestEscrowCheckoutLink()/confirmBookingCompletion() cho cac loi goi PayOS khac.
+     */
+    @Transactional
+    public BookingSummary cancelBooking(UUID applicationId, UUID actingPosterId) {
+        BookingSummary summary = bookingFacade.cancelByPoster(applicationId, actingPosterId);
+        chatFacade.postSystemMessageIfOpen(applicationId,
+                ChatSystemMessages.bookingCancelledByPoster(resolveDisplayName(actingPosterId)));
+        return summary;
+    }
+
     /** Poster xac nhan ket qua lam lai dat yeu cau (2026-11-09) - uy quyen thang cho BookingFacade. */
     @Transactional
     public BookingSummary confirmRework(UUID applicationId, UUID actingPosterId) {
@@ -1093,6 +1111,34 @@ public class TaskApplicationService {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         return paymentFacade.findFeeObligation(booking.id());
+    }
+
+    /**
+     * Trang thai thanh toan THAT cua booking gan voi application nay - ca Poster lan Tasker deu
+     * xem duoc (khac getPlatformFeeObligation() chi Tasker), dung de FE poll (5s, cung pattern
+     * voi ThanhToanTamGiuPage.tsx) cho toi khi settled=true thi moi tick buoc "Thanh toan" va mo
+     * khoa buoc "Danh gia" (xem Javadoc BookingFacade.isSettlementComplete()). Nem
+     * BOOKING_NOT_FOUND neu application chua tung co booking, FORBIDDEN neu actingAccountId
+     * khong phai Poster/Tasker cua booking nay.
+     */
+    @Transactional(readOnly = true)
+    public BookingPayoutStatusResponse getPayoutStatus(UUID applicationId, UUID actingAccountId) {
+        BookingSummary booking = bookingFacade.findByApplicationId(applicationId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        if (!booking.posterId().equals(actingAccountId) && !booking.taskerId().equals(actingAccountId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        boolean settled = bookingFacade.isSettlementComplete(applicationId);
+        if (booking.paymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
+            String feeStatus = paymentFacade.findFeeObligation(booking.id())
+                    .map(obligation -> obligation.status().name())
+                    .orElse(null);
+            return new BookingPayoutStatusResponse(settled, null, feeStatus);
+        }
+        String withdrawStatus = paymentFacade.findPayoutStatus(booking.id())
+                .map(withdraw -> withdraw.status().name())
+                .orElse(null);
+        return new BookingPayoutStatusResponse(settled, withdrawStatus, null);
     }
 
     /**

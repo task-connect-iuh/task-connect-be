@@ -11,6 +11,7 @@ import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.notification.api.NotificationFacade;
 import vn.taskconnect.notification.api.NotificationType;
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
+import vn.taskconnect.notification.api.dto.BookingCancelledByPosterNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
 import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
@@ -26,13 +27,11 @@ import vn.taskconnect.notification.api.dto.ReviewInvitedNotice;
 import vn.taskconnect.notification.api.dto.ReviewReceivedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationCreatedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationRejectedAutoNotice;
-import vn.taskconnect.notification.api.dto.TaskApplicationRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationRejectedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationWithdrawnNotice;
 import vn.taskconnect.notification.api.dto.TaskAssignedNotice;
 import vn.taskconnect.notification.api.dto.TaskCancelledNotice;
 import vn.taskconnect.notification.api.dto.TaskClosedNotice;
-import vn.taskconnect.notification.api.dto.TaskRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
 import vn.taskconnect.notification.api.dto.TaskerInviteNotice;
@@ -186,6 +185,13 @@ class NotificationFacadeImpl implements NotificationFacade {
     }
 
     @Override
+    public void notifyBookingCancelledByPoster(BookingCancelledByPosterNotice notice) {
+        record(notice.taskerId(), NotificationType.BOOKING_CANCELLED_BY_POSTER,
+                "\"" + notice.taskTitle() + "\" đã bị huỷ lịch hẹn",
+                "Người đăng đã huỷ lịch hẹn trước giờ hẹn.", notice.taskId(), notice.applicationId(), false);
+    }
+
+    @Override
     public void notifyPaymentReleased(PaymentReleasedNotice notice) {
         record(notice.taskerId(), NotificationType.PAYMENT_RELEASED, "Bạn nhận được " + formatVnd(notice.amount()),
                 "Đã vào ví của bạn cho \"" + notice.taskTitle() + "\".", notice.taskId(), notice.applicationId(),
@@ -289,21 +295,6 @@ class NotificationFacadeImpl implements NotificationFacade {
         record(notice.taskerId(), NotificationType.TASK_APPLICATION_REJECTED_AUTO,
                 "\"" + notice.taskTitle() + "\" đã được giao cho người khác",
                 "Người đăng đã chọn một ứng viên khác cho việc này.", notice.taskId(),
-                notice.applicationId(), false);
-    }
-
-    @Override
-    public void notifyTaskRejectedByAdmin(TaskRejectedByAdminNotice notice) {
-        record(notice.posterId(), NotificationType.TASK_REJECTED_BY_ADMIN,
-                "\"" + notice.taskTitle() + "\" bị quản trị viên từ chối",
-                "Xem lý do từ chối trong chi tiết công việc.", notice.taskId(), null, false);
-    }
-
-    @Override
-    public void notifyTaskApplicationRejectedByAdmin(TaskApplicationRejectedByAdminNotice notice) {
-        record(notice.taskerId(), NotificationType.TASK_APPLICATION_REJECTED_BY_ADMIN,
-                "\"" + notice.taskTitle() + "\" bị quản trị viên từ chối",
-                "Quản trị viên đã từ chối công việc này sau khi kiểm duyệt.", notice.taskId(),
                 notice.applicationId(), false);
     }
 

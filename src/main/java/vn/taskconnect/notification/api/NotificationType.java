@@ -75,5 +75,8 @@ public enum NotificationType {
     RESCHEDULE_PROPOSAL_ACCEPTED,
 
     /** De xuat doi lich vua bi ben kia Tu choi (ChatService.rejectRescheduleProposal()) - bao cho chinh nguoi da gui de xuat. */
-    RESCHEDULE_PROPOSAL_REJECTED
+    RESCHEDULE_PROPOSAL_REJECTED,
+
+    /** Poster vua huy 1 booking dang CONFIRMED truoc gio hen (BookingFacadeImpl.cancelByPoster(), tinh nang moi) - bao cho Tasker da duoc chon. */
+    BOOKING_CANCELLED_BY_POSTER
 }

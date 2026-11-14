@@ -66,16 +66,8 @@ public enum ErrorCode {
             "Mã đặt lại mật khẩu đã hết hạn. Bạn có thể yêu cầu mã mới."),
     TOO_MANY_RESET_OTP_ATTEMPTS("AUTH-429-TOO_MANY_RESET_OTP_ATTEMPTS", HttpStatus.TOO_MANY_REQUESTS,
             "Bạn đã nhập sai mã quá nhiều lần. Mã hiện tại không còn hiệu lực, hãy yêu cầu mã mới."),
-    NOT_SUPER_ADMIN("AUTH-403-NOT_SUPER_ADMIN", HttpStatus.FORBIDDEN,
-            "Chỉ super-admin mới được gán hoặc thu hồi quyền quản trị."),
     ACCOUNT_NOT_FOUND("AUTH-404-ACCOUNT_NOT_FOUND", HttpStatus.NOT_FOUND,
             "Không tìm thấy tài khoản với email này."),
-    ROLE_ALREADY_GRANTED("AUTH-409-ROLE_ALREADY_GRANTED", HttpStatus.CONFLICT,
-            "Tài khoản này đã có quyền quản trị."),
-    ROLE_NOT_ASSIGNED("AUTH-404-ROLE_NOT_ASSIGNED", HttpStatus.NOT_FOUND,
-            "Tài khoản này chưa có quyền quản trị."),
-    CANNOT_REVOKE_SUPER_ADMIN("AUTH-409-CANNOT_REVOKE_SUPER_ADMIN", HttpStatus.CONFLICT,
-            "Không thể thu hồi quyền quản trị của super-admin."),
     INVALID_GOOGLE_TOKEN("AUTH-401-INVALID_GOOGLE_TOKEN", HttpStatus.UNAUTHORIZED,
             "Không xác thực được tài khoản Google. Vui lòng thử lại."),
     GOOGLE_EMAIL_NOT_VERIFIED("AUTH-403-GOOGLE_EMAIL_NOT_VERIFIED", HttpStatus.FORBIDDEN,
@@ -178,10 +170,6 @@ public enum ErrorCode {
             "Không thể ứng tuyển công việc do chính bạn đăng."),
     PRICE_REASON_REQUIRED("TSK-400-PRICE_REASON_REQUIRED", HttpStatus.BAD_REQUEST,
             "Cần nhập lý do khi đề nghị mức giá khác."),
-    TASK_NOT_FLAGGED_FOR_REVIEW("TSK-409-TASK_NOT_FLAGGED_FOR_REVIEW", HttpStatus.CONFLICT,
-            "Công việc này không còn trong hàng đợi hậu kiểm."),
-    TASK_NOT_OPEN_FOR_REJECTION("TSK-409-TASK_NOT_OPEN_FOR_REJECTION", HttpStatus.CONFLICT,
-            "Chỉ có thể từ chối công việc đang ở trạng thái mở, chưa có Tasker được giao."),
     APPLICATION_NOT_FOUND("TSK-404-APPLICATION_NOT_FOUND", HttpStatus.NOT_FOUND,
             "Không tìm thấy đơn ứng tuyển."),
     APPLICATION_NOT_PENDING("TSK-409-APPLICATION_NOT_PENDING", HttpStatus.CONFLICT,
@@ -283,12 +271,16 @@ public enum ErrorCode {
             "Còn chi phí phát sinh đã duyệt chưa thanh toán, nạp đủ tiền trước khi xác nhận hoàn tất."),
     BOOKING_NOT_IN_REWORK("BKG-409-BOOKING_NOT_IN_REWORK", HttpStatus.CONFLICT,
             "Booking này không ở trạng thái đang làm lại."),
+    BOOKING_CANCELLATION_WINDOW_EXPIRED("BKG-409-BOOKING_CANCELLATION_WINDOW_EXPIRED", HttpStatus.CONFLICT,
+            "Đã quá gần giờ hẹn, không thể huỷ lịch hẹn nữa."),
 
     // --- RVW ---
     TASK_NOT_COMPLETED("RVW-409-TASK_NOT_COMPLETED", HttpStatus.CONFLICT,
             "Chỉ đánh giá được khi công việc đã hoàn tất."),
     ALREADY_REVIEWED("RVW-409-ALREADY_REVIEWED", HttpStatus.CONFLICT,
             "Bạn đã gửi đánh giá cho công việc này rồi."),
+    SETTLEMENT_NOT_COMPLETE("RVW-409-SETTLEMENT_NOT_COMPLETE", HttpStatus.CONFLICT,
+            "Chỉ đánh giá được sau khi thanh toán cho công việc này đã hoàn tất."),
 
     // --- PAY ---
     INSUFFICIENT_BALANCE("PAY-402-INSUFFICIENT_BALANCE", HttpStatus.PAYMENT_REQUIRED,
@@ -404,7 +396,21 @@ public enum ErrorCode {
     CPL_REWORK_NOT_ALLOWED("CPL-409-CPL_REWORK_NOT_ALLOWED", HttpStatus.CONFLICT,
             "Booking này đã dùng hết lượt làm lại, hoặc khiếu nại đã từng được mở lại rồi."),
     CPL_REWORK_ITEMS_REQUIRED("CPL-400-CPL_REWORK_ITEMS_REQUIRED", HttpStatus.BAD_REQUEST,
-            "Vui lòng nhập danh sách hạng mục cần làm lại.");
+            "Vui lòng nhập danh sách hạng mục cần làm lại."),
+
+    // --- ADM ---
+    SYSPARAM_NOT_FOUND("ADM-404-SYSPARAM_NOT_FOUND", HttpStatus.NOT_FOUND,
+            "Không tìm thấy tham số này."),
+    SYSPARAM_OUT_OF_RANGE("ADM-400-SYSPARAM_OUT_OF_RANGE", HttpStatus.BAD_REQUEST,
+            "Giá trị ngoài khoảng cho phép."),
+    SYSPARAM_INVALID_STEP("ADM-400-SYSPARAM_INVALID_STEP", HttpStatus.BAD_REQUEST,
+            "Giá trị không đúng bước cho phép."),
+    SYSPARAM_REASON_REQUIRED("ADM-400-SYSPARAM_REASON_REQUIRED", HttpStatus.BAD_REQUEST,
+            "Nhập lý do thay đổi."),
+    SYSPARAM_UNCHANGED("ADM-400-SYSPARAM_UNCHANGED", HttpStatus.BAD_REQUEST,
+            "Giá trị mới trùng giá trị hiện tại."),
+    SYSPARAM_VERSION_CONFLICT("ADM-409-SYSPARAM_VERSION_CONFLICT", HttpStatus.CONFLICT,
+            "Tham số vừa được Admin khác thay đổi. Tải lại để xem giá trị mới.");
 
     private final String code;
     private final HttpStatus status;

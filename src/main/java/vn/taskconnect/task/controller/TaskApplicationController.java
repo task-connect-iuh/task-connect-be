@@ -39,6 +39,7 @@ import vn.taskconnect.task.dto.response.EarningLedgerEntryResponse;
 import vn.taskconnect.task.dto.response.ExtraCostImageUploadUrlResponse;
 import vn.taskconnect.task.dto.response.ExtraCostMoneySummaryResponse;
 import vn.taskconnect.task.dto.response.MyApplicationResponse;
+import vn.taskconnect.task.dto.response.BookingPayoutStatusResponse;
 import vn.taskconnect.task.dto.response.MyPlatformFeeObligationResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationResponse;
 import vn.taskconnect.task.dto.response.TaskFeedItemResponse;
@@ -471,6 +472,41 @@ public class TaskApplicationController {
                     e.getMessage());
         }
         return ApiResponse.ok(summary, "Đã xác nhận hoàn tất công việc.");
+    }
+
+    /**
+     * Poster huy 1 lich hen dang CONFIRMED truoc gio hen >= nguong
+     * AdminFacade.getBookingCancellationWindowHours() (tinh nang moi 2026-11-11, quyet dinh
+     * nguoi dung) - cung pattern 2 buoc voi confirmBookingCompletion(): BUOC 1
+     * (applicationService.cancelBooking()) doi trang thai Booking/Task/escrow trong transaction,
+     * BUOC 2 (bookingFacade.payoutCancellationRefund()) goi PayOS payout hoan tien NGOAI
+     * transaction, loi bi BAT va CHI log canh bao (tien van an toan - EscrowRefundPayoutJob se tu
+     * retry, xem Javadoc PaymentFacadeImpl.payoutEscrowRefund()).
+     */
+    @PostMapping("/applications/{applicationId}/booking/cancel")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingSummary> cancelBooking(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        BookingSummary summary = applicationService.cancelBooking(applicationId, principal.accountId());
+        try {
+            bookingFacade.payoutCancellationRefund(applicationId);
+        } catch (BusinessException e) {
+            log.warn("Hoan tien tu dong cho Poster loi sau khi huy lich hen applicationId={}: {}", applicationId,
+                    e.getMessage());
+        }
+        return ApiResponse.ok(summary, "Đã huỷ lịch hẹn.");
+    }
+
+    /**
+     * Ca Poster lan Tasker xem trang thai thanh toan THAT cua booking nay - dung de FE poll (5s)
+     * cho toi khi settled=true thi moi tick buoc "Thanh toan" va mo khoa buoc "Danh gia", xem
+     * Javadoc TaskApplicationService.getPayoutStatus().
+     */
+    @GetMapping("/applications/{applicationId}/booking/payout-status")
+    @PreAuthorize("hasAnyRole('TASK_POSTER', 'TASKER')")
+    public ApiResponse<BookingPayoutStatusResponse> getPayoutStatus(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.getPayoutStatus(applicationId, principal.accountId()));
     }
 
     /**

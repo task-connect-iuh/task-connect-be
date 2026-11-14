@@ -28,4 +28,7 @@ public interface PaymentEscrowHoldRepository extends JpaRepository<PaymentEscrow
 
     /** Toan bo ban ghi cua 1 tasker theo trang thai - dung cho tong hop trang Overview Tasker. */
     List<PaymentEscrowHold> findByTaskerIdAndStatus(UUID taskerId, EscrowHoldStatus status);
+
+    /** Ban ghi REFUNDED nhung chua payout xong ve payer_* - dung boi EscrowRefundPayoutJob de quet retry. */
+    List<PaymentEscrowHold> findByStatusAndRefundPayosPayoutIdIsNull(EscrowHoldStatus status);
 }

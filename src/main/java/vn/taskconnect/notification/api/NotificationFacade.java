@@ -1,6 +1,7 @@
 package vn.taskconnect.notification.api;
 
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
+import vn.taskconnect.notification.api.dto.BookingCancelledByPosterNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
 import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
@@ -16,13 +17,11 @@ import vn.taskconnect.notification.api.dto.ReviewInvitedNotice;
 import vn.taskconnect.notification.api.dto.ReviewReceivedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationCreatedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationRejectedAutoNotice;
-import vn.taskconnect.notification.api.dto.TaskApplicationRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationRejectedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationWithdrawnNotice;
 import vn.taskconnect.notification.api.dto.TaskAssignedNotice;
 import vn.taskconnect.notification.api.dto.TaskCancelledNotice;
 import vn.taskconnect.notification.api.dto.TaskClosedNotice;
-import vn.taskconnect.notification.api.dto.TaskRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
 import vn.taskconnect.notification.api.dto.TaskerInviteNotice;
@@ -97,6 +96,9 @@ public interface NotificationFacade {
     /** Ghi 1 thong bao "da nghiem thu" cho Tasker khi Poster vua xac nhan hoan tat. */
     void notifyBookingCompleted(BookingCompletedNotice notice);
 
+    /** Ghi 1 thong bao "da huy lich hen" cho Tasker khi Poster vua huy 1 booking dang CONFIRMED truoc gio hen. */
+    void notifyBookingCancelledByPoster(BookingCancelledByPosterNotice notice);
+
     /** Ghi 1 thong bao "nhan tien" cho Tasker - luon to vang (lien quan tien, rule 20-design-system.md). */
     void notifyPaymentReleased(PaymentReleasedNotice notice);
 
@@ -135,12 +137,6 @@ public interface NotificationFacade {
 
     /** Ghi 1 thong bao "da giao cho nguoi khac" cho tung Tasker thua khi Poster chon xong nguoi khac (UC11). */
     void notifyTaskApplicationRejectedAuto(TaskApplicationRejectedAutoNotice notice);
-
-    /** Ghi 1 thong bao "viec bi Admin tu choi" cho Poster chu task. */
-    void notifyTaskRejectedByAdmin(TaskRejectedByAdminNotice notice);
-
-    /** Ghi 1 thong bao "viec bi Admin tu choi" cho tung Tasker con don active cua task do. */
-    void notifyTaskApplicationRejectedByAdmin(TaskApplicationRejectedByAdminNotice notice);
 
     /** Ghi 1 thong bao "co de xuat doi lich moi" cho ben con lai (khong phai nguoi gui) trong kenh chat cua don ung tuyen. */
     void notifyRescheduleProposalCreated(RescheduleProposalCreatedNotice notice);

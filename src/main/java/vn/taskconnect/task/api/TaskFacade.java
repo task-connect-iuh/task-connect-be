@@ -2,6 +2,7 @@ package vn.taskconnect.task.api;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import vn.taskconnect.task.api.dto.ExtraCostBatchSummary;
@@ -124,4 +125,29 @@ public interface TaskFacade {
      * xay ra tu luong hop le - xem Javadoc Task.close()).
      */
     void closeTask(UUID taskId);
+
+    /**
+     * Huy han Task sau khi Poster huy 1 booking dang CONFIRMED truoc gio hen (tinh nang 2026-11-11,
+     * SUA LAI cung ngay theo yeu cau nguoi dung - ban dau la mo lai ve OPEN de tim Tasker khac,
+     * nguoi dung quyet dinh KHONG ghep lai nua) - ASSIGNED -> CANCELLED thang, KHONG quay lai OPEN.
+     * Dung boi BookingFacadeImpl.cancelByPoster(), cung transaction, cung convention voi
+     * completeTask() (Booking la noi goi, khong tu kiem tra quyen o day). Nem
+     * IllegalStateException neu task khong dang ASSIGNED (khong nen xay ra tu luong hop le - xem
+     * Javadoc Task.cancelAfterBookingCancelled()).
+     */
+    void cancelAfterBookingCancelled(UUID taskId);
+
+    /**
+     * Anh chup so luong cong viec theo tung trang thai HIEN TAI (khong loc theo thoi gian) - dung
+     * boi AdminDashboardService cho donut "Phan bo trang thai Task" (xem
+     * design_handoff_admin_dashboard/README.md muc 2/6). Tra du moi gia tri cua {@link TaskStatus},
+     * ke ca 0, de legend FE on dinh.
+     */
+    Map<TaskStatus, Long> countTasksByStatus();
+
+    /**
+     * Thoi diem tao cua moi cong viec trong khoang {@code [from, to)} - dung boi
+     * AdminDashboardService de gom nhom "Task moi" theo Ngay/Thang/Quy/Nam (admin tu bucket).
+     */
+    List<Instant> listTaskCreatedTimestamps(Instant from, Instant to);
 }

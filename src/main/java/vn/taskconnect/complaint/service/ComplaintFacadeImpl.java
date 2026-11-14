@@ -111,8 +111,11 @@ class ComplaintFacadeImpl implements ComplaintFacade {
             throw new BusinessException(ErrorCode.CPL_BOOKING_NOT_COMPLETED);
         }
         Instant now = clock.instant();
-        Instant windowExpiresAt = booking.completedAt().plus(Duration.ofHours(adminFacade.getComplaintWindowHours()));
-        if (now.isAfter(windowExpiresAt)) {
+        // Doc truc tiep cot snapshot complaintDeadlineAt (chot luc booking COMPLETED) thay vi
+        // tinh lai tu AdminFacade.getComplaintWindowHours() hien tai - xem Javadoc
+        // BookingSummary.complaintDeadlineAt() va design_handoff_system_parameters/README.md muc 2.3.
+        // V109 backfill dam bao cot nay khong null cho booking COMPLETED nao.
+        if (now.isAfter(booking.complaintDeadlineAt())) {
             throw new BusinessException(ErrorCode.CPL_WINDOW_EXPIRED);
         }
         if (complaintRepository.existsByBookingId(bookingId)) {

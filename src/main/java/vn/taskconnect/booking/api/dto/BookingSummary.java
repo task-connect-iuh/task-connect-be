@@ -16,6 +16,11 @@ import vn.taskconnect.booking.api.PaymentMethod;
  * application.respondedAt, UC11 "Chon nguoi nay" khong doi respondedAt nen dem nguoc khong bao
  * gio hien) - han chot that cua escrow hold PENDING lien quan, null neu booking khong con
  * PENDING_ESCROW (da HELD/CANCELLED/...) hoac la FEE_ONLY_ESCROW (khong co hold).
+ * complaintDeadlineAt them (snapshot han khieu nai) - chot luc confirmCompletion() theo
+ * AdminFacade.getComplaintWindowHours() tai thoi diem do, ComplaintFacadeImpl.fileComplaint()
+ * doc truc tiep cot nay thay vi tinh lai tu tham so hien tai (xem
+ * design_handoff_system_parameters/README.md muc 2.3). Null neu COMPLETED truoc khi co cot nay
+ * va chua backfill.
  */
 public record BookingSummary(
         UUID id,
@@ -32,6 +37,7 @@ public record BookingSummary(
         String checkoutUrl,
         Instant escrowExpiresAt,
         Instant completedAt,
+        Instant complaintDeadlineAt,
         // Them 2026-11-09 (lam lai khong hoan tien) - xem Javadoc Booking.startRework()/submitRework().
         Instant reworkDueAt,
         Instant reworkSubmittedAt,

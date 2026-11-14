@@ -1,6 +1,12 @@
 package vn.taskconnect.admin.api;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.data.domain.Pageable;
+import vn.taskconnect.admin.api.dto.SystemParameterChangeSummary;
+import vn.taskconnect.admin.api.dto.SystemParameterSummary;
+import vn.taskconnect.common.response.PageResponse;
 
 /**
  * Be mat cong khai duy nhat cua module Admin. Module khac chi duoc goi qua day, cam import
@@ -69,4 +75,29 @@ public interface AdminFacade {
 
     /** So ngay mac dinh Tasker duoc lam lai khi 2 ben tu thoa thuan (khong qua Admin), doc tu tham so "rework_deadline_default_days". */
     int getReworkDeadlineDefaultDays();
+
+    /** So gio toi thieu con lai truoc scheduledAt de Poster duoc huy 1 booking dang CONFIRMED, doc tu tham so "booking_cancellation_window_hours". */
+    long getBookingCancellationWindowHours();
+
+    /**
+     * Danh sach 6 tham so he thong Admin chinh duoc qua man rieng (platform_fee_rate,
+     * complaint_window_hours, complaint_negotiation_hours, refund_obligation_payment_deadline_days,
+     * booking_cancellation_window_hours, rework_deadline_default_days), sap theo param_key.
+     */
+    List<SystemParameterSummary> listSystemParameters();
+
+    /** 1 tham so he thong theo key. Nem BusinessException(ADM-404-SYSPARAM_NOT_FOUND) neu khong co. */
+    SystemParameterSummary getSystemParameter(String key);
+
+    /** Lich su thay doi cua 1 tham so, moi nhat truoc. Nem BusinessException(ADM-404-SYSPARAM_NOT_FOUND) neu key khong co. */
+    PageResponse<SystemParameterChangeSummary> listSystemParameterChanges(String key, Pageable pageable);
+
+    /**
+     * Admin doi gia tri 1 tham so he thong - validate khoang min/max va buoc hop le cua key
+     * (hard limit, khong doc tu DB), yeu cau reason khong rong, value phai khac gia tri hien
+     * tai, va expectedVersion phai khop version hien tai (nguoc lai nem
+     * ADM-409-SYSPARAM_VERSION_CONFLICT). Ghi 1 dong SystemParameterChange trong cung transaction.
+     */
+    SystemParameterSummary updateSystemParameter(String key, BigDecimal newValue, String reason,
+            long expectedVersion, UUID updatedBy);
 }

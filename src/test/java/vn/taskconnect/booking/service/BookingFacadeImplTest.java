@@ -58,6 +58,16 @@ class BookingFacadeImplTest {
     private final BookingFacadeImpl facade = new BookingFacadeImpl(
             bookingRepository, taskFacade, paymentFacade, adminFacade, realtimePublisher, eventPublisher, clock);
 
+    {
+        // createFromApplication() doc 2 tham so nay 1 LAN de chot (snapshot) vao booking moi
+        // (quyet dinh nguoi dung 2026-11-13, xem Javadoc Booking.getPlatformFeeRate()/
+        // getBookingCancellationWindowHours()) - stub mac dinh o day de moi test goi
+        // facade.createFromApplication() khong bi NPE/gia tri sai lech, tru test nao can gia tri
+        // khac se tu stub lai (Mockito lay stub gan nhat).
+        when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
+        when(adminFacade.getBookingCancellationWindowHours()).thenReturn(24L);
+    }
+
     private void stubHoldInitial() {
         // Checkpoint 8: gate "phai co tai khoan ngan hang VERIFIED truoc khi tao booking" chay
         // TRUOC holdInitial() - stub true o day de cac test hanh vi thanh cong khong bi chan nham.
@@ -158,7 +168,7 @@ class BookingFacadeImplTest {
     @Test
     void should_confirmBooking_when_escrowHeldWebhookArrives() {
         Booking booking = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW, FIXED_NOW);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L, FIXED_NOW, FIXED_NOW);
         when(bookingRepository.findById(booking.getId())).thenReturn(Optional.of(booking));
 
         BookingSummary summary = facade.confirmEscrowHeld(booking.getId());
@@ -169,7 +179,7 @@ class BookingFacadeImplTest {
     @Test
     void should_cancelBooking_when_escrowFailedEventArrives() {
         Booking booking = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW, FIXED_NOW);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L, FIXED_NOW, FIXED_NOW);
         when(bookingRepository.findById(booking.getId())).thenReturn(Optional.of(booking));
 
         BookingSummary summary = facade.cancelEscrowFailed(booking.getId());
@@ -180,7 +190,7 @@ class BookingFacadeImplTest {
     /** Booking moi tao da CONFIRMED (gia lap webhook da xac nhan) - dung lam fixture cho cac test vong doi di chuyen/lam/hoan tat duoi day. */
     private Booking confirmedBooking() {
         Booking booking = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW, FIXED_NOW);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L, FIXED_NOW, FIXED_NOW);
         booking.confirmFromPendingEscrow(FIXED_NOW);
         return booking;
     }
@@ -334,7 +344,6 @@ class BookingFacadeImplTest {
         when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
         when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
                 new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null)));
-        when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
 
         BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L);
 
@@ -349,7 +358,6 @@ class BookingFacadeImplTest {
         when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
         when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
                 new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null)));
-        when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
 
         BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L);
 

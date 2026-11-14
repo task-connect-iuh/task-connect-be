@@ -506,21 +506,33 @@ class PaymentFacadeImpl implements PaymentFacade {
         return bankAccountRepository.existsByAccountIdAndStatus(accountId, BankAccountStatus.VERIFIED);
     }
 
+    /** Trang thai payout gan voi 1 booking - xem Javadoc PaymentFacade.findPayoutStatus(). */
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<WithdrawRequestSummary> findPayoutStatus(UUID bookingId) {
+        return escrowHoldRepository.findByBookingId(bookingId)
+                .flatMap(hold -> withdrawRequestRepository.findByAccountIdAndIdempotencyKey(hold.getTaskerId(),
+                        releaseIdempotencyKey(bookingId)))
+                .map(this::toWithdrawSummary);
+    }
+
     /** Khoa idempotency DETERMINISTIC cho yeu cau chi tra tu dong gan voi 1 bookingId - dung chung giua release()/payoutReleasedEarnings(). */
     private String releaseIdempotencyKey(UUID bookingId) {
         return "release:" + bookingId;
     }
 
     /**
-     * Hoan tien (moi) - xem Javadoc PaymentFacade.refund(). Cong lai TOAN BO heldAmount vao vi
-     * Poster roi ghi 1 dong ESCROW_REFUND, cuoi cung chuyen ban ghi tam giu sang REFUNDED - CUNG
-     * 1 transaction, dung thu tu voi release() (deposit truoc, doi trang thai sau).
+     * Hoan tien (xem Javadoc PaymentFacade.refund()) - dung khi Booking.cancelByPoster() huy 1
+     * booking con dang CONFIRMED. Chi doi trang thai ban ghi tam giu HELD -> REFUNDED trong
+     * transaction nay - KHONG goi PayOS o day (.claude/rules/14-payment-escrow.md "cam goi API
+     * ben ngoai trong transaction dang mo"). Tien that duoc chi tra ve dung tai khoan nguon
+     * (payer_bank_bin/payer_account_number_enc) ngay sau, qua buoc rieng non-transactional
+     * payoutEscrowRefund() - goi tu BookingFacadeImpl/controller SAU khi transaction nay da
+     * commit, co EscrowRefundPayoutJob tu dong retry neu PayOS loi tam thoi.
      *
-     * <p>Addendum - tich hop PayOS thuc: dot nay VAN cong vao PaymentWallet gia lap cua Poster
-     * (Poster thuc ra KHONG con vi trong mo hinh moi) - hoan tien TRA THANG ve tai khoan ngan
-     * hang nguon qua PayOS payout (payer_bank_bin/payer_account_number_enc da luu luc HELD) la
-     * viec CHUA lam dot nay, de lai co chu dich (can nguoi goi - Booking - cung voi quy tac huy
-     * booking, ngoai pham vi hom nay). Xem docs/PROGRESS-PAYMENT-MODULE.md.
+     * <p>Addendum 2026-11-11: TRUOC day method nay cong tien vao 1 PaymentWallet gia lap cua
+     * Poster (Poster thuc ra khong con vi trong mo hinh moi) - da bo hoan toan, thay bang payout
+     * PayOS thuc nhu tren (quyet dinh nguoi dung).
      */
     @Override
     @Transactional
@@ -531,13 +543,41 @@ class PaymentFacadeImpl implements PaymentFacade {
             throw new BusinessException(ErrorCode.ESCROW_NOT_HELD);
         }
         Instant now = clock.instant();
-        PaymentWallet posterWallet = findOrCreateWallet(hold.getPosterId());
-        posterWallet.deposit(hold.getHeldAmount(), now);
-        transactionRepository.save(
-                PaymentWalletTransaction.escrowRefund(UUID.randomUUID(), posterWallet.getId(), hold.getHeldAmount(),
-                        bookingId, now));
         hold.markRefunded(now);
         return toSummary(hold);
+    }
+
+    /**
+     * Chi ho PayOS thuc hoan tien ve dung tai khoan nguon Poster da dung de chuyen khoan - xem
+     * Javadoc PaymentFacade.payoutEscrowRefund(). KHONG @Transactional (goi PayOsClient ben trong)
+     * - mirror cau truc attemptPayout()/payoutToBankAccount(). Idempotent qua kiem tra
+     * refundPayosPayoutId: goi lai nhieu lan (vd EscrowRefundPayoutJob retry) chi thuc su payout
+     * 1 lan duy nhat.
+     */
+    @Override
+    public void payoutEscrowRefund(UUID bookingId) {
+        PaymentEscrowHold hold = escrowHoldRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+        if (hold.getStatus() != EscrowHoldStatus.REFUNDED || hold.getRefundPayosPayoutId() != null) {
+            return;
+        }
+        String accountNumber = encryptionService.decrypt(hold.getPayerAccountNumberEnc());
+        PayOsClient.Payout payout;
+        try {
+            payout = payOsClient.createPayout(hold.getBookingId().toString(), hold.getHeldAmount(),
+                    "TaskConnect hoan tien", hold.getPayerBankBin(), accountNumber, UUID.randomUUID().toString());
+        } catch (PayOsApiException e) {
+            log.warn("PayOS payoutEscrowRefund that bai cho bookingId={}: {}", bookingId, e.getMessage());
+            throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
+        }
+        UUID holdId = hold.getId();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            PaymentEscrowHold reloaded = escrowHoldRepository.findById(holdId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+            if (reloaded.getRefundPayosPayoutId() == null) {
+                reloaded.attachRefundPayoutId(payout.id(), clock.instant());
+            }
+        });
     }
 
     /** So du vi hien tai - xem Javadoc PaymentFacade.findWallet(). KHONG tao vi moi chi vi 1 lenh doc. */
