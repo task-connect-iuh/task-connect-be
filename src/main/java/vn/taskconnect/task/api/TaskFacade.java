@@ -68,6 +68,13 @@ public interface TaskFacade {
      */
     long acceptPriceProposal(UUID applicationId, UUID priceHistoryId, UUID accepterAccountId);
 
+    /**
+     * Poster vua tu choi 1 de xuat gia cua Tasker (2026-11-06): don dang PENDING chuyen sang
+     * TIME_CHANGED_NEEDS_RECONFIRM, cho Tasker xac nhan "Van nhan viec" hoac hai ben dong y gia moi. Tra ve true
+     * neu don vua chuyen trang thai, false neu khong ap dung. Chat chi goi khi don chua co booking.
+     */
+    boolean markPriceProposalRejected(UUID applicationId, UUID priceHistoryId, UUID rejecterAccountId);
+
     /** Doc amount cua 1 dong lich su gia theo id - dung khi Chat can hien lai de xuat cu. */
     Optional<Long> findPriceHistoryAmount(UUID priceHistoryId);
 

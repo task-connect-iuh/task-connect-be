@@ -82,6 +82,13 @@ public class Task {
     private Instant scheduledAt;
 
     /**
+     * Viec gap (2026-11-15, V115): TU SUY RA tu gio hen luc dang/sua gio (xem TaskUrgencyPolicy), khong co cong tac
+     * cho Poster. Chi la nhan + thong bao cho Tasker bat "Nhan viec gap"; viec gap qua gio hen het han ngay, khong an han.
+     */
+    @Column(name = "is_urgent", nullable = false)
+    private boolean urgent;
+
+    /**
      * Chi de hien thi cho Tasker, KHONG co nghia he thong - he thong dang chi ho tro dung 1
      * Tasker/cong viec (rang buoc escrow/booking hien tai), xem OQ-08 (docs/OPEN-QUESTIONS.md)
      * da chot tam trong task-connect-claude/docs/TASK-MODULE-SPLIT.md.
@@ -113,6 +120,14 @@ public class Task {
 
     @Column(name = "cancel_reason", length = 500)
     private String cancelReason;
+
+    /** Luc da bao "qua gio hen" cho Poster/ung vien (null = chua bao); reset ve null khi Poster doi gio, xem V114. */
+    @Column(name = "overdue_notified_at")
+    private Instant overdueNotifiedAt;
+
+    /** Luc viec tu dong het han (EXPIRED), null neu chua het han - xem TaskExpiryService. */
+    @Column(name = "expired_at")
+    private Instant expiredAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -230,6 +245,31 @@ public class Task {
     }
 
     /**
+     * Viec OPEN qua gio hen (va het an han neu co ung vien) tu dong het han - OPEN -> EXPIRED. Goi tu
+     * TaskExpiryService; dieu kien status OPEN kiem tra o do, entity chi bao ve invariant bang
+     * IllegalStateException (cung convention voi markCompleted()/close()).
+     */
+    public void expire(Instant now) {
+        if (status != TaskStatus.OPEN) {
+            throw new IllegalStateException("Task " + id + " khong o trang thai OPEN.");
+        }
+        this.status = TaskStatus.EXPIRED;
+        this.expiredAt = now;
+        this.updatedAt = now;
+    }
+
+    /** Gan/bo nhan viec gap sau khi TaskUrgencyPolicy tinh lai tu gio hen (luc dang viec hoac khi Poster doi gio). */
+    public void applyUrgency(boolean urgent) {
+        this.urgent = urgent;
+    }
+
+    /** Danh dau da bao "qua gio hen" de job quet khong bao lai lan nua (reset khi Poster doi gio, xem updateEditableFields). */
+    public void markOverdueNotified(Instant now) {
+        this.overdueNotifiedAt = now;
+        this.updatedAt = now;
+    }
+
+    /**
      * Cong viec da duoc Poster xac nhan hoan tat (2026-10-05, quyet dinh nguoi dung) - ASSIGNED
      * -> COMPLETED. Goi tu TaskFacadeImpl.completeTask(), duoc kich hoat boi
      * BookingFacadeImpl.confirmCompletion() ngay sau khi Booking chuyen COMPLETED (cung
@@ -279,6 +319,10 @@ public class Task {
         this.suppliesStatus = suppliesStatus;
         this.suppliesNote = suppliesNote;
         this.budgetAmount = budgetAmount;
+        // Poster doi gio hen -> cac moc "qua gio hen" tinh lai theo gio moi, phai bao lai neu lai qua han.
+        if (!java.util.Objects.equals(this.scheduledAt, scheduledAt)) {
+            this.overdueNotifiedAt = null;
+        }
         this.scheduledAt = scheduledAt;
         this.updatedAt = now;
     }
@@ -364,6 +408,21 @@ public class Task {
     /** Thoi gian mong muon thuc hien, null nghia la chua xac dinh - tuy chon, khong bat buoc. */
     public Instant getScheduledAt() {
         return scheduledAt;
+    }
+
+    /** Viec gap hay khong (tu suy ra tu gio hen, xem TaskUrgencyPolicy). */
+    public boolean isUrgent() {
+        return urgent;
+    }
+
+    /** Luc da bao "qua gio hen", null neu chua bao. */
+    public Instant getOverdueNotifiedAt() {
+        return overdueNotifiedAt;
+    }
+
+    /** Luc viec tu dong het han, null neu chua het han. */
+    public Instant getExpiredAt() {
+        return expiredAt;
     }
 
     /** So Tasker uoc tinh can cho cong viec nay - chi de hien thi, xem Javadoc field. */

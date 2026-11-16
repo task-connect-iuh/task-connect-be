@@ -16,5 +16,10 @@ public enum TaskStatus {
     COMPLETED,
     CLOSED,
     CANCELLED,
-    REJECTED
+    REJECTED,
+    /**
+     * Viec OPEN qua gio hen ma chua giao Tasker nao thi tu dong het han (2026-11-13, xem
+     * TaskExpiryService) - nhanh thoat thu 3 cua OPEN cung CANCELLED/REJECTED, V114 them vao CHECK.
+     */
+    EXPIRED
 }

@@ -29,8 +29,11 @@ import vn.taskconnect.auth.api.event.EmailChangeNewOtpRequestedEvent;
 import vn.taskconnect.auth.api.event.EmailChangeOldOtpRequestedEvent;
 import vn.taskconnect.auth.api.event.EmailChangedEvent;
 import vn.taskconnect.auth.api.event.EmailVerificationRequestedEvent;
+import vn.taskconnect.auth.api.event.LoginOtpRequestedEvent;
 import vn.taskconnect.auth.api.event.PasswordChangedEvent;
 import vn.taskconnect.auth.api.event.PasswordResetRequestedEvent;
+import vn.taskconnect.auth.dto.ClientInfo;
+import vn.taskconnect.auth.dto.LoginResult;
 import vn.taskconnect.auth.dto.request.ChangePasswordRequest;
 import vn.taskconnect.auth.dto.request.CheckPhoneRequest;
 import vn.taskconnect.auth.dto.request.ForgotPasswordRequest;
@@ -43,21 +46,29 @@ import vn.taskconnect.auth.dto.request.ResendVerificationRequest;
 import vn.taskconnect.auth.dto.request.ResetPasswordRequest;
 import vn.taskconnect.auth.dto.request.RevokeAdminRoleRequest;
 import vn.taskconnect.auth.dto.request.UpdatePhoneRequest;
+import vn.taskconnect.auth.dto.request.UpdateLoginAlertRequest;
+import vn.taskconnect.auth.dto.request.UpdateTwoFactorRequest;
 import vn.taskconnect.auth.dto.request.VerifyEmailChangeOtpRequest;
 import vn.taskconnect.auth.dto.request.VerifyEmailRequest;
+import vn.taskconnect.auth.dto.request.VerifyLoginChallengeRequest;
 import vn.taskconnect.auth.dto.response.ForgotPasswordResponse;
 import vn.taskconnect.auth.dto.response.ResendVerificationResponse;
+import vn.taskconnect.auth.dto.response.SecuritySettingsResponse;
 import vn.taskconnect.auth.dto.response.TokenResponse;
+import vn.taskconnect.auth.dto.response.TwoFactorChallengeResponse;
 import vn.taskconnect.auth.entity.AuthAccount;
 import vn.taskconnect.auth.entity.AuthAccountRole;
 import vn.taskconnect.auth.entity.AuthEmailChangeToken;
 import vn.taskconnect.auth.entity.AuthEmailVerificationToken;
+import vn.taskconnect.auth.entity.AuthLoginChallenge;
 import vn.taskconnect.auth.entity.AuthPasswordResetToken;
 import vn.taskconnect.auth.entity.AuthRefreshToken;
+import vn.taskconnect.auth.entity.AuthRefreshToken.RevokedReason;
 import vn.taskconnect.auth.repository.AuthAccountRepository;
 import vn.taskconnect.auth.repository.AuthAccountRoleRepository;
 import vn.taskconnect.auth.repository.AuthEmailChangeTokenRepository;
 import vn.taskconnect.auth.repository.AuthEmailVerificationTokenRepository;
+import vn.taskconnect.auth.repository.AuthLoginChallengeRepository;
 import vn.taskconnect.auth.repository.AuthPasswordResetTokenRepository;
 import vn.taskconnect.auth.repository.AuthRefreshTokenRepository;
 import vn.taskconnect.common.exception.BusinessException;
@@ -109,6 +120,7 @@ public class AuthService {
     private final AuthEmailVerificationTokenRepository verificationTokenRepository;
     private final AuthPasswordResetTokenRepository passwordResetTokenRepository;
     private final AuthEmailChangeTokenRepository emailChangeTokenRepository;
+    private final AuthLoginChallengeRepository loginChallengeRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider tokenProvider;
     private final UserFacade userFacade;
@@ -124,7 +136,8 @@ public class AuthService {
             AuthRefreshTokenRepository refreshTokenRepository,
             AuthEmailVerificationTokenRepository verificationTokenRepository,
             AuthPasswordResetTokenRepository passwordResetTokenRepository,
-            AuthEmailChangeTokenRepository emailChangeTokenRepository, PasswordEncoder passwordEncoder,
+            AuthEmailChangeTokenRepository emailChangeTokenRepository,
+            AuthLoginChallengeRepository loginChallengeRepository, PasswordEncoder passwordEncoder,
             JwtTokenProvider tokenProvider, GoogleTokenVerifierService googleTokenVerifier,
             FirebaseTokenVerifierService firebaseTokenVerifier,
             JwtProperties jwtProperties, AdminProperties adminProperties, UserFacade userFacade,
@@ -135,6 +148,7 @@ public class AuthService {
         this.verificationTokenRepository = verificationTokenRepository;
         this.passwordResetTokenRepository = passwordResetTokenRepository;
         this.emailChangeTokenRepository = emailChangeTokenRepository;
+        this.loginChallengeRepository = loginChallengeRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenProvider = tokenProvider;
         this.userFacade = userFacade;
@@ -205,6 +219,15 @@ public class AuthService {
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public TokenResponse loginWithGoogle(GoogleLoginRequest request) {
+        return loginWithGoogle(request, ClientInfo.UNKNOWN);
+    }
+
+    /**
+     * Nhu loginWithGoogle(request), kem thong tin thiet bi cho phien moi (V109). Khong qua buoc OTP 2 lop du tai
+     * khoan co bat: Google vua tu xac thuc chinh email do, gui them OTP vao cung hop thu khong tang bao mat.
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public TokenResponse loginWithGoogle(GoogleLoginRequest request, ClientInfo client) {
         GoogleProfile profile = googleTokenVerifier.verify(request.idToken());
         if (!profile.emailVerified()) {
             throw new BusinessException(ErrorCode.GOOGLE_EMAIL_NOT_VERIFIED);
@@ -212,7 +235,7 @@ public class AuthService {
 
         Optional<AuthAccount> byGoogleId = accountRepository.findByGoogleId(profile.googleId());
         if (byGoogleId.isPresent()) {
-            return signInGoogleAccount(byGoogleId.get());
+            return signInGoogleAccount(byGoogleId.get(), client);
         }
 
         String email = normalizeEmail(profile.email());
@@ -220,7 +243,7 @@ public class AuthService {
             throw new BusinessException(ErrorCode.GOOGLE_LINK_CONFIRMATION_REQUIRED);
         }
 
-        return createGoogleAccount(email, profile.googleId(), profile.name());
+        return createGoogleAccount(email, profile.googleId(), profile.name(), client);
     }
 
     /**
@@ -232,6 +255,12 @@ public class AuthService {
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public TokenResponse confirmGoogleLink(GoogleLoginRequest request) {
+        return confirmGoogleLink(request, ClientInfo.UNKNOWN);
+    }
+
+    /** Nhu confirmGoogleLink(request), kem thong tin thiet bi cho phien moi (V109). */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public TokenResponse confirmGoogleLink(GoogleLoginRequest request, ClientInfo client) {
         GoogleProfile profile = googleTokenVerifier.verify(request.idToken());
         if (!profile.emailVerified()) {
             throw new BusinessException(ErrorCode.GOOGLE_EMAIL_NOT_VERIFIED);
@@ -243,7 +272,7 @@ public class AuthService {
         account.linkGoogleId(profile.googleId(), clock.instant());
         accountRepository.save(account);
 
-        return signInGoogleAccount(account);
+        return signInGoogleAccount(account, client);
     }
 
     /**
@@ -251,7 +280,7 @@ public class AuthService {
      * tinh (da co google_id khop san, hoac vua duoc confirmGoogleLink() gan xong) - dung
      * chung cho ca 2 truong hop, cung dieu kien chan SUSPENDED/LOCKED nhu login() thuong.
      */
-    private TokenResponse signInGoogleAccount(AuthAccount account) {
+    private TokenResponse signInGoogleAccount(AuthAccount account, ClientInfo client) {
         Instant now = clock.instant();
         if (account.getStatus() == AccountStatus.SUSPENDED) {
             throw new BusinessException(ErrorCode.ACCOUNT_SUSPENDED);
@@ -263,7 +292,7 @@ public class AuthService {
         account.recordSuccessfulLogin(now);
         accountRepository.save(account);
 
-        return issueTokens(account, rolesOf(account.getId()));
+        return issueTokens(account, rolesOf(account.getId()), client, null);
     }
 
     /**
@@ -282,7 +311,7 @@ public class AuthService {
      * tai khoan moi tao luon co phone null nen issueTokens() tu tra ve true, bat buoc di qua
      * cong xac minh SDT ngay sau khi tao tai khoan.
      */
-    private TokenResponse createGoogleAccount(String email, String googleId, String name) {
+    private TokenResponse createGoogleAccount(String email, String googleId, String name, ClientInfo client) {
         Instant now = clock.instant();
         AuthAccount account = AuthAccount.createFromGoogle(UUID.randomUUID(), email, googleId, now);
         try {
@@ -300,7 +329,7 @@ public class AuthService {
         account.recordSuccessfulLogin(now);
         accountRepository.save(account);
 
-        return issueTokens(account, rolesOf(account.getId()));
+        return issueTokens(account, rolesOf(account.getId()), client, null);
     }
 
     /**
@@ -327,7 +356,17 @@ public class AuthService {
      * nao ton tai" da ap dung cho email.
      */
     @Transactional(noRollbackFor = BusinessException.class)
-    public TokenResponse login(LoginRequest request) {
+    public LoginResult login(LoginRequest request) {
+        return login(request, ClientInfo.UNKNOWN);
+    }
+
+    /**
+     * Nhu login(request), kem thong tin thiet bi cho phien moi (V109). Tai khoan bat xac thuc hai lop: dung mat khau
+     * xong KHONG cap token ma tao thu thach + gui OTP qua email (LoginResult.challenge), nguoi dung doi token that o
+     * verifyLoginChallenge(). lastLoginAt/failedLoginCount chi ghi nhan "dang nhap thanh cong" sau khi qua buoc 2.
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public LoginResult login(LoginRequest request, ClientInfo client) {
         String identifier = request.email().trim();
         AuthAccount account = (looksLikePhone(identifier)
                 ? accountRepository.findByPhone(identifier)
@@ -358,10 +397,131 @@ public class AuthService {
             throw new BusinessException(ErrorCode.EMAIL_NOT_VERIFIED);
         }
 
+        if (account.isTwoFactorEnabled()) {
+            return LoginResult.ofChallenge(startLoginChallenge(account, now));
+        }
+
         account.recordSuccessfulLogin(now);
         accountRepository.save(account);
 
-        return issueTokens(account, rolesOf(account.getId()));
+        return LoginResult.ofTokens(issueTokens(account, rolesOf(account.getId()), client, null));
+    }
+
+    /**
+     * Tao thu thach buoc 2 + gui OTP qua email (publish trong transaction dang mo cua login(), listener chay
+     * AFTER_COMMIT nhu moi OTP khac). Tra challengeToken dang tho cho FE, DB chi giu hash.
+     */
+    private TwoFactorChallengeResponse startLoginChallenge(AuthAccount account, Instant now) {
+        String rawChallenge = randomToken();
+        String otp = generateOtp();
+        loginChallengeRepository.save(new AuthLoginChallenge(UUID.randomUUID(), account.getId(), hash(rawChallenge),
+                passwordEncoder.encode(otp), now.plus(OTP_TTL), now));
+        eventPublisher.publishEvent(new LoginOtpRequestedEvent(account.getId(), account.getEmail(), otp, OTP_TTL));
+        return new TwoFactorChallengeResponse(true, rawChallenge, maskEmail(account.getEmail()),
+                OTP_TTL.toSeconds(), OTP_RESEND_COOLDOWN.toSeconds());
+    }
+
+    /**
+     * Buoc 2 dang nhap: doi challengeToken + OTP email lay token that. Sai qua MAX_OTP_ATTEMPTS lan thi dot thu
+     * thach, phai dang nhap lai tu mat khau. noRollbackFor giong verifyEmail() - nhanh sai ma phai luu duoc
+     * attempt_count. Kiem tra lai trang thai tai khoan (co the vua bi khoa/dinh chi trong luc cho nhap ma).
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public TokenResponse verifyLoginChallenge(VerifyLoginChallengeRequest request, ClientInfo client) {
+        Instant now = clock.instant();
+        AuthLoginChallenge challenge = loginChallengeRepository
+                .findByChallengeHashForUpdate(hash(request.challengeToken()))
+                .filter(found -> found.isUsable(now))
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_LOGIN_CHALLENGE));
+
+        if (!passwordEncoder.matches(request.otp(), challenge.getOtpHash())) {
+            boolean burned = challenge.registerFailedAttempt(now, MAX_OTP_ATTEMPTS);
+            loginChallengeRepository.save(challenge);
+            throw new BusinessException(burned ? ErrorCode.TOO_MANY_LOGIN_OTP_ATTEMPTS : ErrorCode.INVALID_LOGIN_OTP);
+        }
+
+        AuthAccount account = accountRepository.findById(challenge.getAccountId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_LOGIN_CHALLENGE));
+        if (account.getStatus() == AccountStatus.SUSPENDED) {
+            throw new BusinessException(ErrorCode.ACCOUNT_SUSPENDED);
+        }
+        if (account.isLocked(now)) {
+            throw new BusinessException(ErrorCode.ACCOUNT_LOCKED);
+        }
+
+        challenge.markUsed(now);
+        loginChallengeRepository.save(challenge);
+        account.recordSuccessfulLogin(now);
+        accountRepository.save(account);
+
+        return issueTokens(account, rolesOf(account.getId()), client, null);
+    }
+
+    /**
+     * Gui lai OTP dang nhap buoc 2 cho cung thu thach. Trong cooldown 60s thi bo qua im lang (giu ma dang co), giong
+     * resendVerification(). Thu thach het han/da dung thi bao INVALID_LOGIN_CHALLENGE de FE dua ve form mat khau.
+     */
+    @Transactional
+    public TwoFactorChallengeResponse resendLoginChallenge(String rawChallenge) {
+        Instant now = clock.instant();
+        AuthLoginChallenge challenge = loginChallengeRepository.findByChallengeHashForUpdate(hash(rawChallenge))
+                .filter(found -> found.isUsable(now))
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_LOGIN_CHALLENGE));
+        AuthAccount account = accountRepository.findById(challenge.getAccountId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_LOGIN_CHALLENGE));
+
+        if (challenge.getOtpSentAt().plus(OTP_RESEND_COOLDOWN).isBefore(now)) {
+            String otp = generateOtp();
+            challenge.reissueOtp(passwordEncoder.encode(otp), now.plus(OTP_TTL), now);
+            loginChallengeRepository.save(challenge);
+            eventPublisher.publishEvent(new LoginOtpRequestedEvent(account.getId(), account.getEmail(), otp, OTP_TTL));
+        }
+        return new TwoFactorChallengeResponse(true, rawChallenge, maskEmail(account.getEmail()),
+                OTP_TTL.toSeconds(), OTP_RESEND_COOLDOWN.toSeconds());
+    }
+
+    /** Trang thai bao mat cua chinh minh - man Cai dat -> Tai khoan & bao mat. */
+    @Transactional(readOnly = true)
+    public SecuritySettingsResponse getSecuritySettings(UUID accountId) {
+        AuthAccount account = accountRepository.findById(accountId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHENTICATED));
+        return new SecuritySettingsResponse(account.getEmail(), account.getPhone(),
+                account.getPhoneVerifiedAt() != null, account.getPasswordHash() != null,
+                account.getGoogleId() != null, account.isTwoFactorEnabled(), account.isLoginAlertEnabled(),
+                account.getCreatedAt());
+    }
+
+    /**
+     * Bat/tat email canh bao khi dang nhap tu thiet bi la (V110). Khong bat mat khau xac nhan (khac updateTwoFactor):
+     * day khong doi thong tin dang nhap va tai khoan chi dang nhap bang Google khong co mat khau de hoi.
+     */
+    @Transactional
+    public SecuritySettingsResponse updateLoginAlert(UUID accountId, UpdateLoginAlertRequest request) {
+        AuthAccount account = accountRepository.findById(accountId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHENTICATED));
+        account.setLoginAlertEnabled(request.enabled(), clock.instant());
+        accountRepository.save(account);
+        return getSecuritySettings(accountId);
+    }
+
+    /**
+     * Bat/tat xac thuc hai lop qua email - ca bat lan tat deu bat buoc mat khau hien tai (tat 2FA la ha muc bao mat,
+     * khong cho 1 phien bi chiem doat tu tat). Tai khoan chua co mat khau (tao bang Google) khong co duong dang nhap
+     * mat khau nao de bao ve nen bao TWO_FACTOR_REQUIRES_PASSWORD.
+     */
+    @Transactional
+    public SecuritySettingsResponse updateTwoFactor(UUID accountId, UpdateTwoFactorRequest request) {
+        AuthAccount account = accountRepository.findById(accountId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHENTICATED));
+        if (account.getPasswordHash() == null) {
+            throw new BusinessException(ErrorCode.TWO_FACTOR_REQUIRES_PASSWORD);
+        }
+        if (!passwordEncoder.matches(request.currentPassword(), account.getPasswordHash())) {
+            throw new BusinessException(ErrorCode.INVALID_CURRENT_PASSWORD);
+        }
+        account.setTwoFactorEnabled(request.enabled(), clock.instant());
+        accountRepository.save(account);
+        return getSecuritySettings(accountId);
     }
 
     /**
@@ -389,6 +549,17 @@ public class AuthService {
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public TokenResponse refresh(String rawRefreshToken) {
+        return refresh(rawRefreshToken, ClientInfo.UNKNOWN);
+    }
+
+    /**
+     * Nhu refresh(raw), kem thong tin thiet bi (V109): token moi giu nguyen sessionId/thoi diem bat dau cua phien
+     * cu, cap nhat IP. Reuse detection chi ap dung cho token bi thu hoi do XOAY VONG (ROTATED, hoac dong cu chua co
+     * ly do) - token bi dang xuat chu dong (LOGOUT/REMOTE/PASSWORD) dem len chi bi tu choi, khong keo theo dang xuat
+     * moi thiet bi khac (vd thiet bi vua bi chinh chu dang xuat tu xa tu dong refresh lai).
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public TokenResponse refresh(String rawRefreshToken, ClientInfo client) {
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
             throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
@@ -399,10 +570,13 @@ public class AuthService {
         Instant now = clock.instant();
 
         if (stored.getRevokedAt() != null) {
-            log.warn("Phat hien tai su dung refresh token da bi thu hoi - accountId={}, thu hoi toan bo phien",
-                    stored.getAccountId());
-            refreshTokenRepository.findByAccountIdAndRevokedAtIsNull(stored.getAccountId())
-                    .forEach(token -> token.revoke(now));
+            RevokedReason reason = stored.getRevokedReason();
+            if (reason == null || reason == RevokedReason.ROTATED) {
+                log.warn("Phat hien tai su dung refresh token da bi thu hoi - accountId={}, thu hoi toan bo phien",
+                        stored.getAccountId());
+                refreshTokenRepository.findByAccountIdAndRevokedAtIsNull(stored.getAccountId())
+                        .forEach(token -> token.revoke(now, RevokedReason.REUSE));
+            }
             throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
 
@@ -413,13 +587,13 @@ public class AuthService {
         AuthAccount account = accountRepository.findById(stored.getAccountId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN));
 
-        stored.revoke(now);
+        stored.revoke(now, RevokedReason.ROTATED);
 
         // needsPhoneVerification duoc issueTokens() tinh lai TU DAU theo account vua doc tu DB
         // (khong hardcode false nhu firstLogin truoc day) - bat buoc de RoleGuard ben FE tiep
         // tuc chan nguoi dung chua xac minh SDT ngay ca qua vong xoay refresh token ngam (vd F5,
         // access token het han giua luc dang dung app), khong chi dung mot lan luc login.
-        return issueTokens(account, rolesOf(account.getId()));
+        return issueTokens(account, rolesOf(account.getId()), client, stored);
     }
 
     /**
@@ -434,7 +608,7 @@ public class AuthService {
         }
         refreshTokenRepository.findByTokenHash(hash(rawRefreshToken))
                 .ifPresent(token -> {
-                    token.revoke(clock.instant());
+                    token.revoke(clock.instant(), RevokedReason.LOGOUT);
                     refreshTokenRepository.save(token);
                 });
     }
@@ -595,7 +769,7 @@ public class AuthService {
         accountRepository.save(account);
 
         refreshTokenRepository.findByAccountIdAndRevokedAtIsNull(account.getId())
-                .forEach(refreshToken -> refreshToken.revoke(now));
+                .forEach(refreshToken -> refreshToken.revoke(now, RevokedReason.PASSWORD));
         // Gui email canh bao "mat khau vua duoc doi" (2026-10-28) - phong truong hop khong phai chinh chu thuc hien.
         eventPublisher.publishEvent(new PasswordChangedEvent(account.getId(), account.getEmail()));
     }
@@ -626,7 +800,7 @@ public class AuthService {
         accountRepository.save(account);
 
         refreshTokenRepository.findByAccountIdAndRevokedAtIsNull(accountId)
-                .forEach(refreshToken -> refreshToken.revoke(now));
+                .forEach(refreshToken -> refreshToken.revoke(now, RevokedReason.PASSWORD));
         // Gui email canh bao "mat khau vua duoc doi" (2026-10-28) - phong truong hop phien dang nhap bi chiem doat.
         eventPublisher.publishEvent(new PasswordChangedEvent(accountId, account.getEmail()));
     }
@@ -954,15 +1128,32 @@ public class AuthService {
      * account.getPhoneVerifiedAt() ngay tai day - mot nguon su that duy nhat, khong nhan tham
      * so rieng tu caller, nen khong bao gio lech giua cac duong goi.
      */
-    private TokenResponse issueTokens(AuthAccount account, Set<AccountRole> roles) {
+    private TokenResponse issueTokens(AuthAccount account, Set<AccountRole> roles, ClientInfo client,
+            AuthRefreshToken previous) {
+        Instant now = clock.instant();
+        ClientInfo info = client != null ? client : ClientInfo.UNKNOWN;
+        // V109: refresh giu nguyen phien cu (sessionId + thoi diem dang nhap goc); thong tin thiet bi lay theo request
+        // hien tai, thieu thi ke thua tu token truoc (vd request refresh khong gui X-Device-Name).
+        UUID tokenId = UUID.randomUUID();
+        UUID sessionId = previous != null ? previous.getSessionId() : tokenId;
+        Instant sessionStartedAt = previous != null ? previous.getSessionStartedAt() : now;
+        String app = firstNonBlank(info.app(), previous != null ? previous.getClientApp() : null);
+        String deviceName = firstNonBlank(info.deviceName(), previous != null ? previous.getDeviceName() : null);
+        String userAgent = firstNonBlank(info.userAgent(), previous != null ? previous.getUserAgent() : null);
+        String ipAddress = firstNonBlank(info.ipAddress(), previous != null ? previous.getIpAddress() : null);
+
         Set<String> roleNames = roles.stream().map(Enum::name).collect(Collectors.toSet());
-        String accessToken = tokenProvider.generateAccessToken(account.getId(), roleNames);
+        String accessToken = tokenProvider.generateAccessToken(account.getId(), roleNames, sessionId);
 
         String rawRefreshToken = randomToken();
-        Instant now = clock.instant();
-        AuthRefreshToken refreshToken = new AuthRefreshToken(UUID.randomUUID(), account.getId(),
-                hash(rawRefreshToken), now.plus(refreshTokenTtl), now);
+        AuthRefreshToken refreshToken = new AuthRefreshToken(tokenId, account.getId(), sessionId, sessionStartedAt,
+                app, deviceName, userAgent, ipAddress, hash(rawRefreshToken), now.plus(refreshTokenTtl), now);
         refreshTokenRepository.save(refreshToken);
+
+        if (previous == null) {
+            // Phien dang nhap MOI (khong phai refresh) - AuthNewDeviceDetector kiem tra thiet bi la (V110).
+            eventPublisher.publishEvent(new SessionStartedEvent(account.getId(), info, now));
+        }
 
         boolean needsPhoneVerification = account.getPhoneVerifiedAt() == null;
         return new TokenResponse(accessToken, rawRefreshToken, "Bearer", tokenProvider.accessTokenTtlSeconds(),
@@ -977,6 +1168,28 @@ public class AuthService {
 
     private String normalizeEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** Gia tri dau tien khong rong, null neu ca hai rong. */
+    private static String firstNonBlank(String first, String second) {
+        if (first != null && !first.isBlank()) {
+            return first;
+        }
+        return (second != null && !second.isBlank()) ? second : null;
+    }
+
+    /** Che email de hien o buoc nhap OTP: "khanh@gmail.com" -> "kh***@gmail.com". */
+    static String maskEmail(String email) {
+        if (email == null) {
+            return null;
+        }
+        int at = email.indexOf('@');
+        if (at <= 0) {
+            return "***";
+        }
+        String local = email.substring(0, at);
+        String visible = local.length() <= 2 ? local.substring(0, 1) : local.substring(0, 2);
+        return visible + "***" + email.substring(at);
     }
 
     /** True neu dinh danh dang nhap khop dang so dien thoai dia phuong (0xxxxxxxxx) - xem login(). */

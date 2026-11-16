@@ -13,7 +13,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -29,6 +28,7 @@ import vn.taskconnect.ai.api.dto.RefineDescriptionRequest;
 import vn.taskconnect.booking.api.BookingFacade;
 import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.dto.BookingSummary;
+import vn.taskconnect.chat.api.ChatAudience;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.chat.api.PendingRescheduleProposal;
@@ -44,6 +44,7 @@ import vn.taskconnect.task.api.event.TaskApplicationRejectedByAdminEvent;
 import vn.taskconnect.task.api.event.TaskCancelledEvent;
 import vn.taskconnect.task.api.event.TaskRejectedByAdminEvent;
 import vn.taskconnect.task.api.event.TaskTimeChangedEvent;
+import vn.taskconnect.task.api.event.UrgentTaskPostedEvent;
 import vn.taskconnect.task.dto.request.AnalyzeTaskImageRequest;
 import vn.taskconnect.task.dto.request.CancelTaskRequest;
 import vn.taskconnect.task.dto.request.CreateTaskRequest;
@@ -64,7 +65,6 @@ import vn.taskconnect.task.entity.TaskEditChange;
 import vn.taskconnect.task.entity.TaskEditEvent;
 import vn.taskconnect.task.entity.TaskExtraCostBatch;
 import vn.taskconnect.task.entity.TaskImage;
-import vn.taskconnect.task.entity.TaskPosterViewState;
 import vn.taskconnect.task.entity.TaskPriceHistory;
 import vn.taskconnect.task.infrastructure.TaskImageFetcher;
 import vn.taskconnect.task.repository.TaskApplicantReadStateRepository;
@@ -169,6 +169,9 @@ public class TaskService {
     private final TaskEditEventRepository editEventRepository;
     private final TaskEditChangeRepository editChangeRepository;
     private final TaskApplicationEventRepository applicationEventRepository;
+    private final ApplicationReconfirmReasonResolver reconfirmReasonResolver;
+    private final TaskScheduleGuard scheduleGuard;
+    private final TaskUrgencyPolicy urgencyPolicy;
     private final UserFacade userFacade;
     private final AiFacade aiFacade;
     private final TaskImageFetcher imageFetcher;
@@ -188,7 +191,11 @@ public class TaskService {
             BookingFacade bookingFacade, TaskExtraCostBatchRepository extraCostBatchRepository,
             TaskApplicantReadStateRepository applicantReadStateRepository,
             TaskPosterViewStateRepository posterViewStateRepository, TaskPriceHistoryRepository priceHistoryRepository,
-            Clock clock, ApplicationEventPublisher eventPublisher) {
+            ApplicationReconfirmReasonResolver reconfirmReasonResolver, TaskScheduleGuard scheduleGuard,
+            TaskUrgencyPolicy urgencyPolicy, Clock clock, ApplicationEventPublisher eventPublisher) {
+        this.reconfirmReasonResolver = reconfirmReasonResolver;
+        this.scheduleGuard = scheduleGuard;
+        this.urgencyPolicy = urgencyPolicy;
         this.taskRepository = taskRepository;
         this.imageRepository = imageRepository;
         this.applicationRepository = applicationRepository;
@@ -291,6 +298,8 @@ public class TaskService {
         }
 
         Instant now = clock.instant();
+        // Gio hen (neu co) phai cach luc dang it nhat task_min_lead_minutes (2026-11-13) - viec moi luon OPEN.
+        scheduleGuard.requireLeadTime(request.scheduledAt(), now);
         int estimatedWorkersNeeded = request.estimatedWorkersNeeded() != null
                 ? request.estimatedWorkersNeeded() : DEFAULT_ESTIMATED_WORKERS_NEEDED;
         Task task = Task.createOpen(UUID.randomUUID(), posterId, request.categoryId(), request.title(),
@@ -298,7 +307,13 @@ public class TaskService {
                 request.arrivalNotes(), request.suppliesStatus(), request.suppliesNote(), request.budgetAmount(),
                 request.scheduledAt(), estimatedWorkersNeeded, now);
         classifyAndFlag(task, request.description(), categories);
+        // Viec gap tu suy ra tu gio hen (2026-11-15, xem TaskUrgencyPolicy) - gan nhan truoc khi luu.
+        task.applyUrgency(urgencyPolicy.isUrgent(task.getScheduledAt(), now));
         taskRepository.save(task);
+        if (task.isUrgent()) {
+            // Bao cac Tasker bat "Nhan viec gap" co nang luc phu hop (Notification lang nghe sau khi commit).
+            eventPublisher.publishEvent(new UrgentTaskPostedEvent(task.getId(), posterId, request.categoryId()));
+        }
 
         List<TaskImage> savedImages = saveImages(task.getId(), imageUrls);
         // Task vua tao luon OPEN - khong co booking, needsPosterAction luon false, finalAmount/
@@ -483,29 +498,17 @@ public class TaskService {
      * Upsert (tao dong dau tien neu chua co, xem Javadoc TaskPosterViewState).
      *
      * <p>TaskDetailPage.tsx (FE) goi fire-and-forget ngay luc mo trang, co the toi 2 lan gan nhu
-     * cung luc (vd React StrictMode remount effect) - ca 2 request deu thay findBy...() rong (chua
-     * commit lan nhau kip) roi cung insert, vi pham unique (task_id, account_id). Dung
-     * saveAndFlush() thay vi save() de loi lo ra NGAY tai day (trong luc flush, van con trong
-     * try/catch) thay vi troi toi luc transaction commit (sau khi method nay da return, khong con
-     * bat duoc nua - da xay ra that, xem log loi "Duplicate entry ... uq_task_poster_view_states_
-     * task_account"). Request thua chi can bo qua, KHONG phai loi that su: request kia da ghi nhan
-     * "da xem" roi.
+     * cung luc (vd React StrictMode remount effect). Truoc day findBy...() roi saveAndFlush() +
+     * catch DataIntegrityViolationException, nhung request thua van tra 500
+     * UnexpectedRollbackException (2026-11-04): saveAndFlush() chay trong transaction con cua
+     * repository nen khi no nem loi, transaction chung da bi danh dau rollback-only truoc khi
+     * catch kip chay. Gio dung 1 cau INSERT ... ON DUPLICATE KEY UPDATE nguyen tu (xem
+     * TaskPosterViewStateRepository.upsertViewedAt) nen khong con loi trung khoa nao de bat.
      */
     @Transactional
     public void markTaskViewedByPoster(UUID posterId, UUID taskId) {
         requireOwnedTask(posterId, taskId);
-        Instant now = clock.instant();
-        TaskPosterViewState state = posterViewStateRepository.findByTaskIdAndAccountId(taskId, posterId)
-                .orElse(null);
-        if (state == null) {
-            try {
-                posterViewStateRepository.saveAndFlush(TaskPosterViewState.of(UUID.randomUUID(), taskId, posterId, now));
-            } catch (DataIntegrityViolationException ex) {
-                // Da co ban ghi khac vua insert dong thoi - xem Javadoc o tren.
-            }
-        } else {
-            state.markViewedAt(now);
-        }
+        posterViewStateRepository.upsertViewedAt(UUID.randomUUID(), taskId, posterId, clock.instant());
     }
 
     /**
@@ -593,10 +596,25 @@ public class TaskService {
         boolean suppliesChanged = diff.stream().anyMatch(c -> FULL_LOCK_FIELDS.contains(c.field()));
 
         Instant now = clock.instant();
+        // Chi kiem tra khi gio hen THAT SU doi (2026-11-13): sua truong khac cua viec dang qua gio van duoc, nhung
+        // doi sang gio moi thi gio moi phai cach hien tai it nhat task_min_lead_minutes (de Tasker kip xac nhan lai).
+        if (scheduledAtChanged) {
+            scheduleGuard.requireLeadTime(request.scheduledAt(), now);
+        }
         task.updateEditableFields(request.locationType(), request.arrivalNotes(), request.suppliesStatus(),
                 request.suppliesNote(), request.budgetAmount(), request.scheduledAt(), now);
+        // Doi gio hen -> tinh lai nhan viec gap (2026-11-15). Chi bao Tasker khi viec CHUYEN tu khong-gap sang gap,
+        // doi gio ma van gap thi khong bao lai (tranh lam phien); xa ra khoi khoang gap thi chi bo nhan.
+        if (scheduledAtChanged) {
+            boolean wasUrgent = task.isUrgent();
+            boolean nowUrgent = urgencyPolicy.isUrgent(request.scheduledAt(), now);
+            task.applyUrgency(nowUrgent);
+            if (!wasUrgent && nowUrgent) {
+                eventPublisher.publishEvent(new UrgentTaskPostedEvent(task.getId(), task.getPosterId(), task.getCategoryId()));
+            }
+        }
 
-        TaskEditEvent event = editEventRepository.save(TaskEditEvent.of(UUID.randomUUID(), taskId, posterId, now));
+        TaskEditEvent event =editEventRepository.save(TaskEditEvent.of(UUID.randomUUID(), taskId, posterId, now));
         List<TaskEditChange> changeRows = new ArrayList<>();
         int sortOrder = 0;
         for (TaskEditChangeDraft change : diff) {
@@ -605,21 +623,29 @@ public class TaskService {
         }
         editChangeRepository.saveAll(changeRows);
 
+        // Gio cu la null = Tasker ung tuyen luc gio con "thoa thuan"; Poster dang CHOT gio lan dau
+        // (khong phai doi) - chi khac copy, van chung co che xac nhan lai.
+        boolean timeWasNegotiable = diff.stream()
+                .anyMatch(c -> c.field() == TaskEditableField.SCHEDULED_AT && c.oldValue() == null);
+
         if (scheduledAtChanged || suppliesChanged) {
             for (TaskApplication application : applicationRepository.findByTaskId(taskId)) {
                 TaskApplicationStatus status = application.getStatus();
                 if (scheduledAtChanged && status == TaskApplicationStatus.PENDING) {
                     application.markTimeChangedNeedsReconfirm(now);
                     chatFacade.postTaskEditSystemMessageIfOpen(application.getId(),
-                            ChatSystemMessages.TASK_TIME_CHANGED_NEEDS_RECONFIRM, event.getId());
+                            timeWasNegotiable
+                                    ? ChatSystemMessages.TASK_TIME_SET_NEEDS_RECONFIRM
+                                    : ChatSystemMessages.TASK_TIME_CHANGED_NEEDS_RECONFIRM,
+                            event.getId(), ChatAudience.TASKER);
                     // Bao Tasker cua don nay biet can xac nhan lai (UC17) - 1 su kien cho MOI don
                     // PENDING bi anh huong, cung mau voi TaskCancelledEvent ben duoi.
-                    eventPublisher.publishEvent(
-                            new TaskTimeChangedEvent(application.getId(), taskId, application.getTaskerId()));
+                    eventPublisher.publishEvent(new TaskTimeChangedEvent(application.getId(), taskId,
+                            application.getTaskerId(), timeWasNegotiable));
                 } else if ((suppliesChanged || scheduledAtChanged)
                         && (status == TaskApplicationStatus.INQUIRING || status == TaskApplicationStatus.INVITED)) {
                     chatFacade.postTaskEditSystemMessageIfOpen(application.getId(),
-                            ChatSystemMessages.TASK_UPDATED_BY_POSTER, event.getId());
+                            ChatSystemMessages.TASK_UPDATED_BY_POSTER, event.getId(), ChatAudience.TASKER);
                 }
             }
         }
@@ -676,8 +702,12 @@ public class TaskService {
      * TaskApplicationService - noi cac event nay duoc ghi).
      */
     private TimeChangeSummaryResponse resolveTimeChangeSummary(Task task) {
-        int waitingCount = (int) applicationRepository.countByTaskIdAndStatus(task.getId(),
-                TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM);
+        // Chi dem don con cho xac nhan GIO MOI: don cho vi Poster tu choi de xuat gia (cung trang thai
+        // TIME_CHANGED_NEEDS_RECONFIRM, 2026-11-06) khong thuoc banner "doi gio" nay.
+        int waitingCount = (int) applicationRepository.findByTaskId(task.getId()).stream()
+                .filter(app -> app.getStatus() == TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM
+                        && reconfirmReasonResolver.resolve(app).timeChangePending())
+                .count();
         if (waitingCount == 0) {
             return null;
         }

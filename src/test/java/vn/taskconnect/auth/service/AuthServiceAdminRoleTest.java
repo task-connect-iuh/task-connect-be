@@ -27,6 +27,7 @@ import vn.taskconnect.auth.repository.AuthAccountRepository;
 import vn.taskconnect.auth.repository.AuthAccountRoleRepository;
 import vn.taskconnect.auth.repository.AuthEmailChangeTokenRepository;
 import vn.taskconnect.auth.repository.AuthEmailVerificationTokenRepository;
+import vn.taskconnect.auth.repository.AuthLoginChallengeRepository;
 import vn.taskconnect.auth.repository.AuthPasswordResetTokenRepository;
 import vn.taskconnect.auth.repository.AuthRefreshTokenRepository;
 import vn.taskconnect.common.exception.BusinessException;
@@ -61,6 +62,7 @@ class AuthServiceAdminRoleTest {
             mock(AuthEmailVerificationTokenRepository.class),
             mock(AuthPasswordResetTokenRepository.class),
             mock(AuthEmailChangeTokenRepository.class),
+            mock(AuthLoginChallengeRepository.class),
             mock(PasswordEncoder.class),
             mock(JwtTokenProvider.class),
             mock(GoogleTokenVerifierService.class),

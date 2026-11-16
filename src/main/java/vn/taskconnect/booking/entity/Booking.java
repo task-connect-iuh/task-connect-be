@@ -72,9 +72,22 @@ public class Booking {
     @Column(name = "location_updated_at")
     private Instant locationUpdatedAt;
 
+    // Thoi diem Tasker bam "Toi da den noi" (V111), dung tinh "% dung gio" (arrived_at <= scheduled_at); null voi booking cu truoc V111 hoac chua toi noi.
+    @Column(name = "arrived_at")
+    private Instant arrivedAt;
+
     // Thoi diem Poster xac nhan hoan tat = thoi diem giai ngan that (cung transaction, xem V74); null khi chua COMPLETED.
     @Column(name = "completed_at")
     private Instant completedAt;
+
+    // Thoi diem da gui nhac lich 20:00 hom truoc cho gio hen HIEN TAI (V101, BookingReminderJob); null = chua nhac.
+    // updateScheduledAt() xoa ve null khi gio hen doi de gio moi duoc nhac lai.
+    @Column(name = "reminder_sent_at")
+    private Instant reminderSentAt;
+
+    // Thoi diem chot cua so danh gia = da dong Task (V107, closeTaskAfterReviews()); null = chua chot. Chong dong Task/thong bao 2 lan va de ReviewWindowExpiryJob khong quet lai.
+    @Column(name = "review_window_closed_at")
+    private Instant reviewWindowClosedAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -167,9 +180,30 @@ public class Booking {
         this.updatedAt = now;
     }
 
-    /** Cap nhat lich lam viec sau khi 1 RESCHEDULE_PROPOSAL duoc Dong y (Round B6) - khong dung den escrow/phi. */
+    /**
+     * Cap nhat lich lam viec sau khi 1 RESCHEDULE_PROPOSAL duoc Dong y (Round B6) - khong dung den
+     * escrow/phi. Gio hen thuc su doi thi xoa dau "da nhac lich" (2026-11-04) de BookingReminderJob
+     * nhac lai theo gio moi vao 20:00 hom truoc ngay moi; doi sang ngay da qua moc nhac thi job tu bo
+     * qua (xem BookingReminderJob), khong gui bu.
+     */
     public void updateScheduledAt(Instant scheduledAt, Instant now) {
+        if (scheduledAt == null || !scheduledAt.equals(this.scheduledAt)) {
+            this.reminderSentAt = null;
+        }
         this.scheduledAt = scheduledAt;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Danh dau da gui nhac lich cho gio hen hien tai (BookingReminderJob, 2026-11-04). Nem
+     * IllegalStateException neu da danh dau roi - lop bao ve cuoi cung chong gui trung, job da kiem tra
+     * reminderSentAt == null truoc khi goi.
+     */
+    public void markReminderSent(Instant now) {
+        if (reminderSentAt != null) {
+            throw new IllegalStateException("Booking " + id + " da duoc nhac lich cho gio hen hien tai.");
+        }
+        this.reminderSentAt = now;
         this.updatedAt = now;
     }
 
@@ -191,7 +225,13 @@ public class Booking {
             throw new IllegalStateException("Booking " + id + " khong o trang thai MOVING.");
         }
         this.status = BookingStatus.ARRIVED;
+        this.arrivedAt = now;
         this.updatedAt = now;
+    }
+
+    /** Thoi diem Tasker bam "Toi da den noi", null neu chua den hoac booking tao truoc V111. */
+    public Instant getArrivedAt() {
+        return arrivedAt;
     }
 
     /** Tasker bam "Bat dau lam" (2026-10-07) - ARRIVED -> WORKING. Nem IllegalStateException neu khong dang ARRIVED. */
@@ -252,6 +292,20 @@ public class Booking {
         return completedAt;
     }
 
+    /**
+     * Chot cua so danh gia (V107) - danh dau Task da duoc dong sau danh gia, de lan chot sau (nhanh "ca hai da
+     * danh gia" va nhanh het han cung dan toi day) la no-op. Chi ghi dau, khong doi trang thai booking.
+     */
+    public void closeReviewWindow(Instant now) {
+        this.reviewWindowClosedAt = now;
+        this.updatedAt = now;
+    }
+
+    /** Thoi diem chot cua so danh gia, null neu chua chot. */
+    public Instant getReviewWindowClosedAt() {
+        return reviewWindowClosedAt;
+    }
+
     /** Id noi bo cua booking nay. */
     public UUID getId() {
         return id;
@@ -310,6 +364,11 @@ public class Booking {
     /** Thoi diem Tasker gui vi tri gan nhat, null neu chua tung gui. */
     public Instant getLocationUpdatedAt() {
         return locationUpdatedAt;
+    }
+
+    /** Thoi diem da gui nhac lich cho gio hen hien tai, null neu chua nhac (xem markReminderSent()). */
+    public Instant getReminderSentAt() {
+        return reminderSentAt;
     }
 
     /** Thoi diem tao booking, khong doi sau do. */

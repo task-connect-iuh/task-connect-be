@@ -159,8 +159,20 @@ public class TaskApplication {
     }
 
     /**
-     * Tasker bam "Van nhan viec" sau khi Poster doi thoi gian mong muon (UC07 Tier 3) - don tro
-     * ve PENDING, Poster lai chon duoc nguoi nay o UC11 nhu binh thuong.
+     * Poster tu choi de xuat gia cua Tasker trong luc don dang PENDING (2026-11-06) - don treo lai o cung
+     * trang thai voi "doi gio", cho Tasker bam "Van nhan viec" (reconfirmAfterTimeChange()) hoac hai ben
+     * dong y 1 de xuat gia moi. Ly do cu the (gio, gia hay ca hai) suy ra tu cac moc, xem
+     * ApplicationReconfirmReasonResolver.
+     */
+    public void markPriceRejectedNeedsReconfirm(Instant now) {
+        this.status = TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM;
+        this.respondedAt = now;
+    }
+
+    /**
+     * Don tro ve PENDING, Poster lai chon duoc nguoi nay o UC11 nhu binh thuong: khi Tasker bam "Van nhan
+     * viec" sau khi Poster doi gio hoac tu choi de xuat gia (UC07 Tier 3, mo rong 2026-11-06), HOAC khi hai
+     * ben vua dong y 1 de xuat gia moi va khong con ly do gio nao cho xac nhan.
      */
     public void reconfirmAfterTimeChange(Instant now) {
         this.status = TaskApplicationStatus.PENDING;

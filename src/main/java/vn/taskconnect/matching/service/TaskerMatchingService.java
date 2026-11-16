@@ -8,6 +8,10 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Comparator;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.ai.api.AiFacade;
 import vn.taskconnect.common.exception.BusinessException;
+import vn.taskconnect.common.time.AppTimeZone;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.matching.entity.TaskEmbeddingCache;
 import vn.taskconnect.matching.entity.TaskerProfileEmbedding;
@@ -44,7 +49,7 @@ import vn.taskconnect.user.api.dto.TaskerMatchCandidateSummary;
 public class TaskerMatchingService {
 
     private static final Logger log = LoggerFactory.getLogger(TaskerMatchingService.class);
-    private static final ZoneId APP_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final ZoneId APP_ZONE = AppTimeZone.VIETNAM;
     // Muc kinh nghiem tu do tro di duoc coi la diem toi da (1.0) cho tieu chi kinh nghiem -
     // gia tri tam, chua duoc kiem chung bang du lieu that (xem plan da duyet).
     private static final int EXPERIENCE_SCORE_CAP_YEARS = 5;
@@ -114,6 +119,9 @@ public class TaskerMatchingService {
                 // khong duoc tu goi y chinh Poster dang goi cho viec cua ho, du ho co ho so Tasker
                 // VERIFIED cung category. Loai truoc tien de khong tinh toan/embed thua cho truong hop nay.
                 .filter(c -> !c.accountId().equals(posterId))
+                // Tasker tat "Dang nhan viec moi" (V115, 2026-11-15) khong xuat hien trong goi y cho Poster - dung nhu
+                // cau mo ta tren the trang thai nhan viec ("van xem duoc feed, nhung khong xuat hien trong goi y").
+                .filter(TaskerMatchCandidateSummary::acceptingNewJobs)
                 .filter(c -> c.verificationStatus() == SkillVerificationStatus.VERIFIED)
                 // Chua xac minh danh tinh (KYC) thi khong duoc goi y, ca danh sach mac dinh lan
                 // "Xem them" (yeu cau nguoi dung) - KHAC voi verificationStatus o tren (do la xac
@@ -138,6 +146,30 @@ public class TaskerMatchingService {
                 .map(candidate -> applySemanticRerank(candidate, task, taskVector))
                 .sorted(Comparator.comparingDouble(RankedCandidate::finalScore).reversed())
                 .toList();
+    }
+
+    /**
+     * Tinh structuredScore cho MOT SO Tasker cu the voi mot cong viec cua Poster (khong rerank AI, khong goi AiFacade): dung
+     * cho the ung vien (thanh "N% khop ky nang") - goi findMatchCandidates DUNG 1 LAN cho ca danh sach, tranh N truy van khi
+     * Poster co nhieu ung vien. Nem TASK_NOT_FOUND neu viec khong ton tai hoac khong phai cua posterId. Tasker khong co ky
+     * nang VERIFIED o nhom dich vu cua viec, hoac chua khai bao vi tri (khong du du lieu tinh khoang cach) thi KHONG co mat
+     * trong map ket qua. KHONG loc theo KYC/ban kinh tu khai nhu goi y - day la xem nguoi cu the, khong phai xep hang.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, RankedCandidate> scoreTaskers(UUID taskId, UUID posterId, Collection<UUID> taskerIds) {
+        TaskSummary task = taskFacade.findTask(taskId)
+                .filter(t -> t.posterId().equals(posterId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
+        Set<UUID> wanted = Set.copyOf(taskerIds);
+        Map<UUID, RankedCandidate> result = new HashMap<>();
+        for (TaskerMatchCandidateSummary c : userFacade.findMatchCandidates(task.categoryId())) {
+            if (wanted.contains(c.accountId())
+                    && c.verificationStatus() == SkillVerificationStatus.VERIFIED
+                    && c.locationLat() != null && c.locationLng() != null) {
+                result.put(c.accountId(), toStructured(task, c));
+            }
+        }
+        return result;
     }
 
     /** Kiem tra khoang cach nam trong preferredRadiusKm cua chinh candidate do - tach rieng de doc ro trong filter chain. */

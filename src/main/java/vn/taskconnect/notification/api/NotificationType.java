@@ -20,13 +20,13 @@ public enum NotificationType {
     /** Tasker vua bam "Bao da xong", dang cho Poster nghiem thu - bao cho Poster. */
     BOOKING_REPORTED_COMPLETED,
 
-    /** Poster vua xac nhan hoan tat (nghiem thu) - bao cho Tasker. */
+    /** Poster vua xac nhan hoan tat - bao cho Tasker, kem loi nhac danh gia (don tra tien mat: them nop phi nen tang, to vang) (2026-11-08). */
     BOOKING_COMPLETED,
 
     /** Tien vua duoc giai ngan that vao vi - bao cho Tasker, luon to vang (lien quan tien). */
     PAYMENT_RELEASED,
 
-    /** Vua du dieu kien gui danh gia hai chieu (sau khi nghiem thu) - bao ca Poster lan Tasker. */
+    /** Vua du dieu kien gui danh gia hai chieu (sau khi xac nhan hoan tat) - tu 2026-11-08 CHI bao Poster (Tasker da duoc nhac trong BOOKING_COMPLETED). */
     REVIEW_INVITED,
 
     /** Vua duoc ben kia gui danh gia - bao cho nguoi duoc danh gia (du danh gia minh gui truoc do chua). */
@@ -77,6 +77,9 @@ public enum NotificationType {
     /** De xuat doi lich vua bi ben kia Tu choi (ChatService.rejectRescheduleProposal()) - bao cho chinh nguoi da gui de xuat. */
     RESCHEDULE_PROPOSAL_REJECTED,
 
+    /** De xuat doi lich chua duyet vua tu het han (ChatService.sweepExpiredRescheduleProposals(), 2026-11-16) - bao cho chinh nguoi da gui de xuat, gio hen van giu nguyen. */
+    RESCHEDULE_PROPOSAL_EXPIRED,
+
     /** Tasker vua bam "Bat dau di chuyen" (BookingFacadeImpl.startMoving()) - bao cho Poster, vi tri Tasker xem duoc live (2026-10-28). */
     BOOKING_TASKER_MOVING,
 
@@ -108,5 +111,23 @@ public enum NotificationType {
     EXTRA_COST_SUBMITTED,
 
     /** Poster vua tu choi mot batch "Chi phi phat sinh" (TaskExtraCostService.reject()) - bao cho Tasker da gui batch do (2026-10-28). */
-    EXTRA_COST_REJECTED
+    EXTRA_COST_REJECTED,
+
+    /**
+     * Nhac lich lam viec 20:00 toi hom truoc ngay hen (BookingReminderJob, 2026-11-04) - gui CA Poster lan
+     * Tasker (2 dong rieng), vai tro nguoi nhan suy theo task_id (RecipientRoleResolver).
+     */
+    BOOKING_SCHEDULE_REMINDER,
+
+    /** Viec OPEN cua Poster vua qua gio hen ma con ung vien dang cho - bat dau an han, nhac doi gio hoac huy truoc khi viec tu dong het han (TaskExpiryService, 2026-11-13, V114). */
+    TASK_OVERDUE,
+
+    /** Viec Tasker da ung tuyen vua qua gio hen, Poster chua chon - chi thong tin cho Tasker dang cho (TaskExpiryService, 2026-11-13, V114). */
+    TASK_OVERDUE_APPLICANT,
+
+    /** Viec vua tu dong het han (EXPIRED) vi qua gio hen ma chua giao ai - bao ca Poster lan cac Tasker con don bi dong theo (2026-11-13, V114); vai tro suy theo task_id (RecipientRoleResolver). */
+    TASK_EXPIRED,
+
+    /** Co viec GAP moi phu hop nang luc cua Tasker dang bat "Nhan viec gap" (UrgentTaskPostedListener, 2026-11-15, V115) - chi bao Tasker. */
+    TASK_URGENT_NEW
 }

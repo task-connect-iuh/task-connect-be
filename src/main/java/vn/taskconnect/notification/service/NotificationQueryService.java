@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.notification.api.NotificationRecipientRole;
 import vn.taskconnect.notification.dto.response.NotificationItemResponse;
 import vn.taskconnect.notification.entity.NotificationItem;
 import vn.taskconnect.notification.repository.NotificationItemRepository;
@@ -30,12 +31,26 @@ public class NotificationQueryService {
         this.clock = clock;
     }
 
-    /** Trang "Tat ca" hoac "Chua doc" cua chinh tai khoan dang goi, moi nhat truoc. */
+    /**
+     * Trang "Tat ca" hoac "Chua doc" cua chinh tai khoan dang goi, moi nhat truoc. role khac null thi
+     * chi lay thong bao gui cho tai khoan o dung vai tro do (chip "Dang viec"/"Nhan viec"); dong cu
+     * khong xac dinh duoc vai tro (recipient_role NULL) chi hien khi khong loc.
+     */
     @Transactional(readOnly = true)
-    public Page<NotificationItemResponse> list(UUID accountId, boolean unreadOnly, Pageable pageable) {
-        Page<NotificationItem> page = unreadOnly
-                ? itemRepository.findByRecipientAccountIdAndReadAtIsNullOrderByCreatedAtDesc(accountId, pageable)
-                : itemRepository.findByRecipientAccountIdOrderByCreatedAtDesc(accountId, pageable);
+    public Page<NotificationItemResponse> list(UUID accountId, boolean unreadOnly, NotificationRecipientRole role,
+            Pageable pageable) {
+        Page<NotificationItem> page;
+        if (role != null) {
+            page = unreadOnly
+                    ? itemRepository.findByRecipientAccountIdAndRecipientRoleAndReadAtIsNullOrderByCreatedAtDesc(
+                            accountId, role, pageable)
+                    : itemRepository.findByRecipientAccountIdAndRecipientRoleOrderByCreatedAtDesc(accountId, role,
+                            pageable);
+        } else {
+            page = unreadOnly
+                    ? itemRepository.findByRecipientAccountIdAndReadAtIsNullOrderByCreatedAtDesc(accountId, pageable)
+                    : itemRepository.findByRecipientAccountIdOrderByCreatedAtDesc(accountId, pageable);
+        }
         return page.map(this::toResponse);
     }
 
@@ -60,8 +75,8 @@ public class NotificationQueryService {
     }
 
     private NotificationItemResponse toResponse(NotificationItem item) {
-        return new NotificationItemResponse(item.getId(), item.getType(), item.getTitle(), item.getBody(),
-                item.getTaskId(), item.getApplicationId(), item.getChatMessageId(), item.isMoneyRelated(),
-                item.getReadAt() != null, item.getCreatedAt());
+        return new NotificationItemResponse(item.getId(), item.getType(), item.getRecipientRole(), item.getTitle(),
+                item.getBody(), item.getTaskId(), item.getApplicationId(), item.getChatMessageId(),
+                item.isMoneyRelated(), item.getReadAt() != null, item.getCreatedAt());
     }
 }

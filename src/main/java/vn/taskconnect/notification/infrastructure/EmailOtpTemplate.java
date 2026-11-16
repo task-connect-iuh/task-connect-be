@@ -1,6 +1,9 @@
 package vn.taskconnect.notification.infrastructure;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import org.springframework.stereotype.Component;
 
 /**
@@ -22,6 +25,19 @@ public class EmailOtpTemplate {
         return "Mã xác minh của bạn là: " + otp + "\n\n"
                 + "Mã có hiệu lực trong " + minutes + " phút. Nếu bạn không yêu cầu mã này, "
                 + "hãy bỏ qua email này.\n\n"
+                + "TaskConnect";
+    }
+
+    public String loginOtpSubject() {
+        return "Mã đăng nhập TaskConnect của bạn";
+    }
+
+    public String loginOtpBody(String otp, Duration validFor) {
+        long minutes = validFor.toMinutes();
+        return "Có người vừa đăng nhập tài khoản TaskConnect của bạn bằng đúng mật khẩu. "
+                + "Mã xác thực hai lớp là: " + otp + "\n\n"
+                + "Mã có hiệu lực trong " + minutes + " phút. Không chia sẻ mã này với bất kỳ ai. "
+                + "Nếu không phải bạn, hãy đổi mật khẩu ngay trong Cài đặt → Tài khoản & bảo mật.\n\n"
                 + "TaskConnect";
     }
 
@@ -81,6 +97,28 @@ public class EmailOtpTemplate {
                 + "đã bị đăng xuất.\n\n"
                 + "Nếu không phải bạn thực hiện thay đổi này, hãy đặt lại mật khẩu ngay và liên hệ hỗ trợ.\n\n"
                 + "TaskConnect";
+    }
+
+    public String newDeviceLoginSubject() {
+        return "Đăng nhập mới vào tài khoản TaskConnect của bạn";
+    }
+
+    /** Gio hien thi theo gio Viet Nam - nguoi nhan la nguoi dung Viet, khong dung UTC cua may chu. */
+    private static final DateTimeFormatter LOGIN_TIME_FORMAT =
+            DateTimeFormatter.ofPattern("HH:mm 'ngày' dd/MM/yyyy").withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
+
+    public String newDeviceLoginBody(String deviceLabel, String ipAddress, Instant loggedInAt) {
+        StringBuilder body = new StringBuilder("Tài khoản TaskConnect của bạn vừa được đăng nhập từ một thiết bị mới.\n\n")
+                .append("Thiết bị: ").append(deviceLabel).append('\n');
+        if (ipAddress != null && !ipAddress.isBlank()) {
+            body.append("Địa chỉ IP: ").append(ipAddress).append('\n');
+        }
+        body.append("Thời gian: ").append(LOGIN_TIME_FORMAT.format(loggedInAt)).append("\n\n")
+                .append("Nếu là bạn, bạn không cần làm gì thêm. Nếu không phải bạn, hãy đặt lại mật khẩu ngay, "
+                        + "đăng xuất các thiết bị lạ tại Cài đặt → Tài khoản & bảo mật và liên hệ hỗ trợ.\n\n")
+                .append("Bạn có thể tắt email này trong Cài đặt → Tài khoản & bảo mật.\n\n")
+                .append("TaskConnect");
+        return body.toString();
     }
 
     public String emailChangedWelcomeSubject() {

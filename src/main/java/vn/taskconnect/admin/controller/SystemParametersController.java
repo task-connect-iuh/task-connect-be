@@ -35,6 +35,9 @@ public class SystemParametersController {
                 adminFacade.getChatVideoMaxCountPerMessage(), adminFacade.getChatVideoMaxSizeMb(),
                 adminFacade.getChatVideoMaxDurationSeconds(), adminFacade.getChatFileMaxCountPerMessage(),
                 adminFacade.getChatFileMaxSizeMb(), adminFacade.getChatVoiceMaxDurationSeconds(),
-                adminFacade.getChatVoiceMaxSizeMb(), adminFacade.getEscrowPaymentTimeoutMinutes()));
+                adminFacade.getChatVoiceMaxSizeMb(), adminFacade.getEscrowPaymentTimeoutMinutes(),
+                adminFacade.getBookingConflictWindowMinutes(), adminFacade.getTaskMinLeadMinutes(),
+                adminFacade.getTaskExpiryGraceHours(), adminFacade.getTaskUrgentWindowHours(),
+                adminFacade.getRescheduleProposalExpiryLeadMinutes(), adminFacade.getBookingStartMovingLeadMinutes()));
     }
 }

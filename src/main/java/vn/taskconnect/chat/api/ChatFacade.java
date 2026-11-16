@@ -35,10 +35,18 @@ public interface ChatFacade {
     void postSystemMessageIfOpen(UUID applicationId, String systemMessageBody);
 
     /**
+     * Nhu postSystemMessageIfOpen() nhung chi {@code audience} thay tin (POSTER/TASKER) - dung cho tin chi
+     * co nghia voi 1 ben, de copy xung "bạn" khong gay nham cho ben con lai. BOTH = giong ban 2 tham so.
+     */
+    void postSystemMessageIfOpen(UUID applicationId, String systemMessageBody, ChatAudience audience);
+
+    /**
      * Nhu postSystemMessageIfOpen() nhung dinh kem id cua 1 su kien Poster sua cong viec (UC07)
      * de FE hien nut "Xem chi tiết thay đổi" tren dung tin nay - dung boi Task.updateTask().
+     * {@code audience} xac dinh ben nao thay tin (thuong la TASKER - Poster la nguoi vua sua nen khong can).
      */
-    void postTaskEditSystemMessageIfOpen(UUID applicationId, String systemMessageBody, UUID taskEditEventId);
+    void postTaskEditSystemMessageIfOpen(UUID applicationId, String systemMessageBody, UUID taskEditEventId,
+            ChatAudience audience);
 
     /**
      * Gui 1 tin nhan EXTRA_COST_BATCH (the "Chi phí phát sinh" hien truc tiep trong khung chat,
@@ -87,9 +95,9 @@ public interface ChatFacade {
      * Lazy-create kenh (neu chua co - ung vien co the chua tung nhan tin gi truoc khi duoc chon)
      * + gui 1 SYSTEM message bao ung vien THANG khi Poster "Chon nguoi nay" (UC11), KHONG dong
      * kenh (khac closeChannelIfExists danh cho cac ung vien thua) - kenh tiep tuc OPEN dung y
-     * nghia "Dang thuc hien".
+     * nghia "Dang thuc hien". {@code audience} xac dinh ben nao thay tin (thuong la TASKER).
      */
-    void notifyApplicationConfirmed(UUID applicationId, String systemMessageBody, Instant now);
+    void notifyApplicationConfirmed(UUID applicationId, String systemMessageBody, Instant now, ChatAudience audience);
 
     /**
      * Tao kenh cho 1 loi moi truc tiep (UC09) kem 1 SYSTEM message mo dau, va them 1

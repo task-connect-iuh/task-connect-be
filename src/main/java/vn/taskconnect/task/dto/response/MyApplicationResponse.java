@@ -93,6 +93,7 @@ public record MyApplicationResponse(
         UUID categoryId,
         String categoryName,
         String posterName,
+        UUID posterId,
         List<String> taskImageUrls,
         Long agreedPriceAmount,
         boolean hasBooking,
@@ -110,6 +111,14 @@ public record MyApplicationResponse(
         // Moc NGAY tien (2026-10-28, khoi "Thong ke" o Tong quan) - cung nghia voi
         // TaskResponse.escrowHeldAt/escrowReleasedAt; null khi chua co booking / chua giai ngan.
         Instant escrowHeldAt,
-        Instant escrowReleasedAt
+        Instant escrowReleasedAt,
+        // Ly do don dang TIME_CHANGED_NEEDS_RECONFIRM (2026-11-06, gop xac nhan gio va gia thanh 1 nut "Van nhan
+        // viec"): timeChangePending = Poster da doi gio ma Tasker chua xac nhan; priceRejectionPending = Poster da
+        // tu choi de xuat gia ma chua co gia moi duoc hai ben dong y / chua xac nhan. Ca hai false khi don khong
+        // o trang thai nay. previousScheduledAt/timeChangedAt chi co gia tri khi timeChangePending.
+        boolean timeChangePending,
+        boolean priceRejectionPending,
+        // Viec gap (2026-11-15, V115) - xem TaskResponse.urgent; de the viec cua Tasker hien nhan "Viec gap".
+        boolean taskUrgent
 ) {
 }

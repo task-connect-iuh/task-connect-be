@@ -10,8 +10,16 @@ public enum TaskApplicationEventType {
     CREATED,
     /** Tasker tu rut don (TaskApplicationService.withdraw()). */
     WITHDRAWN,
-    /** Tasker dong y tiep tuc ung tuyen sau khi Poster doi gio (TaskApplicationService.reconfirmAfterTimeChange()). */
+    /**
+     * Tasker bam "Van nhan viec" khi don dang TIME_CHANGED_NEEDS_RECONFIRM (TaskApplicationService.
+     * reconfirmAfterTimeChange()) - xoa MOI ly do cho xac nhan (gio lan gia), ten giu nguyen de khong doi du lieu cu.
+     */
     TIME_RECONFIRMED,
     /** 1 de xuat gia vua duoc ben con lai Dong y (TaskPriceNegotiationService.acceptPriceProposal()). */
-    PRICE_PROPOSAL_ACCEPTED
+    PRICE_PROPOSAL_ACCEPTED,
+    /**
+     * Poster tu choi de xuat gia cua Tasker trong luc don PENDING (TaskPriceNegotiationService.
+     * markPriceProposalRejected()) - don chuyen TIME_CHANGED_NEEDS_RECONFIRM, danh dau ly do "gia" (2026-11-06).
+     */
+    PRICE_PROPOSAL_REJECTED
 }

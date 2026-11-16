@@ -32,10 +32,16 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
     /** Doc 1 cong viec dung trang thai - dung cho GET /tasks/{taskId}/browse (Tasker xem chi tiet 1 viec dang mo). */
     Optional<Task> findByIdAndStatus(UUID id, TaskStatus status);
 
+    /** Viec dung trang thai va co gio hen truoc moc cho truoc - dung boi TaskExpiryService de quet viec OPEN qua gio hen. */
+    List<Task> findByStatusAndScheduledAtBefore(TaskStatus status, java.time.Instant before);
+
     /** Chi Admin: hang doi hau kiem AI (needs_admin_review = true), moi nhat truoc - xem TaskService.listFlaggedTasks(). */
     Page<Task> findByNeedsAdminReviewTrueOrderByCreatedAtDesc(Pageable pageable);
 
     /** Nhu tren, loc them theo ly do gan co cu the. */
     Page<Task> findByNeedsAdminReviewTrueAndAiFlagReasonOrderByCreatedAtDesc(TaskAiFlagReason aiFlagReason,
             Pageable pageable);
+
+    /** So viec cua 1 Poster khong nam trong cac trang thai cho truoc - dung dem "viec da dang len" (bo PENDING_REVIEW/REJECTED). */
+    long countByPosterIdAndStatusNotIn(UUID posterId, java.util.Collection<TaskStatus> statuses);
 }

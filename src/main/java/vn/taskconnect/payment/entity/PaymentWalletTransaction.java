@@ -92,7 +92,7 @@ public class PaymentWalletTransaction {
     public static PaymentWalletTransaction escrowRelease(UUID id, UUID walletId, long amount, UUID referenceBookingId,
             Instant now) {
         return of(id, walletId, WalletTransactionType.ESCROW_RELEASE, amount, referenceBookingId, null,
-                "Giải ngân (giả lập) sau khi người đăng xác nhận hoàn tất.", now);
+                "Thanh toán sau khi người đăng xác nhận hoàn tất.", now);
     }
 
     /** Ghi nhan tien hoan lai "cong vao" vi Poster (amount duong) - xem PaymentFacadeImpl.refund(). */

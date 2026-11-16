@@ -70,6 +70,21 @@ public class AuthAccount {
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 
+    /**
+     * Xac thuc hai lop qua email (V109): bat thi dang nhap bang mat khau phai nhap them ma OTP gui toi email truoc
+     * khi duoc cap token, xem AuthService.login()/verifyLoginChallenge(). Khong ap dung cho dang nhap Google.
+     */
+    @Column(name = "two_factor_enabled", nullable = false)
+    private boolean twoFactorEnabled;
+
+    /**
+     * Gui email canh bao khi dang nhap tu thiet bi chua tung dung (V110), xem AuthNewDeviceDetector. Mac dinh BAT -
+     * khoi tao o day (khong chi dua vao DEFAULT cua DB) vi Hibernate INSERT ca cot nay, mac dinh Java false se de
+     * tai khoan moi tao tat canh bao.
+     */
+    @Column(name = "login_alert_enabled", nullable = false)
+    private boolean loginAlertEnabled = true;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -199,6 +214,26 @@ public class AuthAccount {
         this.updatedAt = now;
     }
 
+    /** Bat/tat xac thuc hai lop qua email - AuthService.updateTwoFactor() da xac minh mat khau hien tai truoc. */
+    public void setTwoFactorEnabled(boolean enabled, Instant now) {
+        this.twoFactorEnabled = enabled;
+        this.updatedAt = now;
+    }
+
+    public boolean isTwoFactorEnabled() {
+        return twoFactorEnabled;
+    }
+
+    /** Bat/tat email canh bao dang nhap tu thiet bi la. */
+    public void setLoginAlertEnabled(boolean enabled, Instant now) {
+        this.loginAlertEnabled = enabled;
+        this.updatedAt = now;
+    }
+
+    public boolean isLoginAlertEnabled() {
+        return loginAlertEnabled;
+    }
+
     public UUID getId() {
         return id;
     }
@@ -225,6 +260,10 @@ public class AuthAccount {
 
     public AccountStatus getStatus() {
         return status;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
     }
 
     public Instant getLastLoginAt() {

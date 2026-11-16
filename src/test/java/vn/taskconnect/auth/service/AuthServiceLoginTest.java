@@ -11,19 +11,27 @@ import static org.mockito.Mockito.when;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import vn.taskconnect.auth.api.AccountStatus;
+import vn.taskconnect.auth.api.event.LoginOtpRequestedEvent;
+import vn.taskconnect.auth.dto.ClientInfo;
+import vn.taskconnect.auth.dto.LoginResult;
 import vn.taskconnect.auth.dto.request.LoginRequest;
+import vn.taskconnect.auth.dto.request.VerifyLoginChallengeRequest;
 import vn.taskconnect.auth.dto.response.TokenResponse;
 import vn.taskconnect.auth.entity.AuthAccount;
+import vn.taskconnect.auth.entity.AuthLoginChallenge;
+import vn.taskconnect.auth.entity.AuthRefreshToken;
 import vn.taskconnect.auth.repository.AuthAccountRepository;
 import vn.taskconnect.auth.repository.AuthAccountRoleRepository;
 import vn.taskconnect.auth.repository.AuthEmailChangeTokenRepository;
 import vn.taskconnect.auth.repository.AuthEmailVerificationTokenRepository;
+import vn.taskconnect.auth.repository.AuthLoginChallengeRepository;
 import vn.taskconnect.auth.repository.AuthPasswordResetTokenRepository;
 import vn.taskconnect.auth.repository.AuthRefreshTokenRepository;
 import vn.taskconnect.common.exception.BusinessException;
@@ -53,6 +61,8 @@ class AuthServiceLoginTest {
     private final AuthAccountRoleRepository accountRoleRepository = mock(AuthAccountRoleRepository.class);
     private final PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
     private final AuthRefreshTokenRepository refreshTokenRepository = mock(AuthRefreshTokenRepository.class);
+    private final AuthLoginChallengeRepository loginChallengeRepository = mock(AuthLoginChallengeRepository.class);
+    private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
 
     private final AuthService service = new AuthService(
@@ -62,6 +72,7 @@ class AuthServiceLoginTest {
             mock(AuthEmailVerificationTokenRepository.class),
             mock(AuthPasswordResetTokenRepository.class),
             mock(AuthEmailChangeTokenRepository.class),
+            loginChallengeRepository,
             passwordEncoder,
             mock(JwtTokenProvider.class),
             mock(GoogleTokenVerifierService.class),
@@ -69,7 +80,7 @@ class AuthServiceLoginTest {
             new JwtProperties("test-secret", 15, 15, false),
             new AdminProperties(SUPER_ADMIN_EMAIL),
             mock(UserFacade.class),
-            mock(ApplicationEventPublisher.class),
+            eventPublisher,
             clock);
 
     private AuthAccount activeAccountWithUnverifiedPhone() {
@@ -101,7 +112,7 @@ class AuthServiceLoginTest {
         when(accountRepository.findByPhone(PHONE)).thenReturn(Optional.of(account));
         when(passwordEncoder.matches(PASSWORD, "hash")).thenReturn(true);
 
-        TokenResponse tokens = service.login(new LoginRequest(PHONE, PASSWORD));
+        TokenResponse tokens = service.login(new LoginRequest(PHONE, PASSWORD)).tokens();
 
         verify(accountRepository).findByPhone(PHONE);
         verify(accountRepository, never()).findByEmail(any());
@@ -124,7 +135,7 @@ class AuthServiceLoginTest {
         when(accountRepository.findByEmail(EMAIL)).thenReturn(Optional.of(account));
         when(passwordEncoder.matches(PASSWORD, "hash")).thenReturn(true);
 
-        TokenResponse tokens = service.login(new LoginRequest(EMAIL, PASSWORD));
+        TokenResponse tokens = service.login(new LoginRequest(EMAIL, PASSWORD)).tokens();
 
         assertThat(tokens.needsPhoneVerification()).isTrue();
     }
@@ -135,7 +146,7 @@ class AuthServiceLoginTest {
         when(accountRepository.findByEmail(EMAIL)).thenReturn(Optional.of(account));
         when(passwordEncoder.matches(PASSWORD, "hash")).thenReturn(true);
 
-        TokenResponse tokens = service.login(new LoginRequest(EMAIL, PASSWORD));
+        TokenResponse tokens = service.login(new LoginRequest(EMAIL, PASSWORD)).tokens();
 
         assertThat(tokens.needsPhoneVerification()).isFalse();
     }
@@ -156,5 +167,83 @@ class AuthServiceLoginTest {
         // refresh() khong con hardcode needsPhoneVerification=false nhu firstLogin truoc day -
         // phai phan anh dung trang thai CHUA xac minh SDT cua account vua doc tu DB.
         assertThat(tokens.needsPhoneVerification()).isTrue();
+    }
+
+    @Test
+    void should_returnChallengeWithoutTokens_when_twoFactorEnabled() {
+        AuthAccount account = activeAccountWithVerifiedPhone();
+        account.setTwoFactorEnabled(true, FIXED_NOW);
+        when(accountRepository.findByEmail(EMAIL)).thenReturn(Optional.of(account));
+        when(passwordEncoder.matches(PASSWORD, "hash")).thenReturn(true);
+        when(passwordEncoder.encode(any())).thenReturn("otp-hash");
+
+        LoginResult result = service.login(new LoginRequest(EMAIL, PASSWORD));
+
+        assertThat(result.tokens()).isNull();
+        assertThat(result.challenge().twoFactorRequired()).isTrue();
+        assertThat(result.challenge().maskedEmail()).isEqualTo("kh***@example.com");
+        verify(loginChallengeRepository).save(any(AuthLoginChallenge.class));
+        verify(eventPublisher).publishEvent(any(LoginOtpRequestedEvent.class));
+        // Chua qua buoc 2 thi chua tinh la dang nhap thanh cong.
+        assertThat(account.getLastLoginAt()).isNull();
+    }
+
+    @Test
+    void should_issueTokens_when_loginChallengeOtpMatches() {
+        AuthAccount account = activeAccountWithVerifiedPhone();
+        AuthLoginChallenge challenge = new AuthLoginChallenge(UUID.randomUUID(), account.getId(), "c-hash",
+                "otp-hash", FIXED_NOW.plusSeconds(300), FIXED_NOW);
+        when(loginChallengeRepository.findByChallengeHashForUpdate(any())).thenReturn(Optional.of(challenge));
+        when(passwordEncoder.matches("123456", "otp-hash")).thenReturn(true);
+        when(accountRepository.findById(account.getId())).thenReturn(Optional.of(account));
+
+        TokenResponse tokens = service.verifyLoginChallenge(
+                new VerifyLoginChallengeRequest("raw-challenge", "123456"), ClientInfo.UNKNOWN);
+
+        assertThat(tokens).isNotNull();
+        assertThat(challenge.isUsable(FIXED_NOW)).isFalse();
+        assertThat(account.getLastLoginAt()).isEqualTo(FIXED_NOW);
+    }
+
+    @Test
+    void should_rejectExpiredChallenge_when_verifyingLoginOtp() {
+        AuthLoginChallenge challenge = new AuthLoginChallenge(UUID.randomUUID(), UUID.randomUUID(), "c-hash",
+                "otp-hash", FIXED_NOW.minusSeconds(1), FIXED_NOW.minusSeconds(301));
+        when(loginChallengeRepository.findByChallengeHashForUpdate(any())).thenReturn(Optional.of(challenge));
+
+        assertThatThrownBy(() -> service.verifyLoginChallenge(
+                new VerifyLoginChallengeRequest("raw-challenge", "123456"), ClientInfo.UNKNOWN))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).errorCode())
+                .isEqualTo(ErrorCode.INVALID_LOGIN_CHALLENGE);
+    }
+
+    @Test
+    void should_notRevokeOtherSessions_when_remotelyRevokedTokenIsReused() {
+        AuthRefreshToken stored = new AuthRefreshToken(UUID.randomUUID(), UUID.randomUUID(), "h",
+                FIXED_NOW.plusSeconds(3600), FIXED_NOW);
+        stored.revoke(FIXED_NOW, AuthRefreshToken.RevokedReason.REMOTE);
+        when(refreshTokenRepository.findByTokenHashForUpdate(any())).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> service.refresh("raw-refresh-token"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).errorCode())
+                .isEqualTo(ErrorCode.INVALID_REFRESH_TOKEN);
+        verify(refreshTokenRepository, never()).findByAccountIdAndRevokedAtIsNull(any());
+    }
+
+    @Test
+    void should_revokeAllSessions_when_rotatedTokenIsReused() {
+        UUID accountId = UUID.randomUUID();
+        AuthRefreshToken stored = new AuthRefreshToken(UUID.randomUUID(), accountId, "h",
+                FIXED_NOW.plusSeconds(3600), FIXED_NOW);
+        stored.revoke(FIXED_NOW, AuthRefreshToken.RevokedReason.ROTATED);
+        AuthRefreshToken other = new AuthRefreshToken(UUID.randomUUID(), accountId, "h2",
+                FIXED_NOW.plusSeconds(3600), FIXED_NOW);
+        when(refreshTokenRepository.findByTokenHashForUpdate(any())).thenReturn(Optional.of(stored));
+        when(refreshTokenRepository.findByAccountIdAndRevokedAtIsNull(accountId)).thenReturn(List.of(other));
+
+        assertThatThrownBy(() -> service.refresh("raw-refresh-token")).isInstanceOf(BusinessException.class);
+        assertThat(other.getRevokedReason()).isEqualTo(AuthRefreshToken.RevokedReason.REUSE);
     }
 }

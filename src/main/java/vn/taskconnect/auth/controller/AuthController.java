@@ -5,19 +5,26 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import vn.taskconnect.auth.dto.ClientInfo;
+import vn.taskconnect.auth.dto.LoginResult;
 import vn.taskconnect.auth.dto.request.ChangePasswordRequest;
 import vn.taskconnect.auth.dto.request.CheckPhoneRequest;
 import vn.taskconnect.auth.dto.request.ForgotPasswordRequest;
@@ -27,17 +34,25 @@ import vn.taskconnect.auth.dto.request.LoginRequest;
 import vn.taskconnect.auth.dto.request.RefreshTokenRequest;
 import vn.taskconnect.auth.dto.request.RegisterRequest;
 import vn.taskconnect.auth.dto.request.RequestNewEmailRequest;
+import vn.taskconnect.auth.dto.request.ResendLoginChallengeRequest;
 import vn.taskconnect.auth.dto.request.ResendVerificationRequest;
 import vn.taskconnect.auth.dto.request.ResetPasswordRequest;
 import vn.taskconnect.auth.dto.request.RevokeAdminRoleRequest;
+import vn.taskconnect.auth.dto.request.UpdateLoginAlertRequest;
 import vn.taskconnect.auth.dto.request.UpdatePhoneRequest;
+import vn.taskconnect.auth.dto.request.UpdateTwoFactorRequest;
 import vn.taskconnect.auth.dto.request.VerifyEmailChangeOtpRequest;
 import vn.taskconnect.auth.dto.request.VerifyEmailRequest;
+import vn.taskconnect.auth.dto.request.VerifyLoginChallengeRequest;
+import vn.taskconnect.auth.dto.response.AuthSessionResponse;
 import vn.taskconnect.auth.dto.response.ForgotPasswordResponse;
 import vn.taskconnect.auth.dto.response.MobileTokenResponse;
 import vn.taskconnect.auth.dto.response.ResendVerificationResponse;
+import vn.taskconnect.auth.dto.response.SecuritySettingsResponse;
 import vn.taskconnect.auth.dto.response.TokenResponse;
+import vn.taskconnect.auth.dto.response.TwoFactorChallengeResponse;
 import vn.taskconnect.auth.service.AuthService;
+import vn.taskconnect.auth.service.AuthSessionService;
 import vn.taskconnect.common.response.ApiResponse;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 import vn.taskconnect.security.jwt.JwtProperties;
@@ -75,11 +90,16 @@ public class AuthController {
     private static final String MOBILE_APP = "mobile";
     private static final Set<String> KNOWN_APPS = Set.of("admin", "client", MOBILE_APP);
 
+    /** Ten thiet bi app mobile tu gui de hien o "Thiet bi dang dang nhap" (V109). */
+    private static final String DEVICE_NAME_HEADER = "X-Device-Name";
+
     private final AuthService authService;
+    private final AuthSessionService sessionService;
     private final JwtProperties jwtProperties;
 
-    public AuthController(AuthService authService, JwtProperties jwtProperties) {
+    public AuthController(AuthService authService, AuthSessionService sessionService, JwtProperties jwtProperties) {
         this.authService = authService;
+        this.sessionService = sessionService;
         this.jwtProperties = jwtProperties;
     }
 
@@ -90,12 +110,120 @@ public class AuthController {
         return ApiResponse.ok(null, "Đăng ký thành công. Vui lòng kiểm tra email để lấy mã xác minh.");
     }
 
+    /**
+     * Tai khoan bat xac thuc hai lop (V109): tra TwoFactorChallengeResponse (twoFactorRequired=true), KHONG set
+     * cookie - FE hien buoc nhap OTP roi goi /login/two-factor de nhan token that.
+     */
     @PostMapping("/login")
     public ApiResponse<Object> login(@Valid @RequestBody LoginRequest request,
-            @RequestHeader(name = APP_HEADER, required = false) String app, HttpServletResponse response) {
-        TokenResponse tokens = authService.login(request);
+            @RequestHeader(name = APP_HEADER, required = false) String app,
+            HttpServletRequest httpRequest, HttpServletResponse response) {
+        LoginResult result = authService.login(request, clientInfo(httpRequest, app));
+        if (result.challenge() != null) {
+            return ApiResponse.ok(result.challenge());
+        }
+        TokenResponse tokens = result.tokens();
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(app, tokens.refreshToken()).toString());
         return ApiResponse.ok(toMobileAwareBody(app, tokens));
+    }
+
+    /** Buoc 2 dang nhap: doi challengeToken + OTP email lay token (giong /login khi khong bat 2 lop). */
+    @PostMapping("/login/two-factor")
+    public ApiResponse<Object> verifyLoginChallenge(@Valid @RequestBody VerifyLoginChallengeRequest request,
+            @RequestHeader(name = APP_HEADER, required = false) String app,
+            HttpServletRequest httpRequest, HttpServletResponse response) {
+        TokenResponse tokens = authService.verifyLoginChallenge(request, clientInfo(httpRequest, app));
+        response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(app, tokens.refreshToken()).toString());
+        return ApiResponse.ok(toMobileAwareBody(app, tokens));
+    }
+
+    /** Gui lai ma OTP dang nhap buoc 2 (cooldown 60s, goi som thi bo qua im lang). */
+    @PostMapping("/login/two-factor/resend")
+    public ApiResponse<TwoFactorChallengeResponse> resendLoginChallenge(
+            @Valid @RequestBody ResendLoginChallengeRequest request) {
+        return ApiResponse.ok(authService.resendLoginChallenge(request.challengeToken()),
+                "Nếu đã quá 60 giây, mã mới đã được gửi tới email của bạn.");
+    }
+
+    /** Trang thai bao mat cua chinh minh (email, SDT, mat khau, Google, 2 lop) - man Tai khoan & bao mat. */
+    @GetMapping("/me/security")
+    @PreAuthorize("isAuthenticated()")
+    public ApiResponse<SecuritySettingsResponse> getSecuritySettings(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal) {
+        return ApiResponse.ok(authService.getSecuritySettings(principal.accountId()));
+    }
+
+    /** Bat/tat email canh bao khi dang nhap tu thiet bi la - khong can mat khau. */
+    @PatchMapping("/me/login-alert")
+    @PreAuthorize("isAuthenticated()")
+    public ApiResponse<SecuritySettingsResponse> updateLoginAlert(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @Valid @RequestBody UpdateLoginAlertRequest request) {
+        SecuritySettingsResponse updated = authService.updateLoginAlert(principal.accountId(), request);
+        return ApiResponse.ok(updated, updated.loginAlertEnabled()
+                ? "Đã bật email cảnh báo đăng nhập lạ."
+                : "Đã tắt email cảnh báo đăng nhập lạ.");
+    }
+
+    /** Bat/tat xac thuc hai lop qua email - can mat khau hien tai. */
+    @PatchMapping("/me/two-factor")
+    @PreAuthorize("isAuthenticated()")
+    public ApiResponse<SecuritySettingsResponse> updateTwoFactor(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @Valid @RequestBody UpdateTwoFactorRequest request) {
+        SecuritySettingsResponse updated = authService.updateTwoFactor(principal.accountId(), request);
+        return ApiResponse.ok(updated, updated.twoFactorEnabled()
+                ? "Đã bật xác thực hai lớp qua email."
+                : "Đã tắt xác thực hai lớp.");
+    }
+
+    /** Danh sach thiet bi/phien dang dang nhap cua chinh minh. */
+    @GetMapping("/sessions")
+    @PreAuthorize("isAuthenticated()")
+    public ApiResponse<List<AuthSessionResponse>> listSessions(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal) {
+        return ApiResponse.ok(sessionService.listSessions(principal.accountId(), principal.sessionId()));
+    }
+
+    /** Dang xuat 1 thiet bi khac. */
+    @DeleteMapping("/sessions/{sessionId}")
+    @PreAuthorize("isAuthenticated()")
+    public ApiResponse<Void> revokeSession(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID sessionId) {
+        sessionService.revokeSession(principal.accountId(), sessionId, principal.sessionId());
+        return ApiResponse.ok(null, "Đã đăng xuất thiết bị.");
+    }
+
+    /** Dang xuat moi thiet bi khac, giu phien hien tai. */
+    @PostMapping("/sessions/revoke-others")
+    @PreAuthorize("isAuthenticated()")
+    public ApiResponse<Integer> revokeOtherSessions(@AuthenticationPrincipal AuthenticatedPrincipal principal) {
+        int count = sessionService.revokeOtherSessions(principal.accountId(), principal.sessionId());
+        return ApiResponse.ok(count, count > 0
+                ? "Đã đăng xuất " + count + " thiết bị khác."
+                : "Không có thiết bị nào khác đang đăng nhập.");
+    }
+
+    /**
+     * Thong tin thiet bi cua request (V109): app tu X-App, ten may tu X-Device-Name (chi app mobile gui), User-Agent,
+     * IP (uu tien X-Forwarded-For dau tien khi chay sau reverse proxy). Cat ngan theo do dai cot DB.
+     */
+    private ClientInfo clientInfo(HttpServletRequest request, String app) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        String ip = forwarded != null && !forwarded.isBlank()
+                ? forwarded.split(",")[0].trim()
+                : request.getRemoteAddr();
+        return new ClientInfo(resolveApp(app), truncate(request.getHeader(DEVICE_NAME_HEADER), 120),
+                truncate(request.getHeader(HttpHeaders.USER_AGENT), 512), truncate(ip, 64));
+    }
+
+    /** Cat chuoi ve toi da max ky tu, null/rong tra null. */
+    private static String truncate(String value, int max) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.length() > max ? trimmed.substring(0, max) : trimmed;
     }
 
     /**
@@ -106,8 +234,9 @@ public class AuthController {
      */
     @PostMapping("/google")
     public ApiResponse<Object> loginWithGoogle(@Valid @RequestBody GoogleLoginRequest request,
-            @RequestHeader(name = APP_HEADER, required = false) String app, HttpServletResponse response) {
-        TokenResponse tokens = authService.loginWithGoogle(request);
+            @RequestHeader(name = APP_HEADER, required = false) String app,
+            HttpServletRequest httpRequest, HttpServletResponse response) {
+        TokenResponse tokens = authService.loginWithGoogle(request, clientInfo(httpRequest, app));
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(app, tokens.refreshToken()).toString());
         return ApiResponse.ok(toMobileAwareBody(app, tokens));
     }
@@ -118,8 +247,9 @@ public class AuthController {
      */
     @PostMapping("/google/confirm-link")
     public ApiResponse<Object> confirmGoogleLink(@Valid @RequestBody GoogleLoginRequest request,
-            @RequestHeader(name = APP_HEADER, required = false) String app, HttpServletResponse response) {
-        TokenResponse tokens = authService.confirmGoogleLink(request);
+            @RequestHeader(name = APP_HEADER, required = false) String app,
+            HttpServletRequest httpRequest, HttpServletResponse response) {
+        TokenResponse tokens = authService.confirmGoogleLink(request, clientInfo(httpRequest, app));
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(app, tokens.refreshToken()).toString());
         return ApiResponse.ok(toMobileAwareBody(app, tokens));
     }
@@ -130,7 +260,7 @@ public class AuthController {
             @RequestBody(required = false) RefreshTokenRequest body,
             HttpServletRequest request, HttpServletResponse response) {
         String refreshToken = resolveRefreshToken(request, app, body);
-        TokenResponse tokens = authService.refresh(refreshToken);
+        TokenResponse tokens = authService.refresh(refreshToken, clientInfo(request, app));
         response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie(app, tokens.refreshToken()).toString());
         return ApiResponse.ok(toMobileAwareBody(app, tokens));
     }

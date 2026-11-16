@@ -48,12 +48,14 @@ class TaskFacadeImpl implements TaskFacade {
     private final TaskExtraCostItemRepository extraCostItemRepository;
     private final UserFacade userFacade;
     private final TaskPriceNegotiationService priceNegotiationService;
+    private final TaskScheduleGuard scheduleGuard;
     private final Clock clock;
 
     TaskFacadeImpl(TaskRepository taskRepository, TaskApplicationRepository applicationRepository,
             TaskEditEventRepository editEventRepository, TaskEditChangeRepository editChangeRepository,
             TaskExtraCostBatchRepository extraCostBatchRepository, TaskExtraCostItemRepository extraCostItemRepository,
-            UserFacade userFacade, TaskPriceNegotiationService priceNegotiationService, Clock clock) {
+            UserFacade userFacade, TaskPriceNegotiationService priceNegotiationService, TaskScheduleGuard scheduleGuard,
+            Clock clock) {
         this.taskRepository = taskRepository;
         this.applicationRepository = applicationRepository;
         this.editEventRepository = editEventRepository;
@@ -62,6 +64,7 @@ class TaskFacadeImpl implements TaskFacade {
         this.extraCostItemRepository = extraCostItemRepository;
         this.userFacade = userFacade;
         this.priceNegotiationService = priceNegotiationService;
+        this.scheduleGuard = scheduleGuard;
         this.clock = clock;
     }
 
@@ -87,6 +90,8 @@ class TaskFacadeImpl implements TaskFacade {
             throw new BusinessException(ErrorCode.TASK_ALREADY_ASSIGNED);
         }
         Instant now = clock.instant();
+        // Loi moi AI duoc Tasker chap nhan cung la "chon Tasker" - cung rang buoc gio hen nhu confirm() (2026-11-13).
+        scheduleGuard.requireLeadTime(task.getScheduledAt(), now);
         task.assignTo(now);
         for (TaskApplication application : applicationRepository.findByTaskId(taskId)) {
             if (application.getStatus() == TaskApplicationStatus.PENDING) {
@@ -136,6 +141,12 @@ class TaskFacadeImpl implements TaskFacade {
     @Override
     public long acceptPriceProposal(UUID applicationId, UUID priceHistoryId, UUID accepterAccountId) {
         return priceNegotiationService.acceptPriceProposal(applicationId, priceHistoryId, accepterAccountId);
+    }
+
+    /** Uy quyen cho TaskPriceNegotiationService.markPriceProposalRejected() - xem Javadoc TaskFacade. */
+    @Override
+    public boolean markPriceProposalRejected(UUID applicationId, UUID priceHistoryId, UUID rejecterAccountId) {
+        return priceNegotiationService.markPriceProposalRejected(applicationId, priceHistoryId, rejecterAccountId);
     }
 
     @Override

@@ -10,10 +10,12 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.user.api.KycStatus;
+import vn.taskconnect.user.api.SkillVerificationStatus;
 import vn.taskconnect.user.api.UserFacade;
 import vn.taskconnect.user.api.dto.ServiceCategorySummary;
 import vn.taskconnect.user.api.dto.TaskerLocationSummary;
 import vn.taskconnect.user.api.dto.TaskerMatchCandidateSummary;
+import vn.taskconnect.user.api.dto.UrgentTaskerCandidate;
 import vn.taskconnect.user.api.dto.UserProfileSummary;
 import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
 import vn.taskconnect.user.entity.TaskerSkillProfile;
@@ -132,7 +134,35 @@ class UserFacadeImpl implements UserFacade {
             candidates.add(new TaskerMatchCandidateSummary(
                     skill.getAccountId(), skill.getCategoryId(), skill.getVerificationStatus(), profile.getKycStatus(),
                     skill.getYearsExperience(), profile.getLocationLat(), profile.getLocationLng(),
-                    profile.getPreferredRadiusKm(), profile.getBio(), slots));
+                    profile.getPreferredRadiusKm(), profile.getBio(), slots, profile.isAcceptingNewJobs()));
+        }
+        return candidates;
+    }
+
+    /**
+     * Tasker du dieu kien "nang luc + cong tac" nhan thong bao viec gap cua 1 nhom dich vu (2026-11-15): co ho so ky nang
+     * VERIFIED cho dung category, da KYC VERIFIED (neu chua KYC thi khong ung tuyen duoc nen khong bao), dang bat "Dang
+     * nhan viec moi" va "Nhan viec gap". Kem vi tri/ban kinh/lich ranh de Matching loc tiep (xem UrgentTaskerCandidate).
+     */
+    @Override
+    public List<UrgentTaskerCandidate> findUrgentTaskerCandidates(UUID categoryId) {
+        List<UrgentTaskerCandidate> candidates = new ArrayList<>();
+        for (TaskerSkillProfile skill : skillProfileRepository.findByCategoryId(categoryId)) {
+            if (skill.getVerificationStatus() != SkillVerificationStatus.VERIFIED) {
+                continue;
+            }
+            UserProfile profile = profileRepository.findByAccountId(skill.getAccountId()).orElse(null);
+            if (profile == null || profile.getKycStatus() != KycStatus.VERIFIED
+                    || !profile.isAcceptingNewJobs() || !profile.isAcceptsUrgentJobs()) {
+                continue;
+            }
+            List<TaskerMatchCandidateSummary.AvailabilitySlot> slots = availabilityRepository
+                    .findByAccountIdOrderByDayOfWeekAscStartTimeAsc(skill.getAccountId()).stream()
+                    .map(slot -> new TaskerMatchCandidateSummary.AvailabilitySlot(
+                            slot.getDayOfWeek(), slot.getStartTime(), slot.getEndTime()))
+                    .toList();
+            candidates.add(new UrgentTaskerCandidate(profile.getAccountId(), profile.getLocationLat(),
+                    profile.getLocationLng(), profile.getPreferredRadiusKm(), profile.getAvailabilityMode(), slots));
         }
         return candidates;
     }

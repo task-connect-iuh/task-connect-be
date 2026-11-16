@@ -10,14 +10,18 @@ import java.time.Instant;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import vn.taskconnect.notification.api.NotificationRecipientRole;
 import vn.taskconnect.notification.api.NotificationType;
 
 /**
  * Mot dong trong trung tam thong bao (notification_items, UC17, V66) - luon tao san voi
  * title/body da dung tieng Viet TAI THOI DIEM GHI (khong render lai luc doc, xem Javadoc
  * NotificationFacadeImpl), khac han OTP/email cua module nay vi day la ban ghi doc lai nhieu
- * lan qua GET /api/v1/notifications. Khong co truong "edited" - mot khi tao xong chi doi duoc
- * readAt.
+ * lan qua GET /api/v1/notifications. Mot dong chua doc co the bi GOP them su kien cung loai/cung
+ * viec (xem NotificationFacadeImpl.recordGrouped/recordReplacing, V99): khi do title/body/
+ * applicationId/chatMessageId/groupCount duoc ghi de bang UPDATE nguyen tu o repository va
+ * createdAt la moc hoat dong gan nhat (de dong noi len dau danh sach). Dong da doc khong bao
+ * gio bi gop nua.
  */
 @Entity
 @Table(name = "notification_items")
@@ -36,10 +40,15 @@ public class NotificationItem {
     @Column(name = "type", nullable = false, length = 40, updatable = false)
     private NotificationType type;
 
-    @Column(name = "title", nullable = false, updatable = false)
+    // Vai tro cua nguoi nhan trong giao dich (V100) - null khi khong tra cuu duoc luc ghi, xem RecipientRoleResolver.
+    @Enumerated(EnumType.STRING)
+    @Column(name = "recipient_role", length = 10, updatable = false)
+    private NotificationRecipientRole recipientRole;
+
+    @Column(name = "title", nullable = false)
     private String title;
 
-    @Column(name = "body", nullable = false, updatable = false)
+    @Column(name = "body", nullable = false)
     private String body;
 
     @JdbcTypeCode(SqlTypes.BINARY)
@@ -47,20 +56,23 @@ public class NotificationItem {
     private UUID taskId;
 
     @JdbcTypeCode(SqlTypes.BINARY)
-    @Column(name = "application_id", columnDefinition = "BINARY(16)", updatable = false)
+    @Column(name = "application_id", columnDefinition = "BINARY(16)")
     private UUID applicationId;
 
     @JdbcTypeCode(SqlTypes.BINARY)
-    @Column(name = "chat_message_id", columnDefinition = "BINARY(16)", updatable = false)
+    @Column(name = "chat_message_id", columnDefinition = "BINARY(16)")
     private UUID chatMessageId;
 
     @Column(name = "is_money_related", nullable = false, updatable = false)
     private boolean moneyRelated;
 
+    @Column(name = "group_count", nullable = false)
+    private int groupCount = 1;
+
     @Column(name = "read_at")
     private Instant readAt;
 
-    @Column(name = "created_at", nullable = false, updatable = false)
+    @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
     protected NotificationItem() {
@@ -70,14 +82,17 @@ public class NotificationItem {
     /**
      * Tao 1 thong bao moi, luon bat dau chua doc (readAt = null). taskId/applicationId co the
      * null tuy loai (xem Javadoc NotificationType). chatMessageId chi khac null cho 3 loai
-     * PRICE_PROPOSAL_* - de FE cuon thang toi dung card trong khung chat.
+     * PRICE_PROPOSAL_* - de FE cuon thang toi dung card trong khung chat. recipientRole co the null
+     * (xem Javadoc truong recipientRole).
      */
-    public static NotificationItem create(UUID id, UUID recipientAccountId, NotificationType type, String title,
-            String body, UUID taskId, UUID applicationId, UUID chatMessageId, boolean moneyRelated, Instant now) {
+    public static NotificationItem create(UUID id, UUID recipientAccountId, NotificationType type,
+            NotificationRecipientRole recipientRole, String title, String body, UUID taskId, UUID applicationId,
+            UUID chatMessageId, boolean moneyRelated, Instant now) {
         NotificationItem item = new NotificationItem();
         item.id = id;
         item.recipientAccountId = recipientAccountId;
         item.type = type;
+        item.recipientRole = recipientRole;
         item.title = title;
         item.body = body;
         item.taskId = taskId;
@@ -110,6 +125,11 @@ public class NotificationItem {
         return type;
     }
 
+    /** Vai tro cua nguoi nhan trong giao dich (Poster/Tasker), null neu khong xac dinh duoc luc ghi. */
+    public NotificationRecipientRole getRecipientRole() {
+        return recipientRole;
+    }
+
     /** Tieu de da dung san bang tieng Viet. */
     public String getTitle() {
         return title;
@@ -140,12 +160,17 @@ public class NotificationItem {
         return moneyRelated;
     }
 
+    /** So su kien da gop vao dong nay (1 = chua gop). */
+    public int getGroupCount() {
+        return groupCount;
+    }
+
     /** Thoi diem doc lan dau, null neu chua doc. */
     public Instant getReadAt() {
         return readAt;
     }
 
-    /** Thoi diem thong bao nay duoc tao. */
+    /** Thoi diem thong bao nay duoc tao, hoac thoi diem gop su kien gan nhat vao no. */
     public Instant getCreatedAt() {
         return createdAt;
     }

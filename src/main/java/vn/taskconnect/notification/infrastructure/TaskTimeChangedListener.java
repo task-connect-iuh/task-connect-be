@@ -26,6 +26,6 @@ class TaskTimeChangedListener {
     void on(TaskTimeChangedEvent event) {
         String taskTitle = taskFacade.findTask(event.taskId()).map(t -> t.title()).orElse("một công việc");
         notificationFacade.notifyTaskTimeChangedNeedsReconfirm(new TaskTimeChangedNotice(event.taskerId(),
-                event.taskId(), event.applicationId(), taskTitle));
+                event.taskId(), event.applicationId(), taskTitle, event.timeWasNegotiable()));
     }
 }

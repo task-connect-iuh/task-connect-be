@@ -33,6 +33,7 @@ class PriceProposalRejectedListener {
         String rejecterName = userFacade.findProfile(event.rejecterAccountId()).map(UserProfileSummary::fullName)
                 .orElse("Đối phương");
         notificationFacade.notifyPriceProposalRejected(new PriceProposalRejectedNotice(event.proposerAccountId(),
-                event.taskId(), event.applicationId(), taskTitle, rejecterName, event.messageId()));
+                event.taskId(), event.applicationId(), taskTitle, rejecterName, event.messageId(),
+                event.rejectedByPoster()));
     }
 }

@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -14,14 +15,19 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.PageRequest;
 import vn.taskconnect.admin.api.AdminFacade;
 import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.booking.api.dto.BookingSummary;
+import vn.taskconnect.booking.api.event.TaskClosedEvent;
 import vn.taskconnect.booking.entity.Booking;
 import vn.taskconnect.booking.repository.BookingRepository;
 import vn.taskconnect.common.exception.BusinessException;
@@ -31,6 +37,8 @@ import vn.taskconnect.payment.api.PaymentFacade;
 import vn.taskconnect.booking.infrastructure.BookingRealtimePublisher;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.task.api.TaskFacade;
+import vn.taskconnect.task.api.TaskStatus;
+import vn.taskconnect.task.api.dto.TaskSummary;
 
 /**
  * Unit test thuan tuy cho BookingFacadeImpl.createFromApplication() - trong tam vao
@@ -204,6 +212,37 @@ class BookingFacadeImplTest {
         assertThat(summary.status()).isEqualTo(BookingStatus.MOVING);
         // Poster phai duoc bao qua WebSocket ngay, khong doi tai lai trang - xem Javadoc BookingRealtimePublisher.
         verify(realtimePublisher).publishStatusChange(APPLICATION_ID, BookingStatus.MOVING, FIXED_NOW);
+    }
+
+    /** Booking CONFIRMED co gio hen sau FIXED_NOW them `hoursAhead` gio - dung cho test moc mo khoa "Bat dau di chuyen". */
+    private Booking confirmedBookingScheduledAhead(long hoursAhead) {
+        Booking booking = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW.plusSeconds(hoursAhead * 3600), FIXED_NOW);
+        booking.confirmFromPendingEscrow(FIXED_NOW);
+        return booking;
+    }
+
+    /** Con 24 gio toi gio hen (> 180 phut) thi chua cho bat dau di chuyen, trang thai booking khong doi. */
+    @Test
+    void should_throwTooEarlyToStart_when_startMoving_beforeStartWindow() {
+        Booking booking = confirmedBookingScheduledAhead(24);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(adminFacade.getBookingStartMovingLeadMinutes()).thenReturn(180L);
+
+        assertThatThrownBy(() -> facade.startMoving(APPLICATION_ID, TASKER_ID))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.TOO_EARLY_TO_START);
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+    }
+
+    /** Con 2 gio toi gio hen (< 180 phut) thi da mo khoa. */
+    @Test
+    void should_moveToMoving_when_startMoving_insideStartWindow() {
+        Booking booking = confirmedBookingScheduledAhead(2);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(adminFacade.getBookingStartMovingLeadMinutes()).thenReturn(180L);
+
+        assertThat(facade.startMoving(APPLICATION_ID, TASKER_ID).status()).isEqualTo(BookingStatus.MOVING);
     }
 
     @Test
@@ -380,5 +419,230 @@ class BookingFacadeImplTest {
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BOOKING_NOT_AWAITING_CONFIRMATION);
         verify(taskFacade, never()).completeTask(any());
+    }
+
+    /** Gio hen rong thi khong co gi de so lich - tra rong va khong cham DB (viec chua co gio hen). */
+    @Test
+    void should_returnEmptyWithoutQuerying_when_findScheduleConflicts_scheduledAtIsNull() {
+        assertThat(facade.findScheduleConflicts(TASKER_ID, null, TASK_ID)).isEmpty();
+        verify(bookingRepository, never()).findByTaskerIdAndStatusInAndScheduledAtGreaterThanAndScheduledAtLessThanAndTaskIdNot(
+                any(), any(), any(), any(), any());
+    }
+
+    /**
+     * Cua so doc tu tham so (180 phut o day) va ap DOI XUNG quanh gio hen; moi trang thai chua xong chiem
+     * lich, KE CA PENDING_ESCROW (giu lich luc Poster chon) - COMPLETED/CANCELLED KHONG nam trong danh sach.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void should_queryWindowSymmetricallyAndOnlyUnfinishedStatuses_when_findScheduleConflicts() {
+        when(adminFacade.getBookingConflictWindowMinutes()).thenReturn(180L);
+        when(bookingRepository.findByTaskerIdAndStatusInAndScheduledAtGreaterThanAndScheduledAtLessThanAndTaskIdNot(
+                any(), any(), any(), any(), any())).thenReturn(List.of());
+        Instant scheduledAt = Instant.parse("2026-11-06T03:00:00Z");
+
+        List<BookingSummary> result = facade.findScheduleConflicts(TASKER_ID, scheduledAt, TASK_ID);
+
+        assertThat(result).isEmpty();
+        ArgumentCaptor<Collection<BookingStatus>> statuses = ArgumentCaptor.forClass(Collection.class);
+        verify(bookingRepository).findByTaskerIdAndStatusInAndScheduledAtGreaterThanAndScheduledAtLessThanAndTaskIdNot(
+                eq(TASKER_ID), statuses.capture(), eq(Instant.parse("2026-11-06T00:00:00Z")),
+                eq(Instant.parse("2026-11-06T06:00:00Z")), eq(TASK_ID));
+        assertThat(statuses.getValue()).containsExactlyInAnyOrder(BookingStatus.PENDING_ESCROW,
+                BookingStatus.CONFIRMED, BookingStatus.MOVING, BookingStatus.ARRIVED, BookingStatus.WORKING,
+                BookingStatus.AWAITING_CONFIRMATION);
+    }
+
+    /** Gia lap task dang ASSIGNED (dieu kien de duoc doi lich) va 1 booking cua Tasker o gio khac dang chiem lich quanh newTime. */
+    private void stubAssignedTaskWithOtherJobNear(Instant newTime, boolean hasConflict) {
+        when(taskFacade.findTask(TASK_ID)).thenReturn(Optional.of(new TaskSummary(TASK_ID, POSTER_ID, UUID.randomUUID(),
+                TaskStatus.ASSIGNED, "Sua dien", "mo ta", "dia chi", null, null, null, FIXED_NOW)));
+        when(adminFacade.getBookingConflictWindowMinutes()).thenReturn(180L);
+        List<Booking> others = hasConflict ? List.of(confirmedBooking()) : List.of();
+        when(bookingRepository.findByTaskerIdAndStatusInAndScheduledAtGreaterThanAndScheduledAtLessThanAndTaskIdNot(
+                eq(TASKER_ID), any(), eq(newTime.minusSeconds(180 * 60)), eq(newTime.plusSeconds(180 * 60)), eq(TASK_ID)))
+                .thenReturn(others);
+    }
+
+    /** De xuat doi lich sang gio trung viec khac cua Tasker bi chan ngay luc tao de xuat. */
+    @Test
+    void should_throwRescheduleConflict_when_proposeReschedule_newTimeOverlapsOtherJob() {
+        Instant newTime = Instant.parse("2026-11-06T03:00:00Z");
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(confirmedBooking()));
+        stubAssignedTaskWithOtherJobNear(newTime, true);
+
+        assertThatThrownBy(() -> facade.proposeReschedule(APPLICATION_ID, newTime))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.RESCHEDULE_TASKER_SCHEDULE_CONFLICT);
+    }
+
+    /** Con it hon reschedule_proposal_expiry_lead_minutes toi gio hen thi khong tao duoc de xuat doi lich moi. */
+    @Test
+    void should_throwRescheduleNotAllowed_when_proposeReschedule_tooCloseToCurrentSchedule() {
+        Booking booking = confirmedBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        stubAssignedTaskWithOtherJobNear(Instant.parse("2026-11-06T03:00:00Z"), false);
+        // FIXED_NOW la gio hen va cung la "bay gio": lead 60 phut thi bay gio da nam sau moc (gio hen - 60 phut).
+        when(adminFacade.getRescheduleProposalExpiryLeadMinutes()).thenReturn(60L);
+
+        assertThatThrownBy(() -> facade.proposeReschedule(APPLICATION_ID, Instant.parse("2026-11-06T03:00:00Z")))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.RESCHEDULE_NOT_ALLOWED);
+    }
+
+    /** Tasker da xuat phat (MOVING) thi khong con de xuat doi lich duoc. */
+    @Test
+    void should_throwRescheduleNotAllowed_when_proposeReschedule_bookingAlreadyMoving() {
+        Booking booking = confirmedBooking();
+        booking.startMoving(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        stubAssignedTaskWithOtherJobNear(Instant.parse("2026-11-06T03:00:00Z"), false);
+
+        assertThatThrownBy(() -> facade.proposeReschedule(APPLICATION_ID, Instant.parse("2026-11-06T03:00:00Z")))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.RESCHEDULE_NOT_ALLOWED);
+    }
+
+    /** De xuat cu con treo luc viec da WORKING thi Dong y cung bi chan, gio hen khong bi doi giua chung. */
+    @Test
+    void should_throwRescheduleNotAllowedAndKeepSchedule_when_acceptReschedule_bookingAlreadyWorking() {
+        Booking booking = workingBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        assertThatThrownBy(() -> facade.acceptReschedule(APPLICATION_ID, Instant.parse("2026-11-06T03:00:00Z")))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.RESCHEDULE_NOT_ALLOWED);
+        assertThat(booking.getScheduledAt()).isEqualTo(FIXED_NOW);
+        verify(taskFacade, never()).syncScheduledAt(any(), any());
+    }
+
+    /** Dong y doi lich bi chan cung va KHONG ghi gi: gio hen cua booking giu nguyen, khong dong bo sang Task. */
+    @Test
+    void should_throwRescheduleConflictAndKeepSchedule_when_acceptReschedule_newTimeOverlapsOtherJob() {
+        Instant newTime = Instant.parse("2026-11-06T03:00:00Z");
+        Booking booking = confirmedBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        stubAssignedTaskWithOtherJobNear(newTime, true);
+
+        assertThatThrownBy(() -> facade.acceptReschedule(APPLICATION_ID, newTime))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.RESCHEDULE_TASKER_SCHEDULE_CONFLICT);
+        assertThat(booking.getScheduledAt()).isEqualTo(FIXED_NOW);
+        verify(taskFacade, never()).syncScheduledAt(any(), any());
+    }
+
+    /** Khong co viec trung thi doi lich thanh cong: booking va Task cung nhan gio moi. */
+    @Test
+    void should_updateScheduleAndSyncTask_when_acceptReschedule_noConflict() {
+        Instant newTime = Instant.parse("2026-11-06T03:00:00Z");
+        Booking booking = confirmedBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        stubAssignedTaskWithOtherJobNear(newTime, false);
+
+        BookingSummary summary = facade.acceptReschedule(APPLICATION_ID, newTime);
+
+        assertThat(summary.scheduledAt()).isEqualTo(newTime);
+        verify(taskFacade).syncScheduledAt(TASK_ID, newTime);
+    }
+
+    /** Booking da COMPLETED (completedAt = FIXED_NOW) - fixture cho cac test cua so danh gia. */
+    private Booking completedBooking() {
+        Booking booking = workingBooking();
+        booking.reportCompleted(FIXED_NOW);
+        booking.confirmCompletion(FIXED_NOW);
+        return booking;
+    }
+
+    /** Han chot danh gia = completedAt + review_window_days (14 ngay o day), Review doc truc tiep tu BookingSummary. */
+    @Test
+    void should_returnReviewWindowEndsAt_when_bookingCompleted() {
+        when(adminFacade.getReviewWindowDays()).thenReturn(14L);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(completedBooking()));
+
+        BookingSummary summary = facade.findByApplicationId(APPLICATION_ID).orElseThrow();
+
+        assertThat(summary.reviewWindowEndsAt()).isEqualTo(FIXED_NOW.plusSeconds(14L * 24 * 3600));
+    }
+
+    /** Booking chua COMPLETED chua co han chot danh gia. */
+    @Test
+    void should_returnNullReviewWindowEndsAt_when_bookingNotCompleted() {
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(workingBooking()));
+
+        assertThat(facade.findByApplicationId(APPLICATION_ID).orElseThrow().reviewWindowEndsAt()).isNull();
+    }
+
+    /** Lan goi dau chot cua so danh gia + dong Task + gui TaskClosedEvent; lan goi lai la no-op (khong dong/thong bao 2 lan). */
+    @Test
+    void should_closeTaskOnlyOnce_when_closeTaskAfterReviews_calledTwice() {
+        Booking booking = completedBooking();
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        facade.closeTaskAfterReviews(APPLICATION_ID);
+        facade.closeTaskAfterReviews(APPLICATION_ID);
+
+        assertThat(booking.getReviewWindowClosedAt()).isEqualTo(FIXED_NOW);
+        verify(taskFacade, times(1)).closeTask(TASK_ID);
+        verify(eventPublisher, times(1)).publishEvent(any(TaskClosedEvent.class));
+    }
+
+    /** "Toi da den noi" phai ghi lai thoi diem den (V111) de tinh % dung gio. */
+    @Test
+    void should_recordArrivedAt_when_taskerMarksArrived() {
+        Booking booking = confirmedBooking();
+        booking.startMoving(FIXED_NOW);
+        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+
+        facade.markArrived(APPLICATION_ID, TASKER_ID);
+
+        assertThat(booking.getArrivedAt()).isEqualTo(FIXED_NOW);
+    }
+
+    /** % hoan tat chi tinh viec da xong (viec dang lam do khong vao mau so) = 100%; 3 lan den dung gio tren 4 lan co ghi nhan = 75%. */
+    @Test
+    void should_computeRoundedPercentages_when_getTaskerPerformance() {
+        when(bookingRepository.countByTaskerIdAndStatus(TASKER_ID, BookingStatus.COMPLETED)).thenReturn(8L);
+        when(bookingRepository.countArrivalsWithSchedule(TASKER_ID)).thenReturn(4L);
+        when(bookingRepository.countOnTimeArrivals(TASKER_ID)).thenReturn(3L);
+
+        var performance = facade.getTaskerPerformance(TASKER_ID);
+
+        assertThat(performance.completedCount()).isEqualTo(8L);
+        assertThat(performance.completionRatePercent()).isEqualTo(100);
+        assertThat(performance.onTimeRatePercent()).isEqualTo(75);
+    }
+
+    /** Chua co viec den han / chua co du lieu gio den: hai phan tram la null (UI hien "—"), khong phai 0%. */
+    @Test
+    void should_returnNullPercentages_when_taskerHasNoData() {
+        var performance = facade.getTaskerPerformance(TASKER_ID);
+
+        assertThat(performance.completedCount()).isZero();
+        assertThat(performance.completionRatePercent()).isNull();
+        assertThat(performance.onTimeRatePercent()).isNull();
+        verify(bookingRepository, never()).countOnTimeArrivals(any());
+    }
+
+    /** So viec hoan tat khi lam Poster = so booking COMPLETED cua Poster do. */
+    @Test
+    void should_countCompletedBookings_when_getPosterPerformance() {
+        when(bookingRepository.countByPosterIdAndStatus(POSTER_ID, BookingStatus.COMPLETED)).thenReturn(7L);
+
+        assertThat(facade.getPosterPerformance(POSTER_ID).completedCount()).isEqualTo(7L);
+    }
+
+    /** Moc het han = bay gio tru 14 ngay, chi tim booking COMPLETED chua chot, toi da limit dong. */
+    @Test
+    void should_queryCutoffNowMinusWindow_when_findReviewWindowExpired() {
+        when(adminFacade.getReviewWindowDays()).thenReturn(14L);
+        Booking expired = completedBooking();
+        when(bookingRepository.findByStatusAndReviewWindowClosedAtIsNullAndCompletedAtLessThanOrderByCompletedAtAsc(
+                BookingStatus.COMPLETED, FIXED_NOW.minusSeconds(14L * 24 * 3600), PageRequest.of(0, 50)))
+                .thenReturn(List.of(expired));
+
+        List<BookingSummary> result = facade.findReviewWindowExpired(50);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).applicationId()).isEqualTo(APPLICATION_ID);
     }
 }

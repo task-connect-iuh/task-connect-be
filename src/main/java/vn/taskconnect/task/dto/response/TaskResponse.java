@@ -122,7 +122,10 @@ public record TaskResponse(
         // Tasker va tien duoc tam giu, escrowReleasedAt = luc giai ngan that (xac nhan hoan tat). Null
         // neu task chua co booking / chua giai ngan - xem BookingSummary.heldAt/releasedAt.
         Instant escrowHeldAt,
-        Instant escrowReleasedAt
+        Instant escrowReleasedAt,
+        // Viec gap (2026-11-15, V115): tu suy ra tu gio hen luc dang/sua gio (cung ngay Viet Nam voi luc dang, hoac
+        // cach luc dang khong qua task_urgent_window_hours) - chi la nhan, phi y nhu viec thuong; het han ngay khi qua gio hen.
+        boolean urgent
 ) {
 
     /**
@@ -156,6 +159,6 @@ public record TaskResponse(
                 pendingApplicantCount, inquiringApplicantCount, budgetLocked, suppliesLocked, winningApplicationId, posterAction.any(),
                 finalAmount, taskerName, timeChangeSummary, newApplicantCount, posterHasViewed, pendingPriceProposalCount,
                 posterAction.awaitingCompletionConfirm(), posterAction.pendingExtraCostTotal(),
-                posterAction.pendingRescheduleProposedTime(), escrowHeldAt, escrowReleasedAt);
+                posterAction.pendingRescheduleProposedTime(), escrowHeldAt, escrowReleasedAt, task.isUrgent());
     }
 }
