@@ -78,6 +78,15 @@ public class UserProfile {
     @Column(name = "availability_mode", length = 20)
     private AvailabilityMode availabilityMode;
 
+    // Trang thai nhan viec cua Tasker (2026-11-15, V115): acceptingNewJobs = "Dang nhan viec moi" (mac dinh true, tat
+    // thi khong xuat hien trong goi y Tasker cho Poster va khong nhan thong bao viec gap); acceptsUrgentJobs = "Nhan
+    // viec gap" (mac dinh false, chi bat duoc khi acceptingNewJobs = true - CHECK o DB va kiem tra o service).
+    @Column(name = "accepting_new_jobs", nullable = false)
+    private boolean acceptingNewJobs = true;
+
+    @Column(name = "accepts_urgent_jobs", nullable = false)
+    private boolean acceptsUrgentJobs;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "kyc_status", nullable = false, length = 20)
     private KycStatus kycStatus;
@@ -125,6 +134,16 @@ public class UserProfile {
         this.locationType = locationType;
         this.arrivalNotes = arrivalNotes;
         this.availabilityMode = availabilityMode;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Ghi de trang thai nhan viec cua Tasker (2026-11-15). Rang buoc "chi bat Nhan viec gap khi Dang nhan viec moi"
+     * kiem tra o UserProfileService.updateWorkStatus, entity khong validate lai (cung convention voi cac entity khac).
+     */
+    public void updateWorkStatus(boolean acceptingNewJobs, boolean acceptsUrgentJobs, Instant now) {
+        this.acceptingNewJobs = acceptingNewJobs;
+        this.acceptsUrgentJobs = acceptsUrgentJobs;
         this.updatedAt = now;
     }
 
@@ -199,6 +218,16 @@ public class UserProfile {
     /** Che do lich lam viec Tasker tu khai (FLEXIBLE/CUSTOM), null neu chua khai bao. */
     public AvailabilityMode getAvailabilityMode() {
         return availabilityMode;
+    }
+
+    /** "Dang nhan viec moi" - false thi Tasker khong xuat hien trong goi y Tasker cho Poster va khong nhan thong bao viec gap. */
+    public boolean isAcceptingNewJobs() {
+        return acceptingNewJobs;
+    }
+
+    /** "Nhan viec gap" - true thi Tasker nhan thong bao viec gap phu hop nang luc (chi bat duoc khi acceptingNewJobs). */
+    public boolean isAcceptsUrgentJobs() {
+        return acceptsUrgentJobs;
     }
 
     /** Trang thai KYC hien tai, dong bo tu module KYC (Buoc 4) khi duoc duyet/tu choi. */

@@ -20,8 +20,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import vn.taskconnect.auth.api.AuthFacade;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.user.api.KycStatus;
 import vn.taskconnect.user.dto.request.UpdateProfileRequest;
 import vn.taskconnect.user.entity.UserProfile;
+import vn.taskconnect.user.repository.KycVerificationRepository;
 import vn.taskconnect.user.repository.PosterJobCategoryRepository;
 import vn.taskconnect.user.repository.ServiceCategoryRepository;
 import vn.taskconnect.user.repository.TaskerAvailabilityRepository;
@@ -219,11 +221,101 @@ class UserProfileServiceTest {
         verify(repository, times(1)).save(any(UserProfile.class));
     }
 
+    /** Dung 1 ho so Tasker (KYC theo tham so) de test trang thai nhan viec - mac dinh accepting=true, urgent=false. */
+    private UserProfile profileOf(UUID accountId, KycStatus kycStatus) {
+        UserProfile profile = new UserProfile(UUID.randomUUID(), accountId, "Tasker Test", "Quan 1", FIXED_NOW);
+        profile.changeKycStatus(kycStatus, FIXED_NOW);
+        return profile;
+    }
+
+    // Trang thai nhan viec (2026-11-15): bat ca hai cong tac thanh cong va luu lai.
+    @Test
+    void should_saveWorkStatus_when_urgentRequestedWhileAccepting() {
+        UserProfile profile = profileOf(ACCOUNT_ID, KycStatus.VERIFIED);
+        when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(profile));
+        when(repository.save(any(UserProfile.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserProfile result = service.updateWorkStatus(ACCOUNT_ID, true, true);
+
+        assertThat(result.isAcceptingNewJobs()).isTrue();
+        assertThat(result.isAcceptsUrgentJobs()).isTrue();
+        verify(repository).save(profile);
+    }
+
+    // Chi bat "Nhan viec gap" khi "Dang nhan viec moi" dang bat - tat nhan viec ma doi bat gap bi tu choi, khong luu gi.
+    @Test
+    void should_throwUrgentRequiresAccepting_when_urgentOnButAcceptingOff() {
+        assertThatThrownBy(() -> service.updateWorkStatus(ACCOUNT_ID, false, true))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).errorCode())
+                .isEqualTo(ErrorCode.URGENT_REQUIRES_ACCEPTING_JOBS);
+        verify(repository, never()).save(any());
+    }
+
+    // Tat "Dang nhan viec moi" (kem tat gap) hop le - ho so khong con xuat hien trong goi y.
+    @Test
+    void should_allowTurningBothOff_when_acceptingOff() {
+        UserProfile profile = profileOf(ACCOUNT_ID, KycStatus.VERIFIED);
+        profile.updateWorkStatus(true, true, FIXED_NOW);
+        when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(profile));
+        when(repository.save(any(UserProfile.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserProfile result = service.updateWorkStatus(ACCOUNT_ID, false, false);
+
+        assertThat(result.isAcceptingNewJobs()).isFalse();
+        assertThat(result.isAcceptsUrgentJobs()).isFalse();
+    }
+
+    // Tasker du dieu kien nhan thong bao viec gap: skill VERIFIED dung category + KYC VERIFIED + bat ca 2 cong tac.
+    @Test
+    void should_returnOnlyEligibleTaskers_when_findingUrgentRecipients() {
+        UUID categoryId = UUID.randomUUID();
+        UUID eligible = UUID.randomUUID();
+        UUID notUrgent = UUID.randomUUID();
+        UUID acceptingOff = UUID.randomUUID();
+        UUID noKyc = UUID.randomUUID();
+        UUID skillPending = UUID.randomUUID();
+
+        TaskerSkillProfileRepository skills = mock(TaskerSkillProfileRepository.class);
+        java.util.List<vn.taskconnect.user.entity.TaskerSkillProfile> skillRows = new java.util.ArrayList<>();
+        for (UUID id : new UUID[] { eligible, notUrgent, acceptingOff, noKyc, skillPending }) {
+            vn.taskconnect.user.entity.TaskerSkillProfile skill = new vn.taskconnect.user.entity.TaskerSkillProfile(
+                    UUID.randomUUID(), id, categoryId, 3, null, null, FIXED_NOW);
+            if (id != skillPending) {
+                skill.markVerified(FIXED_NOW);
+            }
+            skillRows.add(skill);
+        }
+        when(skills.findByCategoryId(categoryId)).thenReturn(skillRows);
+
+        UserProfile pEligible = profileOf(eligible, KycStatus.VERIFIED);
+        pEligible.updateWorkStatus(true, true, FIXED_NOW);
+        UserProfile pNotUrgent = profileOf(notUrgent, KycStatus.VERIFIED);
+        UserProfile pAcceptingOff = profileOf(acceptingOff, KycStatus.VERIFIED);
+        pAcceptingOff.updateWorkStatus(false, false, FIXED_NOW);
+        UserProfile pNoKyc = profileOf(noKyc, KycStatus.NOT_SUBMITTED);
+        pNoKyc.updateWorkStatus(true, true, FIXED_NOW);
+        UserProfile pSkillPending = profileOf(skillPending, KycStatus.VERIFIED);
+        pSkillPending.updateWorkStatus(true, true, FIXED_NOW);
+        when(repository.findByAccountId(eligible)).thenReturn(Optional.of(pEligible));
+        when(repository.findByAccountId(notUrgent)).thenReturn(Optional.of(pNotUrgent));
+        when(repository.findByAccountId(acceptingOff)).thenReturn(Optional.of(pAcceptingOff));
+        when(repository.findByAccountId(noKyc)).thenReturn(Optional.of(pNoKyc));
+        when(repository.findByAccountId(skillPending)).thenReturn(Optional.of(pSkillPending));
+
+        UserFacadeImpl facade = new UserFacadeImpl(repository, mock(ServiceCategoryRepository.class), skills,
+                availabilityRepository, mock(KycVerificationRepository.class), Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+
+        assertThat(facade.findUrgentTaskerCandidates(categoryId))
+                .extracting(vn.taskconnect.user.api.dto.UrgentTaskerCandidate::accountId).containsExactly(eligible);
+    }
+
     // UC03-09: UserFacade.findProfile khi chua co ho so -> Optional rong, khong throw.
     @Test
     void should_returnEmptyOptional_when_facadeFindsNoProfile() {
         UserFacadeImpl facade = new UserFacadeImpl(repository, mock(ServiceCategoryRepository.class),
-                mock(TaskerSkillProfileRepository.class), Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+                mock(TaskerSkillProfileRepository.class), availabilityRepository,
+                mock(KycVerificationRepository.class), Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
         when(repository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
 
         assertThat(facade.findProfile(ACCOUNT_ID)).isEmpty();

@@ -14,6 +14,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import vn.taskconnect.common.response.ApiResponse;
@@ -101,6 +102,15 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Object>> handleDataIntegrity(DataIntegrityViolationException ex) {
         log.warn("Vi pham rang buoc du lieu", ex);
         return build(ErrorCode.DATA_CONFLICT, ErrorCode.DATA_CONFLICT.defaultMessage(), null);
+    }
+
+    /**
+     * Client dong ket noi (chuyen tab, huy request, mat mang...) trong luc server dang ghi phan hoi.
+     * Khong phai loi he thong va khong con ai de nhan body nen chi log debug, khong tra gi ca.
+     */
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleClientAbort(AsyncRequestNotUsableException ex) {
+        log.debug("Client ngat ket noi truoc khi nhan du phan hoi: {}", ex.getMessage());
     }
 
     /**

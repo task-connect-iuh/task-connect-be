@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Constructor;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -29,6 +32,8 @@ import vn.taskconnect.common.storage.S3PresignedUploadService;
 import vn.taskconnect.user.api.CertificationStatus;
 import vn.taskconnect.user.api.Gender;
 import vn.taskconnect.user.api.SkillVerificationStatus;
+import vn.taskconnect.user.api.event.CertificationApprovedEvent;
+import vn.taskconnect.user.api.event.CertificationRejectedEvent;
 import vn.taskconnect.user.dto.request.RejectCertificationRequest;
 import vn.taskconnect.user.dto.request.SubmitSkillRequest;
 import vn.taskconnect.user.dto.response.CertificationReviewResponse;
@@ -70,10 +75,11 @@ class TaskerSkillServiceTest {
     private final UserProfileRepository profileRepository = mock(UserProfileRepository.class);
     private final AesEncryptionService encryptionService = new AesEncryptionService(new CryptoProperties(VALID_KEY));
     private final S3PresignedUploadService s3Service = mock(S3PresignedUploadService.class);
+    private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final TaskerSkillService service = new TaskerSkillService(skillRepository, certificationRepository,
             requirementRepository, categoryRepository, kycRepository, profileRepository, encryptionService,
-            s3Service, clock);
+            s3Service, eventPublisher, clock);
 
     private static ServiceCategory activeCategoryOf(UUID id) {
         try {
@@ -289,6 +295,8 @@ class TaskerSkillServiceTest {
         assertThat(response.verificationStatus()).isEqualTo(SkillVerificationStatus.VERIFIED);
         assertThat(pending.getStatus()).isEqualTo(CertificationStatus.APPROVED);
         assertThat(pending.getReviewedByAdminId()).isEqualTo(adminId);
+        // categoryRepository mock khong tra ve category nao nen ten roi ve cum chung chung.
+        verify(eventPublisher).publishEvent(new CertificationApprovedEvent(ACCOUNT_ID, CATEGORY_ID, "nhóm dịch vụ"));
     }
 
     @Test
@@ -317,6 +325,7 @@ class TaskerSkillServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).errorCode())
                 .isEqualTo(ErrorCode.KYC_NOT_VERIFIED);
+        verify(eventPublisher, never()).publishEvent(any(Object.class));
     }
 
     @Test
@@ -336,6 +345,8 @@ class TaskerSkillServiceTest {
 
         assertThat(response.verificationStatus()).isEqualTo(SkillVerificationStatus.REJECTED);
         assertThat(pending.getRejectionReason()).isEqualTo("Anh mo, khong doc duoc");
+        verify(eventPublisher).publishEvent(
+                new CertificationRejectedEvent(ACCOUNT_ID, CATEGORY_ID, "nhóm dịch vụ", "Anh mo, khong doc duoc"));
     }
 
     @Test

@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -29,6 +30,8 @@ import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.common.storage.S3PresignedUploadService;
 import vn.taskconnect.user.api.Gender;
 import vn.taskconnect.user.api.KycStatus;
+import vn.taskconnect.user.api.event.KycApprovedEvent;
+import vn.taskconnect.user.api.event.KycRejectedEvent;
 import vn.taskconnect.user.dto.request.RejectKycRequest;
 import vn.taskconnect.user.dto.request.SubmitKycRequest;
 import vn.taskconnect.user.dto.response.KycReviewDetailResponse;
@@ -55,9 +58,11 @@ class KycVerificationServiceTest {
     private final UserProfileRepository profileRepository = mock(UserProfileRepository.class);
     private final AesEncryptionService encryptionService = new AesEncryptionService(new CryptoProperties(VALID_KEY));
     private final S3PresignedUploadService s3Service = mock(S3PresignedUploadService.class);
+    private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final KycVerificationService service = new KycVerificationService(
-            kycRepository, idNumberLockRepository, profileRepository, encryptionService, s3Service, clock);
+            kycRepository, idNumberLockRepository, profileRepository, encryptionService, s3Service, eventPublisher,
+            clock);
 
     private static SubmitKycRequest requestFor(UUID accountId) {
         return new SubmitKycRequest("Nguyen Van A", LocalDate.of(1995, 6, 20), Gender.MALE, "079203001234",
@@ -174,6 +179,7 @@ class KycVerificationServiceTest {
         assertThat(result.getStatus()).isEqualTo(KycStatus.VERIFIED);
         assertThat(result.getReviewedByAdminId()).isEqualTo(adminId);
         assertThat(profile.getKycStatus()).isEqualTo(KycStatus.VERIFIED);
+        verify(eventPublisher).publishEvent(new KycApprovedEvent(ACCOUNT_ID));
     }
 
     @Test
@@ -187,6 +193,7 @@ class KycVerificationServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).errorCode())
                 .isEqualTo(ErrorCode.KYC_NOT_PENDING_REVIEW);
+        verify(eventPublisher, never()).publishEvent(any(Object.class));
     }
 
     @Test
@@ -201,6 +208,7 @@ class KycVerificationServiceTest {
 
         assertThat(result.getStatus()).isEqualTo(KycStatus.REJECTED);
         assertThat(result.getRejectionReason()).isEqualTo("Anh mo");
+        verify(eventPublisher).publishEvent(new KycRejectedEvent(ACCOUNT_ID, "Anh mo"));
     }
 
     @Test

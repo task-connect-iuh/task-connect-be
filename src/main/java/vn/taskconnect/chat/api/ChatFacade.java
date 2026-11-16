@@ -35,10 +35,18 @@ public interface ChatFacade {
     void postSystemMessageIfOpen(UUID applicationId, String systemMessageBody);
 
     /**
+     * Nhu postSystemMessageIfOpen() nhung chi {@code audience} thay tin (POSTER/TASKER) - dung cho tin chi
+     * co nghia voi 1 ben, de copy xung "bạn" khong gay nham cho ben con lai. BOTH = giong ban 2 tham so.
+     */
+    void postSystemMessageIfOpen(UUID applicationId, String systemMessageBody, ChatAudience audience);
+
+    /**
      * Nhu postSystemMessageIfOpen() nhung dinh kem id cua 1 su kien Poster sua cong viec (UC07)
      * de FE hien nut "Xem chi tiết thay đổi" tren dung tin nay - dung boi Task.updateTask().
+     * {@code audience} xac dinh ben nao thay tin (thuong la TASKER - Poster la nguoi vua sua nen khong can).
      */
-    void postTaskEditSystemMessageIfOpen(UUID applicationId, String systemMessageBody, UUID taskEditEventId);
+    void postTaskEditSystemMessageIfOpen(UUID applicationId, String systemMessageBody, UUID taskEditEventId,
+            ChatAudience audience);
 
     /**
      * Gui 1 tin nhan EXTRA_COST_BATCH (the "Chi phí phát sinh" hien truc tiep trong khung chat,
@@ -55,6 +63,15 @@ public interface ChatFacade {
      * confirm() UC11 o Round B4 de khoa nut "Chon nguoi nay").
      */
     boolean hasPendingProposal(UUID applicationId, ChatMessageType type);
+
+    /**
+     * De xuat doi lich (RESCHEDULE_PROPOSAL) dang PROPOSED cua tung application trong tap da
+     * truyen, CHI tinh kenh dang OPEN - dung boi Task (man "Viec cua toi", ca Poster lan Tasker)
+     * de hien thong bao cu the "ben kia de xuat doi gio sang ..., dang cho ban dong y" va dua viec
+     * vao tab "Can ban xu ly". 1 lan goi cho ca tap (tranh N+1). Application nao khong co de xuat
+     * dang cho (hoac chua co kenh/kenh da dong) thi khong co mat trong map tra ve.
+     */
+    Map<UUID, PendingRescheduleProposal> findPendingRescheduleProposals(Set<UUID> applicationIds);
 
     /**
      * Trang thai xu ly (PROPOSED/ACCEPTED/REJECTED) cua tung dong task_price_history, tra ve
@@ -78,9 +95,9 @@ public interface ChatFacade {
      * Lazy-create kenh (neu chua co - ung vien co the chua tung nhan tin gi truoc khi duoc chon)
      * + gui 1 SYSTEM message bao ung vien THANG khi Poster "Chon nguoi nay" (UC11), KHONG dong
      * kenh (khac closeChannelIfExists danh cho cac ung vien thua) - kenh tiep tuc OPEN dung y
-     * nghia "Dang thuc hien".
+     * nghia "Dang thuc hien". {@code audience} xac dinh ben nao thay tin (thuong la TASKER).
      */
-    void notifyApplicationConfirmed(UUID applicationId, String systemMessageBody, Instant now);
+    void notifyApplicationConfirmed(UUID applicationId, String systemMessageBody, Instant now, ChatAudience audience);
 
     /**
      * Tao kenh cho 1 loi moi truc tiep (UC09) kem 1 SYSTEM message mo dau, va them 1

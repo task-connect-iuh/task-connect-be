@@ -73,6 +73,22 @@ public class UserProfileService {
     }
 
     /**
+     * Doi trang thai nhan viec cua Tasker (2026-11-15, V115): "Dang nhan viec moi" va "Nhan viec gap". Rang buoc: chi
+     * bat "Nhan viec gap" khi "Dang nhan viec moi" dang bat (400 URGENT_REQUIRES_ACCEPTING_JOBS neu vi pham) - FE tat
+     * "Dang nhan viec moi" thi gui kem acceptsUrgentJobs = false. Nem USR-404-PROFILE_NOT_FOUND neu chua co ho so.
+     */
+    @Transactional
+    public UserProfile updateWorkStatus(UUID accountId, boolean acceptingNewJobs, boolean acceptsUrgentJobs) {
+        if (acceptsUrgentJobs && !acceptingNewJobs) {
+            throw new BusinessException(ErrorCode.URGENT_REQUIRES_ACCEPTING_JOBS);
+        }
+        UserProfile profile = profileRepository.findByAccountId(accountId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PROFILE_NOT_FOUND));
+        profile.updateWorkStatus(acceptingNewJobs, acceptsUrgentJobs, clock.instant());
+        return profileRepository.save(profile);
+    }
+
+    /**
      * Danh sach id nhom dich vu Poster da khai la thuong thue, dung de ghep vao
      * ProfileResponse.jobCategoryIds - doc rong neu chua tung khai bao.
      */
@@ -98,7 +114,18 @@ public class UserProfileService {
                 .map(AvailabilitySlotResponse::from)
                 .toList();
         return PublicProfileResponse.from(profile, verifiedSkillsOf(accountId), availability,
-                authFacade.findAccount(accountId).orElse(null));
+                jobCategoryNamesOf(accountId), authFacade.findAccount(accountId).orElse(null));
+    }
+
+    /** Ten cac nhom dich vu Poster khai la thuong thue (theo thu tu khai), lay theo lo; rong neu chua khai. */
+    private List<String> jobCategoryNamesOf(UUID accountId) {
+        List<UUID> categoryIds = getMyJobCategoryIds(accountId);
+        if (categoryIds.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, String> nameById = categoryRepository.findAllById(categoryIds).stream()
+                .collect(Collectors.toMap(ServiceCategory::getId, ServiceCategory::getName));
+        return categoryIds.stream().map(nameById::get).filter(java.util.Objects::nonNull).toList();
     }
 
     /**
@@ -117,7 +144,8 @@ public class UserProfileService {
                 .collect(Collectors.toMap(ServiceCategory::getId, ServiceCategory::getName));
         return verified.stream()
                 .map(skill -> new PublicVerifiedSkillResponse(skill.getCategoryId(),
-                        categoryNameById.get(skill.getCategoryId()), skill.getVerifiedAt()))
+                        categoryNameById.get(skill.getCategoryId()), skill.getVerifiedAt(),
+                        skill.getYearsExperience(), skill.getPriceMin(), skill.getPriceMax()))
                 .toList();
     }
 

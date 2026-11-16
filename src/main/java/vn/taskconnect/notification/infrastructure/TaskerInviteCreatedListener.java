@@ -9,6 +9,7 @@ import vn.taskconnect.auth.api.dto.AccountSummary;
 import vn.taskconnect.matching.api.event.TaskerInviteCreatedEvent;
 import vn.taskconnect.notification.api.NotificationFacade;
 import vn.taskconnect.notification.api.dto.TaskerInviteNotice;
+import vn.taskconnect.notification.api.dto.TaskerInviteReceivedNotice;
 import vn.taskconnect.task.api.TaskFacade;
 
 /**
@@ -44,5 +45,8 @@ class TaskerInviteCreatedListener {
         }
         String taskTitle = taskFacade.findTask(event.taskId()).map(t -> t.title()).orElse("một công việc");
         notificationFacade.notifyTaskerInvited(new TaskerInviteNotice(event.taskerId(), account.email(), taskTitle));
+        // Bo sung thong bao trong app (2026-10-28) - truoc day Tasker chi nhan email, khong thay gi o chuong thong bao.
+        notificationFacade.notifyTaskerInviteReceived(
+                new TaskerInviteReceivedNotice(event.taskerId(), event.taskId(), taskTitle));
     }
 }

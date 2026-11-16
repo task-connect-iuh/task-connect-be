@@ -1,8 +1,8 @@
 package vn.taskconnect.chat.api;
 
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import vn.taskconnect.common.time.AppTimeZone;
 
 /**
  * Noi dung SYSTEM message chuan hoa, dat mot noi duy nhat de moi module (Task goi khi mo/dong
@@ -31,6 +31,8 @@ public final class ChatSystemMessages {
      * cac ung vien thua), suy luan theo van phong cac message khac. Them 2026-09-21 theo bao cao
      * nguoi dung: truoc day kenh cua ung vien thang khong nhan duoc thong bao gi ca khi duoc
      * chon, khong doi xung voi cac ung vien thua (xem docs/PROGRESS-CHAT-MODULE.md).
+     * 2026-11-08: tam viet TRUNG TINH vi tin hien cho CA hai ben ("đã chọn bạn" bi hieu nham o phia Poster).
+     * 2026-11-11: tin nay nay chi gui cho Tasker thang (ChatAudience.TASKER) nen xung "bạn" lai duoc.
      */
     public static String taskerConfirmed(String posterName) {
         return posterName + " đã chọn bạn cho công việc này.";
@@ -45,6 +47,13 @@ public final class ChatSystemMessages {
      * TaskService.cancelTask), MO RONG ngoai dac ta Chat goc giong TASK_REJECTED_BY_ADMIN.
      */
     public static final String TASK_CANCELLED_BY_POSTER = "Công việc đã bị huỷ.";
+
+    /**
+     * SYSTEM message khi cong viec tu dong het han vi qua gio hen (+ an han) ma chua giao ai (2026-11-13,
+     * TaskExpiryService) - gui vao TAT CA kenh con OPEN cua task kem dong kenh (chi xem), giong
+     * TASK_CANCELLED_BY_POSTER. Giong van trung tinh, khong tao ap luc (design system).
+     */
+    public static final String TASK_EXPIRED = "Công việc đã hết hạn vì quá giờ hẹn mà chưa chọn người làm.";
 
     /**
      * SYSTEM message khi Poster sua thanh cong vat tu (suppliesStatus/suppliesNote) HOAC
@@ -62,7 +71,24 @@ public final class ChatSystemMessages {
     public static final String TASK_TIME_CHANGED_NEEDS_RECONFIRM =
             "Poster vừa đổi thời gian mong muốn. Hãy xác nhận lại nếu bạn vẫn nhận việc này.";
 
-    /** SYSTEM message khi Tasker bam "Van nhan viec" sau khi Poster doi thoi gian mong muon (UC07 Tier 3). */
+    /**
+     * Nhu TASK_TIME_CHANGED_NEEDS_RECONFIRM nhung cho truong hop Poster CHOT gio lan dau (gio cu la
+     * "thoa thuan", scheduledAt null) - Tasker ung tuyen luc chua biet gio nen copy noi "chot" thay
+     * vi "doi". FE nhan dien theo noi dung nay (InboxPage.tsx, ChatDetailScreen.tsx).
+     */
+    public static final String TASK_TIME_SET_NEEDS_RECONFIRM =
+            "Poster đã chốt thời gian cho công việc này. Hãy xác nhận lại nếu bạn vẫn nhận việc này.";
+
+    /**
+     * SYSTEM message vao kenh cua 1 don PENDING khi Poster tu choi de xuat gia cua Tasker (2026-11-06) - don
+     * chuyen TIME_CHANGED_NEEDS_RECONFIRM, can Tasker xac nhan lai hoac rut. FE nhan dien theo noi dung nay de
+     * hien the "Van nhan viec" (khac TASK_TIME_CHANGED_NEEDS_RECONFIRM o noi dung ly do). Noi dung viet TRUNG TINH
+     * (khong xung "ban") vi cung 1 tin hien cho ca Poster lan Tasker va lam dong xem truoc o danh sach hop thu.
+     */
+    public static final String PRICE_REJECTED_NEEDS_RECONFIRM =
+            "Poster đã từ chối đề xuất giá. Đơn đang chờ Tasker xác nhận vẫn nhận việc theo ngân sách đã đăng.";
+
+    /** SYSTEM message khi Tasker bam "Van nhan viec" sau khi Poster doi thoi gian mong muon hoac tu choi de xuat gia (UC07 Tier 3). */
     public static String taskerReconfirmedAfterTimeChange(String taskerName) {
         return taskerName + " đã xác nhận vẫn nhận công việc này.";
     }
@@ -73,7 +99,10 @@ public final class ChatSystemMessages {
      * nuoc, khong can xu ly da mui gio.
      */
     private static final DateTimeFormatter VN_DATETIME_FORMAT = DateTimeFormatter.ofPattern("dd/MM · HH:mm")
-            .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
+            .withZone(AppTimeZone.VIETNAM);
+
+    private static final DateTimeFormatter VN_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
+            .withZone(AppTimeZone.VIETNAM);
 
     private ChatSystemMessages() {
         // Chi chua static method, khong tao instance.
@@ -101,7 +130,7 @@ public final class ChatSystemMessages {
 
     /** SYSTEM message mo kenh khi Poster moi truc tiep (status INVITED, dac ta muc 2, dung tu Round B5). */
     public static String posterInvited(String posterName) {
-        return posterName + " mời bạn nhận công việc này.";
+        return posterName + " đã gửi lời mời nhận công việc này.";
     }
 
     /**
@@ -175,6 +204,21 @@ public final class ChatSystemMessages {
         return rejecterName + " đã từ chối đề xuất đổi lịch.";
     }
 
+    /** SYSTEM message khi de xuat doi lich chua duyet tu het han (gan toi gio hen, qua gio de xuat, hoac viec da bat dau). */
+    public static final String RESCHEDULE_PROPOSAL_EXPIRED = "Đề xuất đổi lịch đã hết hạn và được đóng tự động.";
+
+    /** SYSTEM message khi cuoc goi thoai trong app khong duoc nghe (nguoi nhan khong online, khong nghe may, hoac nguoi goi huy). */
+    public static String callMissed(String callerName, Instant at) {
+        return "Cuộc gọi nhỡ từ " + callerName + " lúc " + VN_TIME_FORMAT.format(at) + ".";
+    }
+
+    /** SYSTEM message khi cuoc goi thoai da noi may ket thuc, kem thoi luong. */
+    public static String callEnded(long durationSeconds) {
+        long minutes = durationSeconds / 60;
+        long seconds = durationSeconds % 60;
+        return "Cuộc gọi đã kết thúc, thời lượng " + (minutes > 0 ? minutes + " phút " : "") + seconds + " giây.";
+    }
+
     /** SYSTEM message khi Poster dong y 1 batch chi phi phat sinh dang PENDING. */
     public static String extraCostApproved(String posterName, long totalAmount) {
         return posterName + " đã đồng ý khoản chi phí phát sinh " + formatVnd(totalAmount) + ".";
@@ -204,31 +248,29 @@ public final class ChatSystemMessages {
         return taskerName + " đã đến nơi làm việc.";
     }
 
-    /** SYSTEM message khi Tasker bam "Bat dau lam" (2026-10-07). */
-    public static String taskerStartedWorking(String taskerName) {
-        return taskerName + " đã bắt đầu làm việc.";
-    }
-
     /**
      * SYSTEM message khi Tasker bam "Bao da xong" (2026-10-07) - truoc dot nay reportBookingDone()
      * khong gui thong bao gi ca, day la lo hong duoc va o dot nay.
      */
     public static String taskerReportedDone(String taskerName) {
-        return taskerName + " đã báo công việc hoàn tất, đang chờ bạn kiểm tra và xác nhận.";
+        return taskerName + " đã báo công việc hoàn tất, đang chờ người đăng kiểm tra và xác nhận.";
     }
 
     /**
      * SYSTEM message khi Poster bam "Xac nhan hoan tat" va giai ngan THAT thanh cong (2026-10-07,
-     * quyet dinh nguoi dung) - gui cho Tasker, bao so tien THUC SU da vao vi (da tru phi nen tang).
+     * quyet dinh nguoi dung) - gui cho Tasker, bao so tien THUC SU duoc chuyen ve tai khoan ngan hang da lien ket (da tru phi nen tang).
+     * Chi Tasker thay (ChatAudience.TASKER) nen xung "bạn" (2026-11-11).
      */
     public static String paymentReleased(long taskerNetAmount) {
-        return "Người đăng đã xác nhận hoàn tất. " + formatVnd(taskerNetAmount) + " đã vào ví của bạn.";
+        return "Người đăng đã xác nhận hoàn tất. " + formatVnd(taskerNetAmount)
+                + " đang được chuyển về tài khoản ngân hàng đã liên kết của bạn.";
     }
 
     /**
      * SYSTEM message khi Poster "Xac nhan hoan tat" cho 1 booking tra tien mat (PaymentMethod.
      * FEE_ONLY_ESCROW, quyet dinh nguoi dung 2026-10-15) - khac paymentReleased() o tren (khong
      * co tien nao duoc giai ngan ngay), bao Tasker ve nghia vu tu nop phi nen tang va han chot.
+     * Chi Tasker thay (ChatAudience.TASKER) nen xung "Bạn" (2026-11-11).
      */
     public static String platformFeeObligationCreated(long amount, Instant dueAt) {
         return "Người đăng đã xác nhận hoàn tất. Bạn cần tự nộp phí nền tảng " + formatVnd(amount)
@@ -244,8 +286,20 @@ public final class ChatSystemMessages {
         return reviewerName + " đã gửi đánh giá. Đánh giá sẽ hiện ra khi cả hai cùng gửi.";
     }
 
-    /** SYSTEM message khi BEN THU HAI gui danh gia - ca hai danh gia cung cong khai ngay luc nay. */
-    public static final String REVIEWS_PUBLISHED = "Cả hai đã gửi đánh giá - xem ngay trong phần Đánh giá.";
+    /**
+     * SYSTEM message khi BEN THU HAI gui danh gia - ca hai danh gia cung cong khai ngay luc nay. Tu 2026-11-08
+     * dong luon kenh chat (ReviewFacadeImpl.submit() goi closeChannelIfExists) nen bao kem viec dong.
+     */
+    public static final String REVIEWS_PUBLISHED =
+            "Cả hai đã gửi đánh giá - xem ngay trong phần Đánh giá. Công việc đã hoàn tất, cuộc trò chuyện này đã đóng.";
+
+    /**
+     * SYSTEM message khi het cua so danh gia (ReviewWindowExpiryJob, 2026-11-09, quyet dinh nguoi dung) ma chua du
+     * hai danh gia - kenh chat dong (chi xem lai). Viet TRUNG TINH, khong xung "ban" (hien cho ca hai ben) va
+     * khong ghi so ngay cu the (so ngay doc tu tham so review_window_days).
+     */
+    public static final String REVIEW_WINDOW_EXPIRED =
+            "Đã hết thời hạn đánh giá. Công việc đã hoàn tất, cuộc trò chuyện này đã đóng.";
 
     /** Dinh dang tien theo .claude/rules/22-vietnamese-copy.md: dau cham ngan nghin, ky hieu ₫ sau co khoang trang. */
     private static String formatVnd(long amount) {

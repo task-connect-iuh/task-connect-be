@@ -34,7 +34,8 @@ class NotificationFacadeImplTest {
                 .when(emailSender).send(any(), any(), any());
         NotificationFacadeImpl facade = new NotificationFacadeImpl(emailSender, new EmailOtpTemplate(),
                 mock(NotificationItemRepository.class), mock(NotificationRealtimePublisher.class),
-                mock(ChatFacade.class), Clock.fixed(Instant.parse("2026-10-16T00:00:00Z"), ZoneOffset.UTC));
+                mock(ChatFacade.class), mock(RecipientRoleResolver.class),
+                Clock.fixed(Instant.parse("2026-10-16T00:00:00Z"), ZoneOffset.UTC));
 
         EmailOtpMessage message = new EmailOtpMessage(
                 UUID.randomUUID(), "user@example.com", "123456", Duration.ofMinutes(5));
@@ -50,7 +51,8 @@ class NotificationFacadeImplTest {
                 .when(emailSender).send(any(), any(), any());
         NotificationFacadeImpl facade = new NotificationFacadeImpl(emailSender, new EmailOtpTemplate(),
                 mock(NotificationItemRepository.class), mock(NotificationRealtimePublisher.class),
-                mock(ChatFacade.class), Clock.fixed(Instant.parse("2026-10-16T00:00:00Z"), ZoneOffset.UTC));
+                mock(ChatFacade.class), mock(RecipientRoleResolver.class),
+                Clock.fixed(Instant.parse("2026-10-16T00:00:00Z"), ZoneOffset.UTC));
 
         EmailOtpMessage message = new EmailOtpMessage(
                 UUID.randomUUID(), "user@example.com", "123456", Duration.ofMinutes(5));

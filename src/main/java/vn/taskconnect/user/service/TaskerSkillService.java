@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,8 @@ import vn.taskconnect.common.storage.S3PresignedUploadService;
 import vn.taskconnect.user.api.CertificationStatus;
 import vn.taskconnect.user.api.KycStatus;
 import vn.taskconnect.user.api.SkillVerificationStatus;
+import vn.taskconnect.user.api.event.CertificationApprovedEvent;
+import vn.taskconnect.user.api.event.CertificationRejectedEvent;
 import vn.taskconnect.user.dto.request.RejectCertificationRequest;
 import vn.taskconnect.user.dto.request.SubmitSkillRequest;
 import vn.taskconnect.user.dto.request.UpdateAcceptsDirectInvitesRequest;
@@ -66,6 +69,7 @@ public class TaskerSkillService {
     private final UserProfileRepository profileRepository;
     private final AesEncryptionService encryptionService;
     private final S3PresignedUploadService s3Service;
+    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public TaskerSkillService(TaskerSkillProfileRepository skillRepository,
@@ -73,7 +77,7 @@ public class TaskerSkillService {
             CategoryCertificateRequirementRepository requirementRepository,
             ServiceCategoryRepository categoryRepository, KycVerificationRepository kycRepository,
             UserProfileRepository profileRepository, AesEncryptionService encryptionService,
-            S3PresignedUploadService s3Service, Clock clock) {
+            S3PresignedUploadService s3Service, ApplicationEventPublisher eventPublisher, Clock clock) {
         this.skillRepository = skillRepository;
         this.certificationRepository = certificationRepository;
         this.requirementRepository = requirementRepository;
@@ -82,6 +86,7 @@ public class TaskerSkillService {
         this.profileRepository = profileRepository;
         this.encryptionService = encryptionService;
         this.s3Service = s3Service;
+        this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
 
@@ -208,6 +213,9 @@ public class TaskerSkillService {
         certification.approve(adminAccountId, now);
         TaskerSkillProfile profile = requireSkillProfile(certification.getAccountId(), certification.getCategoryId());
         profile.markVerified(now);
+        // Bao Tasker biet ket qua qua chuong thong bao (2026-10-28) - truoc day chi thay khi tu mo man hinh Ky nang.
+        eventPublisher.publishEvent(new CertificationApprovedEvent(certification.getAccountId(),
+                certification.getCategoryId(), resolveCategoryName(certification.getCategoryId())));
         return toResponse(profile, certification);
     }
 
@@ -219,6 +227,10 @@ public class TaskerSkillService {
         certification.reject(adminAccountId, request.rejectionReason(), now);
         TaskerSkillProfile profile = requireSkillProfile(certification.getAccountId(), certification.getCategoryId());
         profile.markRejected(now);
+        // Bao Tasker biet ket qua kem ly do qua chuong thong bao (2026-10-28).
+        eventPublisher.publishEvent(new CertificationRejectedEvent(certification.getAccountId(),
+                certification.getCategoryId(), resolveCategoryName(certification.getCategoryId()),
+                request.rejectionReason()));
         return toResponse(profile, certification);
     }
 
@@ -257,6 +269,11 @@ public class TaskerSkillService {
             throw new BusinessException(ErrorCode.CERTIFICATION_NOT_PENDING_REVIEW);
         }
         return certification;
+    }
+
+    /** Ten nhom dich vu de dua vao thong bao Admin duyet/tu choi chung chi, roi ve cum chung chung neu khong tim thay. */
+    private String resolveCategoryName(UUID categoryId) {
+        return categoryRepository.findById(categoryId).map(ServiceCategory::getName).orElse("nhóm dịch vụ");
     }
 
     private TaskerSkillProfile requireSkillProfile(UUID accountId, UUID categoryId) {

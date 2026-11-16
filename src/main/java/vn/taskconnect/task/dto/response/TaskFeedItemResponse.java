@@ -40,6 +40,8 @@ public record TaskFeedItemResponse(
         String posterName,
         String posterAvatarUrl,
         Instant createdAt,
-        Double distanceKm
+        Double distanceKm,
+        // Viec gap (2026-11-15, V115) - xem TaskResponse.urgent; feed uu tien viec gap len dau.
+        boolean urgent
 ) {
 }

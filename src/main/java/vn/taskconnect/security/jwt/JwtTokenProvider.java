@@ -27,6 +27,7 @@ public class JwtTokenProvider {
 
     private static final Logger log = LoggerFactory.getLogger(JwtTokenProvider.class);
     private static final String ROLES_CLAIM = "roles";
+    private static final String SESSION_CLAIM = "sid";
 
     private final SecretKey key;
     private final Duration accessTokenTtl;
@@ -37,10 +38,19 @@ public class JwtTokenProvider {
     }
 
     public String generateAccessToken(UUID accountId, Set<String> roles) {
+        return generateAccessToken(accountId, roles, null);
+    }
+
+    /** Kem claim "sid" = phien dang nhap (V109) de BE nhan ra "thiet bi nay" khi liet ke phien. */
+    public String generateAccessToken(UUID accountId, Set<String> roles, UUID sessionId) {
         Instant now = Instant.now();
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(accountId.toString())
-                .claim(ROLES_CLAIM, roles)
+                .claim(ROLES_CLAIM, roles);
+        if (sessionId != null) {
+            builder.claim(SESSION_CLAIM, sessionId.toString());
+        }
+        return builder
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(accessTokenTtl)))
                 .signWith(key)
@@ -65,7 +75,9 @@ public class JwtTokenProvider {
                     .getPayload();
             UUID accountId = UUID.fromString(claims.getSubject());
             List<String> roles = claims.get(ROLES_CLAIM, List.class);
-            return Optional.of(new AuthenticatedPrincipal(accountId, new HashSet<>(roles)));
+            String sid = claims.get(SESSION_CLAIM, String.class);
+            UUID sessionId = sid != null ? UUID.fromString(sid) : null;
+            return Optional.of(new AuthenticatedPrincipal(accountId, new HashSet<>(roles), sessionId));
         } catch (JwtException | IllegalArgumentException ex) {
             log.debug("Access token khong hop le: {}", ex.getMessage());
             return Optional.empty();

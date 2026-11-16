@@ -50,6 +50,15 @@ public class SecurityConfig {
             "/ws/**"
     };
 
+    /**
+     * Che do khach (2026-11-12): CHI method GET, dung 2 duong dan doc cong viec dang mo - khong mo ca /api/v1/public/**
+     * de endpoint moi them sau nay mac dinh van phai dang nhap. Du lieu da loc bang PublicTaskItemResponse.
+     */
+    private static final String[] PUBLIC_GET_ENDPOINTS = {
+            "/api/v1/public/tasks",
+            "/api/v1/public/tasks/*"
+    };
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthenticationFilter jwtAuthenticationFilter,
             JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint, RateLimitFilter rateLimitFilter,
@@ -66,6 +75,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
+                        .requestMatchers(HttpMethod.GET, PUBLIC_GET_ENDPOINTS).permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(rateLimitFilter, JwtAuthenticationFilter.class);

@@ -41,11 +41,13 @@ public class TaskPriceNegotiationService {
     private final TaskRepository taskRepository;
     private final TaskPriceHistoryRepository priceHistoryRepository;
     private final TaskApplicationEventRepository applicationEventRepository;
+    private final ApplicationReconfirmReasonResolver reconfirmReasonResolver;
     private final Clock clock;
 
     public TaskPriceNegotiationService(TaskApplicationRepository applicationRepository, TaskRepository taskRepository,
             TaskPriceHistoryRepository priceHistoryRepository, TaskApplicationEventRepository applicationEventRepository,
-            Clock clock) {
+            ApplicationReconfirmReasonResolver reconfirmReasonResolver, Clock clock) {
+        this.reconfirmReasonResolver = reconfirmReasonResolver;
         this.applicationRepository = applicationRepository;
         this.taskRepository = taskRepository;
         this.priceHistoryRepository = priceHistoryRepository;
@@ -76,13 +78,13 @@ public class TaskPriceNegotiationService {
      * change_type tu dong theo trang thai task hien tai (dac ta muc 3): OPEN (chua ASSIGNED)
      * -> INITIAL_AGREEMENT, ASSIGNED (chua COMPLETED) -> SCOPE_CHANGE. Trang thai khac (da
      * COMPLETED/CLOSED/CANCELLED/REJECTED/con PENDING_REVIEW) khong cho de xuat gia.
+     * 2026-11-08 (yeu cau nguoi dung): ASSIGNED cung KHONG cho de xuat gia nua - sau khi nhan viec,
+     * thay doi tien di qua "Chi phi phat sinh" (FE da an nut tu 2026-10-02, nay chan ca o BE).
+     * SCOPE_CHANGE giu trong enum/DB cho cac ban ghi cu.
      */
     private ChangeType resolveChangeType(TaskStatus taskStatus) {
         if (taskStatus == TaskStatus.OPEN) {
             return ChangeType.INITIAL_AGREEMENT;
-        }
-        if (taskStatus == TaskStatus.ASSIGNED) {
-            return ChangeType.SCOPE_CHANGE;
         }
         throw new BusinessException(ErrorCode.TASK_NOT_NEGOTIABLE);
     }
@@ -111,7 +113,48 @@ public class TaskPriceNegotiationService {
                 ? TaskApplicationInitiator.TASKER : TaskApplicationInitiator.POSTER;
         applicationEventRepository.save(TaskApplicationEvent.priceProposalAccepted(UUID.randomUUID(), applicationId,
                 accepter, history.getAmount(), clock.instant()));
+        // Don dang cho Tasker xac nhan (Poster doi gio va/hoac tu choi de xuat gia): hai ben vua dong y gia moi
+        // thi phan "gia" xong. Neu khong con ly do gio nao cho thi tu ve PENDING (khong bat Tasker bam "Van nhan
+        // viec" nua); con gio cho thi giu nguyen, Tasker van phai bam (2026-11-06).
+        if (application.getStatus() == TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM
+                && reconfirmReasonResolver.resolve(application).none()) {
+            application.reconfirmAfterTimeChange(clock.instant());
+        }
         return history.getAmount();
+    }
+
+    /**
+     * Poster vua tu choi 1 de xuat gia (2026-11-06): neu day la Poster tu choi de xuat cua Tasker, don dang
+     * PENDING va viec con OPEN thi don chuyen sang TIME_CHANGED_NEEDS_RECONFIRM va ghi moc PRICE_PROPOSAL_REJECTED -
+     * Poster khong chon duoc nguoi nay cho den khi Tasker bam "Van nhan viec" hoac hai ben dong y gia moi. Tra ve
+     * true neu don vua chuyen trang thai (Chat dung de gui them SYSTEM message), false neu khong ap dung (Tasker
+     * tu choi de xuat cua Poster, don khong PENDING, viec khong con OPEN). Chat chi goi khi don chua co booking.
+     */
+    @Transactional
+    public boolean markPriceProposalRejected(UUID applicationId, UUID priceHistoryId, UUID rejecterAccountId) {
+        TaskApplication application = applicationRepository.findById(applicationId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_NOT_FOUND));
+        Task task = taskRepository.findById(application.getTaskId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
+        // Don da o TIME_CHANGED_NEEDS_RECONFIRM (Poster doi gio truoc) van ghi nhan ly do "gia" - trang thai giu
+        // nguyen, chi them moc de the xac nhan hien ca hai ly do; thieu buoc nay thi doi gio truoc roi tu choi gia
+        // sau se mat ly do gia (khac thu tu tu choi gia truoc roi doi gio).
+        boolean alreadyWaiting = application.getStatus() == TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM;
+        if (!rejecterAccountId.equals(task.getPosterId())
+                || (application.getStatus() != TaskApplicationStatus.PENDING && !alreadyWaiting)
+                || task.getStatus() != TaskStatus.OPEN) {
+            return false;
+        }
+        Optional<Long> rejectedAmount = priceHistoryRepository.findById(priceHistoryId).map(TaskPriceHistory::getAmount);
+        if (rejectedAmount.isEmpty()) {
+            return false;
+        }
+        if (!alreadyWaiting) {
+            application.markPriceRejectedNeedsReconfirm(clock.instant());
+        }
+        applicationEventRepository.save(TaskApplicationEvent.priceProposalRejected(UUID.randomUUID(), applicationId,
+                rejectedAmount.get(), clock.instant()));
+        return true;
     }
 
     /** Doc amount cua 1 dong lich su gia theo id - dung khi Chat can hien lai de xuat cu (listMessages/listInbox). */

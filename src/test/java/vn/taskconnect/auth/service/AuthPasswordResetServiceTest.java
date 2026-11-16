@@ -112,14 +112,14 @@ class AuthPasswordResetServiceTest extends AbstractIntegrationTest {
                 .extracting(ex -> ((BusinessException) ex).errorCode())
                 .isEqualTo(ErrorCode.INVALID_CREDENTIALS);
 
-        TokenResponse tokens = authService.login(new LoginRequest(email, "MatKhauMoi@123"));
+        TokenResponse tokens = authService.login(new LoginRequest(email, "MatKhauMoi@123")).tokens();
         assertThat(tokens.accessToken()).isNotBlank();
     }
 
     @Test
     void should_revokeAllRefreshTokens_when_resetSucceeds() {
         String email = registerActiveAccount("revoke-all");
-        TokenResponse loginTokens = authService.login(new LoginRequest(email, "Matkhau@123"));
+        TokenResponse loginTokens = authService.login(new LoginRequest(email, "Matkhau@123")).tokens();
 
         authService.forgotPassword(new ForgotPasswordRequest(email));
         String otp = captureLatestOtp(email);
@@ -226,7 +226,7 @@ class AuthPasswordResetServiceTest extends AbstractIntegrationTest {
                 .as("OTP gui toi email la bang chung xac minh email, tai khoan phai duoc kich hoat luon")
                 .isEqualTo(AccountStatus.ACTIVE);
 
-        TokenResponse tokens = authService.login(new LoginRequest(email, "MatKhauMoi@123"));
+        TokenResponse tokens = authService.login(new LoginRequest(email, "MatKhauMoi@123")).tokens();
         assertThat(tokens.accessToken()).isNotBlank();
     }
 

@@ -8,10 +8,13 @@ package vn.taskconnect.chat.api;
  * hop "bi doi phuong Tu choi" va "chinh nguoi tao Thu hoi" deu dung chung REJECTED, khien UI
  * khong the hien dung ai la nguoi thuc hien (xem ChatMessage.markProposalRejected() cu va
  * TaskPriceHistoryEntryResponse Javadoc). REJECTED tu gio chi con nghia "bi doi phuong tu choi".
+ * EXPIRED them 2026-11-16: de xuat DOI LICH chua ai duyet tu het han (xem
+ * ChatService.sweepExpiredRescheduleProposals()) - khong ai Tu choi/Thu hoi, he thong tu dong.
  */
 public enum ProposalStatus {
     PROPOSED,
     ACCEPTED,
     REJECTED,
-    WITHDRAWN
+    WITHDRAWN,
+    EXPIRED
 }

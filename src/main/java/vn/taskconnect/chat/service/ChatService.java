@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.simp.user.SimpSession;
 import org.springframework.messaging.simp.user.SimpUser;
@@ -23,17 +24,21 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import vn.taskconnect.admin.api.AdminFacade;
 import vn.taskconnect.booking.api.BookingFacade;
+import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.chat.api.ChannelStatus;
+import vn.taskconnect.chat.api.ChatAudience;
 import vn.taskconnect.chat.api.ChatMessageType;
 import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.chat.api.InboxTab;
+import vn.taskconnect.chat.api.PendingRescheduleProposal;
 import vn.taskconnect.chat.api.ProposalStatus;
 import vn.taskconnect.chat.api.event.PriceProposalAcceptedEvent;
 import vn.taskconnect.chat.api.event.PriceProposalCreatedEvent;
 import vn.taskconnect.chat.api.event.PriceProposalRejectedEvent;
 import vn.taskconnect.chat.api.event.RescheduleProposalAcceptedEvent;
 import vn.taskconnect.chat.api.event.RescheduleProposalCreatedEvent;
+import vn.taskconnect.chat.api.event.RescheduleProposalExpiredEvent;
 import vn.taskconnect.chat.api.event.RescheduleProposalRejectedEvent;
 import vn.taskconnect.chat.dto.request.ChatAttachmentUploadUrlRequest;
 import vn.taskconnect.chat.dto.request.SendAttachmentMessageRequest;
@@ -214,6 +219,7 @@ public class ChatService {
     public ChatMessageResponse recallMessage(UUID applicationId, UUID messageId, UUID actingAccountId) {
         TaskApplicationParties parties = requireParties(applicationId);
         requireParty(parties, actingAccountId);
+        requireChannelNotClosed(applicationId);
         ChatMessage message = requireMessageInChannel(applicationId, messageId);
         if (!RECALLABLE_MESSAGE_TYPES.contains(message.getMessageType())) {
             throw new BusinessException(ErrorCode.MESSAGE_NOT_RECALLABLE);
@@ -244,6 +250,7 @@ public class ChatService {
     public ChatMessageResponse reactToMessage(UUID applicationId, UUID messageId, UUID actingAccountId, String emoji) {
         TaskApplicationParties parties = requireParties(applicationId);
         requireParty(parties, actingAccountId);
+        requireChannelNotClosed(applicationId);
         ChatMessage message = requireMessageInChannel(applicationId, messageId);
         if (message.isRecalled()) {
             throw new BusinessException(ErrorCode.MESSAGE_RECALLED);
@@ -272,6 +279,7 @@ public class ChatService {
     public ChatMessageResponse pinMessage(UUID applicationId, UUID messageId, UUID actingAccountId) {
         TaskApplicationParties parties = requireParties(applicationId);
         requireParty(parties, actingAccountId);
+        requireChannelNotClosed(applicationId);
         ChatMessage message = requireMessageInChannel(applicationId, messageId);
         if (message.isRecalled()) {
             throw new BusinessException(ErrorCode.MESSAGE_RECALLED);
@@ -297,6 +305,7 @@ public class ChatService {
     public ChatMessageResponse unpinMessage(UUID applicationId, UUID messageId, UUID actingAccountId) {
         TaskApplicationParties parties = requireParties(applicationId);
         requireParty(parties, actingAccountId);
+        requireChannelNotClosed(applicationId);
         ChatMessage message = requireMessageInChannel(applicationId, messageId);
         pinnedMessageRepository.deleteByChannelIdAndMessageId(message.getChannelId(), messageId);
         ChatMessageResponse response = toResponse(message, parties);
@@ -310,7 +319,7 @@ public class ChatService {
         TaskApplicationParties parties = requireParties(applicationId);
         requireParty(parties, requesterAccountId);
         return channelRepository.findByApplicationId(applicationId)
-                .map(channel -> listMessagesOfChannel(channel, parties))
+                .map(channel -> listMessagesOfChannel(channel, parties, requesterAccountId))
                 .orElse(List.of());
     }
 
@@ -343,8 +352,12 @@ public class ChatService {
      * (3 truy van bulk) thay vi tung dong 1 truy van (tranh N+1 khi 1 kenh co nhieu tin, them
      * 2026-09-26).
      */
-    private List<ChatMessageResponse> listMessagesOfChannel(ChatChannel channel, TaskApplicationParties parties) {
-        List<ChatMessage> messages = messageRepository.findByChannelIdOrderByCreatedAtAsc(channel.getId());
+    private List<ChatMessageResponse> listMessagesOfChannel(ChatChannel channel, TaskApplicationParties parties,
+            UUID viewerAccountId) {
+        // Bo cac SYSTEM message dinh huong rieng cho ben kia (visibleToAccountId khac viewer).
+        List<ChatMessage> messages = messageRepository.findByChannelIdOrderByCreatedAtAsc(channel.getId()).stream()
+                .filter(message -> message.isVisibleTo(viewerAccountId))
+                .toList();
         if (messages.isEmpty()) {
             return List.of();
         }
@@ -377,7 +390,8 @@ public class ChatService {
         for (ChatChannel channel : channels) {
             taskFacade.getApplicationParties(channel.getApplicationId()).ifPresent(parties -> {
                 ChatMessage lastMessage = messageRepository
-                        .findTopByChannelIdOrderByCreatedAtDesc(channel.getId()).orElse(null);
+                        .findLatestVisibleTo(channel.getId(), accountId, PageRequest.of(0, 1)).stream()
+                        .findFirst().orElse(null);
                 boolean needsResponse = computeNeedsResponse(channel, lastMessage, accountId);
                 if (matchesTab(tab, channel.getStatus(), needsResponse, channel.getBookingId() != null)) {
                     long unreadCount = countUnread(channel, accountId);
@@ -432,15 +446,35 @@ public class ChatService {
      */
     @Transactional
     public void postSystemMessageIfOpen(UUID applicationId, String systemMessageBody) {
+        postSystemMessageIfOpen(applicationId, systemMessageBody, ChatAudience.BOTH);
+    }
+
+    /**
+     * Nhu postSystemMessageIfOpen() nhung chi {@code audience} thay tin (BOTH = ca hai, giong ban
+     * khong tham so) - tin dinh huong 1 ben chi hien o khung chat/preview Inbox cua dung ben do va
+     * chi push realtime cho ben do (xem publish()).
+     */
+    @Transactional
+    public void postSystemMessageIfOpen(UUID applicationId, String systemMessageBody, ChatAudience audience) {
         channelRepository.findByApplicationId(applicationId).ifPresent(channel -> {
             if (channel.getStatus() != ChannelStatus.OPEN) {
                 return;
             }
-            ChatMessage message = messageRepository
-                    .save(ChatMessage.system(UUID.randomUUID(), channel.getId(), systemMessageBody, clock.instant()));
-            taskFacade.getApplicationParties(applicationId)
-                    .ifPresent(parties -> publish(parties, toResponse(message, parties)));
+            taskFacade.getApplicationParties(applicationId).ifPresent(parties -> {
+                ChatMessage message = messageRepository.save(ChatMessage.system(UUID.randomUUID(), channel.getId(),
+                        systemMessageBody, audienceAccountId(parties, audience), clock.instant()));
+                publish(parties, toResponse(message, parties), message.getVisibleToAccountId());
+            });
         });
+    }
+
+    /** accountId duoc phep thay 1 tin theo audience, null neu BOTH (ca hai ben thay). */
+    private UUID audienceAccountId(TaskApplicationParties parties, ChatAudience audience) {
+        return switch (audience) {
+            case POSTER -> parties.posterId();
+            case TASKER -> parties.taskerId();
+            case BOTH -> null;
+        };
     }
 
     /**
@@ -449,15 +483,18 @@ public class ChatService {
      * nay. No-op neu chua co kenh hoac kenh da CLOSED.
      */
     @Transactional
-    public void postTaskEditSystemMessageIfOpen(UUID applicationId, String systemMessageBody, UUID taskEditEventId) {
+    public void postTaskEditSystemMessageIfOpen(UUID applicationId, String systemMessageBody, UUID taskEditEventId,
+            ChatAudience audience) {
         channelRepository.findByApplicationId(applicationId).ifPresent(channel -> {
             if (channel.getStatus() != ChannelStatus.OPEN) {
                 return;
             }
-            ChatMessage message = messageRepository.save(ChatMessage.taskEditSystem(UUID.randomUUID(),
-                    channel.getId(), systemMessageBody, taskEditEventId, clock.instant()));
-            taskFacade.getApplicationParties(applicationId)
-                    .ifPresent(parties -> publish(parties, toResponse(message, parties)));
+            taskFacade.getApplicationParties(applicationId).ifPresent(parties -> {
+                ChatMessage message = messageRepository.save(ChatMessage.taskEditSystem(UUID.randomUUID(),
+                        channel.getId(), systemMessageBody, taskEditEventId, audienceAccountId(parties, audience),
+                        clock.instant()));
+                publish(parties, toResponse(message, parties), message.getVisibleToAccountId());
+            });
         });
     }
 
@@ -492,6 +529,29 @@ public class ChatService {
                 .map(channel -> messageRepository.existsByChannelIdAndMessageTypeAndProposalStatus(channel.getId(),
                         type, ProposalStatus.PROPOSED))
                 .orElse(false);
+    }
+
+    /**
+     * De xuat doi lich dang PROPOSED cua nhieu application cung luc (xem Javadoc
+     * ChatFacade.findPendingRescheduleProposals) - chi tinh kenh dang OPEN, 1 query kenh + 1 query
+     * tin nhan cho ca tap.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, PendingRescheduleProposal> findPendingRescheduleProposals(Set<UUID> applicationIds) {
+        if (applicationIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, UUID> applicationIdByChannelId = channelRepository.findByApplicationIdIn(applicationIds).stream()
+                .filter(channel -> channel.getStatus() == ChannelStatus.OPEN)
+                .collect(Collectors.toMap(ChatChannel::getId, ChatChannel::getApplicationId));
+        if (applicationIdByChannelId.isEmpty()) {
+            return Map.of();
+        }
+        return messageRepository.findByChannelIdInAndMessageTypeAndProposalStatus(applicationIdByChannelId.keySet(),
+                ChatMessageType.RESCHEDULE_PROPOSAL, ProposalStatus.PROPOSED).stream()
+                .collect(Collectors.toMap(message -> applicationIdByChannelId.get(message.getChannelId()),
+                        message -> new PendingRescheduleProposal(message.getSenderAccountId(), message.getProposedTime()),
+                        (first, second) -> first));
     }
 
     /**
@@ -611,9 +671,30 @@ public class ChatService {
         proposal.markProposalRejected();
         // Bao nguoi da gui de xuat biet vua bi ben kia Tu choi (UC17, xem ADR-005).
         eventPublisher.publishEvent(new PriceProposalRejectedEvent(applicationId, parties.taskId(),
-                proposal.getSenderAccountId(), actingAccountId, proposal.getId()));
-        return appendProposalOutcomeSystemMessage(parties, proposal,
+                proposal.getSenderAccountId(), actingAccountId, proposal.getId(),
+                actingAccountId.equals(parties.posterId())));
+        ChatMessageResponse outcome = appendProposalOutcomeSystemMessage(parties, proposal,
                 ChatSystemMessages.priceProposalRejected(displayNameOf(parties, actingAccountId)));
+        // Poster tu choi de xuat gia cua Tasker khi don PENDING va chua co booking: don chuyen sang "cho Tasker
+        // xac nhan" (2026-11-06) va Tasker nhan them 1 SYSTEM message kem nut "Van nhan viec" o FE.
+        if (bookingFacade.findByApplicationId(applicationId).isEmpty()
+                && taskFacade.markPriceProposalRejected(applicationId, proposal.getRefPriceHistoryId(), actingAccountId)) {
+            appendProposalOutcomeSystemMessage(parties, proposal, ChatSystemMessages.PRICE_REJECTED_NEEDS_RECONFIRM,
+                    ChatAudience.TASKER);
+        }
+        return outcome;
+    }
+
+    /**
+     * Loi trung gio khi doi lich luon noi ve lich cua Tasker; neu nguoi dang thao tac CHINH LA Tasker thi doi cach xung
+     * ho thanh "cua ban" (2026-11-08), Poster van thay "cua Tasker". Loi khac giu nguyen.
+     */
+    private BusinessException withOwnScheduleWording(BusinessException e, TaskApplicationParties parties, UUID actorId) {
+        if (e.errorCode() == ErrorCode.RESCHEDULE_TASKER_SCHEDULE_CONFLICT && actorId.equals(parties.taskerId())) {
+            return new BusinessException(e.errorCode(),
+                    "Thời gian mới trùng với một công việc khác của bạn. Hãy đề xuất một thời gian khác.");
+        }
+        return e;
     }
 
     /**
@@ -632,7 +713,11 @@ public class ChatService {
         if (hasPendingProposal(applicationId, ChatMessageType.RESCHEDULE_PROPOSAL)) {
             throw new BusinessException(ErrorCode.PROPOSAL_PENDING);
         }
-        bookingFacade.proposeReschedule(applicationId);
+        try {
+            bookingFacade.proposeReschedule(applicationId, proposedTime);
+        } catch (BusinessException e) {
+            throw withOwnScheduleWording(e, parties, proposerAccountId);
+        }
         ChatMessage message = messageRepository.save(ChatMessage.rescheduleProposal(UUID.randomUUID(),
                 channel.getId(), proposerAccountId, note, proposedTime, clock.instant()));
         ChatMessageResponse response = toResponse(message, parties);
@@ -658,7 +743,12 @@ public class ChatService {
             throw new BusinessException(ErrorCode.FORBIDDEN,
                     "Bạn không thể tự đồng ý đề xuất đổi lịch của chính mình.");
         }
-        BookingSummary booking = bookingFacade.acceptReschedule(applicationId, proposal.getProposedTime());
+        BookingSummary booking;
+        try {
+            booking = bookingFacade.acceptReschedule(applicationId, proposal.getProposedTime());
+        } catch (BusinessException e) {
+            throw withOwnScheduleWording(e, parties, accepterAccountId);
+        }
         proposal.markProposalAccepted();
         String accepterName = displayNameOf(parties, accepterAccountId);
         rescheduleRealtimePublisher.publishProposalChange(applicationId, toResponse(proposal, parties));
@@ -704,6 +794,55 @@ public class ChatService {
     }
 
     /**
+     * Quet cac de xuat doi lich dang PROPOSED va tu dong dong (EXPIRED) nhung cai da het y nghia (2026-11-16, quyet dinh
+     * nguoi dung): con toi da reschedule_proposal_expiry_lead_minutes phut nua toi gio hen hien tai, gio duoc de xuat da
+     * qua, hoac booking da qua CONFIRMED (Tasker da xuat phat - cung don luon cac de xuat cu treo tu truoc). Chay dinh ky
+     * boi RescheduleProposalExpiryJob, tra ve so de xuat vua dong.
+     */
+    @Transactional
+    public int sweepExpiredRescheduleProposals() {
+        Instant now = clock.instant();
+        Duration lead = Duration.ofMinutes(adminFacade.getRescheduleProposalExpiryLeadMinutes());
+        int expired = 0;
+        for (ChatMessage proposal : messageRepository.findByMessageTypeAndProposalStatus(
+                ChatMessageType.RESCHEDULE_PROPOSAL, ProposalStatus.PROPOSED)) {
+            ChatChannel channel = channelRepository.findById(proposal.getChannelId()).orElse(null);
+            if (channel == null) {
+                continue;
+            }
+            UUID applicationId = channel.getApplicationId();
+            Optional<BookingSummary> booking = bookingFacade.findByApplicationId(applicationId);
+            if (booking.isEmpty() || !isRescheduleProposalStale(proposal, booking.get(), now, lead)) {
+                continue;
+            }
+            proposal.markProposalExpired();
+            expired++;
+            TaskApplicationParties parties = requireParties(applicationId);
+            rescheduleRealtimePublisher.publishProposalChange(applicationId, toResponse(proposal, parties));
+            // Bao nguoi gui de xuat biet no vua het han (UC17, xem ADR-005); ben con lai chi duoc danh dau da doc thong bao cu.
+            UUID otherPartyId = proposal.getSenderAccountId().equals(parties.posterId()) ? parties.taskerId() : parties.posterId();
+            eventPublisher.publishEvent(new RescheduleProposalExpiredEvent(applicationId, parties.taskId(),
+                    proposal.getSenderAccountId(), otherPartyId, proposal.getId()));
+            // Kenh da dong (viec huy/het han) thi chi doi trang thai, khong gui them tin vao kenh chi con xem.
+            if (channel.getStatus() == ChannelStatus.OPEN) {
+                appendProposalOutcomeSystemMessage(parties, proposal, ChatSystemMessages.RESCHEDULE_PROPOSAL_EXPIRED);
+            }
+        }
+        return expired;
+    }
+
+    /** De xuat doi lich het y nghia khi booking da qua CONFIRMED, gio de xuat da qua, hoac da sat gio hen hien tai (qua moc gio hen tru lead). */
+    private boolean isRescheduleProposalStale(ChatMessage proposal, BookingSummary booking, Instant now, Duration lead) {
+        if (booking.status() != BookingStatus.CONFIRMED) {
+            return true;
+        }
+        if (proposal.getProposedTime() != null && !proposal.getProposedTime().isAfter(now)) {
+            return true;
+        }
+        return booking.scheduledAt() != null && now.isAfter(booking.scheduledAt().minus(lead));
+    }
+
+    /**
      * Cac trang thai application coi la DA KET THUC doi voi chat - khong con gui/lazy-create
      * duoc nua, BAT KE kenh vat ly da tung ton tai hay chua. Phat hien 2026-09-21: cac
      * closeChannelIfExists() o TaskApplicationService (withdraw/reject/reject-auto/decline-
@@ -741,10 +880,22 @@ public class ChatService {
         return channel;
     }
 
+    /** 409 CHANNEL_CLOSED neu kenh cua application da dong - hoi thoai da dong chi xem, khong thao tac them (react/ghim/thu hoi). */
+    private void requireChannelNotClosed(UUID applicationId) {
+        channelRepository.findByApplicationId(applicationId).ifPresent(channel -> {
+            if (channel.getStatus() == ChannelStatus.CLOSED) {
+                throw new BusinessException(ErrorCode.CHANNEL_CLOSED);
+            }
+        });
+    }
+
     /** Lay dung 1 message PRICE_PROPOSAL/RESCHEDULE_PROPOSAL dang PROPOSED thuoc dung kenh cua application - 404/409 neu khong khop. */
     private ChatMessage requirePendingProposal(UUID applicationId, UUID messageId, ChatMessageType expectedType) {
         ChatChannel channel = channelRepository.findByApplicationId(applicationId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (channel.getStatus() == ChannelStatus.CLOSED) {
+            throw new BusinessException(ErrorCode.CHANNEL_CLOSED);
+        }
         ChatMessage message = messageRepository.findById(messageId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (!message.getChannelId().equals(channel.getId()) || message.getMessageType() != expectedType) {
@@ -759,10 +910,16 @@ public class ChatService {
     /** Sinh 1 SYSTEM message ket qua xu ly de xuat (Dong y/Tu choi/Thu hoi), publish, tra ve chinh SYSTEM message do. */
     private ChatMessageResponse appendProposalOutcomeSystemMessage(TaskApplicationParties parties,
             ChatMessage proposal, String systemBody) {
-        ChatMessage system = messageRepository
-                .save(ChatMessage.system(UUID.randomUUID(), proposal.getChannelId(), systemBody, clock.instant()));
+        return appendProposalOutcomeSystemMessage(parties, proposal, systemBody, ChatAudience.BOTH);
+    }
+
+    /** Nhu tren nhung chi {@code audience} thay tin (vd "can Tasker xac nhan lai" chi Tasker thay). */
+    private ChatMessageResponse appendProposalOutcomeSystemMessage(TaskApplicationParties parties,
+            ChatMessage proposal, String systemBody, ChatAudience audience) {
+        ChatMessage system = messageRepository.save(ChatMessage.system(UUID.randomUUID(), proposal.getChannelId(),
+                systemBody, audienceAccountId(parties, audience), clock.instant()));
         ChatMessageResponse response = toResponse(system, parties);
-        publish(parties, response);
+        publish(parties, response, system.getVisibleToAccountId());
         return response;
     }
 
@@ -777,13 +934,15 @@ public class ChatService {
      * chua tung co tin nhan nao (khac attachBooking(), chi no-op neu chua co kenh), khong dong.
      */
     @Transactional
-    public void notifyApplicationConfirmed(UUID applicationId, String systemMessageBody, Instant now) {
+    public void notifyApplicationConfirmed(UUID applicationId, String systemMessageBody, Instant now,
+            ChatAudience audience) {
         ChatChannel channel = channelRepository.findByApplicationId(applicationId)
                 .orElseGet(() -> channelRepository.save(ChatChannel.open(UUID.randomUUID(), applicationId, now)));
-        ChatMessage message = messageRepository
-                .save(ChatMessage.system(UUID.randomUUID(), channel.getId(), systemMessageBody, now));
-        taskFacade.getApplicationParties(applicationId)
-                .ifPresent(parties -> publish(parties, toResponse(message, parties)));
+        taskFacade.getApplicationParties(applicationId).ifPresent(parties -> {
+            ChatMessage message = messageRepository.save(ChatMessage.system(UUID.randomUUID(), channel.getId(),
+                    systemMessageBody, audienceAccountId(parties, audience), now));
+            publish(parties, toResponse(message, parties), message.getVisibleToAccountId());
+        });
     }
 
     /**
@@ -882,15 +1041,24 @@ public class ChatService {
      * SimpMessagingTemplate) sang sau commit, van trong cung 1 request/response.
      */
     private void publish(TaskApplicationParties parties, ChatMessageResponse response) {
+        publish(parties, response, null);
+    }
+
+    /**
+     * Nhu publish() nhung {@code visibleToAccountId} khac null (tin dinh huong 1 ben) thi KHONG phat len
+     * topic chung "/topic/chat/{applicationId}" (ca hai ben deu subscribe - se lo tin cho ben kia), chi
+     * ping Inbox rieng cua dung tai khoan do; client nhan ping se tu tai lai tin nhan cua kenh dang mo.
+     */
+    private void publish(TaskApplicationParties parties, ChatMessageResponse response, UUID visibleToAccountId) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    doPublish(parties, response);
+                    doPublish(parties, response, visibleToAccountId);
                 }
             });
         } else {
-            doPublish(parties, response);
+            doPublish(parties, response, visibleToAccountId);
         }
     }
 
@@ -918,9 +1086,14 @@ public class ChatService {
     }
 
     /** Phan gui STOMP that su - xem Javadoc publish() ve ly do tach rieng va hoan lai sau commit. */
-    private void doPublish(TaskApplicationParties parties, ChatMessageResponse response) {
-        messagingTemplate.convertAndSend("/topic/chat/" + parties.applicationId(), response);
+    private void doPublish(TaskApplicationParties parties, ChatMessageResponse response, UUID visibleToAccountId) {
+        if (visibleToAccountId != null) {
+            messagingTemplate.convertAndSendToUser(visibleToAccountId.toString(), "/queue/inbox",
+                    new InboxPingEvent(parties.applicationId(), true));
+            return;
+        }
         InboxPingEvent ping = new InboxPingEvent(parties.applicationId());
+        messagingTemplate.convertAndSend("/topic/chat/" + parties.applicationId(), response);
         messagingTemplate.convertAndSendToUser(parties.posterId().toString(), "/queue/inbox", ping);
         messagingTemplate.convertAndSendToUser(parties.taskerId().toString(), "/queue/inbox", ping);
     }
@@ -1123,6 +1296,11 @@ public class ChatService {
      * accountId gui deu tinh la chua doc (dac ta muc 10, them 2026-10-04).
      */
     private long countUnread(ChatChannel channel, UUID accountId) {
+        // Kenh CLOSED chi de xem lai - khong tinh chua doc (yeu cau nguoi dung 2026-10-28), tranh badge
+        // ket vinh vien vi nguoi dung khong con ly do mo hoi thoai da dong.
+        if (channel.getStatus() == ChannelStatus.CLOSED) {
+            return 0;
+        }
         Instant after = readStateRepository.findByChannelIdAndAccountId(channel.getId(), accountId)
                 .map(ChatChannelReadState::getLastReadAt)
                 .orElse(Instant.EPOCH);
@@ -1198,12 +1376,13 @@ public class ChatService {
             case PRICE_PROPOSAL -> switch (message.getProposalStatus()) {
                 case PROPOSED -> "Đề xuất giá mới";
                 case ACCEPTED -> "Đã đồng ý mức giá";
-                case REJECTED, WITHDRAWN -> "Đề xuất giá đã kết thúc";
+                case REJECTED, WITHDRAWN, EXPIRED -> "Đề xuất giá đã kết thúc";
             };
             case RESCHEDULE_PROPOSAL -> switch (message.getProposalStatus()) {
                 case PROPOSED -> "Đề xuất đổi lịch mới";
                 case ACCEPTED -> "Đã đồng ý đổi lịch";
                 case REJECTED, WITHDRAWN -> "Đề xuất đổi lịch đã kết thúc";
+                case EXPIRED -> "Đề xuất đổi lịch đã hết hạn";
             };
             case EXTRA_COST_BATCH -> "Chi phí phát sinh";
         };
