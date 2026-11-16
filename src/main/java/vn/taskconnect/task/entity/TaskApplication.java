@@ -199,6 +199,18 @@ public class TaskApplication {
     }
 
     /**
+     * Poster tu thu hoi loi moi khi Tasker chua phan hoi (INVITED) - xoa han het han de tien
+     * trinh nen khong con quet toi dong nay nua. respondedAt ghi thoi diem thu hoi: cot nay la
+     * "thoi diem loi moi ket thuc" chu khong rieng "thoi diem Tasker tra loi" (expireInvite()
+     * cung ghi vao day du khong ai phan hoi).
+     */
+    public void revokeInvite(Instant now) {
+        this.status = TaskApplicationStatus.INVITE_REVOKED;
+        this.respondedAt = now;
+        this.expiresAt = null;
+    }
+
+    /**
      * Xoa han het han loi moi ve NULL ngay khi Tasker co bat ky phan hoi nao trong channel (gui
      * TEXT, tao/chap nhan PRICE_PROPOSAL) - lam loi moi khong con bi tien trinh nen tu dong het
      * han nua, chi ket thuc qua hanh dong ro rang (dac ta muc 8). Khong doi status.
@@ -232,25 +244,10 @@ public class TaskApplication {
         return application;
     }
 
-    /**
-     * Tao 1 dong "vo chua" o trang thai ACCEPTED (khong di qua INVITED/PENDING - Tasker da
-     * chap nhan loi moi thuc su o module Matching truoc khi goi toi day) chi de co mot
-     * applicationId hop le cho ChatFacade mo kenh (dac ta: xem TaskFacade.createAcceptedApplicationForExternalInvite).
-     * externalInviteRef luon khac null, dung de loc khoi cac danh sach huong toi nguoi dung.
-     */
-    public static TaskApplication createForExternalInvite(UUID id, UUID taskId, UUID taskerId,
-            UUID externalInviteRef, Instant now) {
-        TaskApplication application = new TaskApplication();
-        application.id = id;
-        application.taskId = taskId;
-        application.taskerId = taskerId;
-        application.status = TaskApplicationStatus.ACCEPTED;
-        application.initiatedBy = TaskApplicationInitiator.POSTER;
-        application.externalInviteRef = externalInviteRef;
-        application.createdAt = now;
-        application.respondedAt = now;
-        return application;
-    }
+    // Da xoa createForExternalInvite() (2026-11-16): factory nay chi sinh ra "dong vo chua"
+    // ACCEPTED cho luong moi trung lap o module Matching (nay da xoa, xem MatchingController).
+    // Cot externalInviteRef VAN GIU de doc du lieu cu da sinh ra truoc dot nay - khong con
+    // dong moi nao duoc tao voi externalInviteRef != null.
 
     /** Tasker bam "Nhan tin hoi them" - tu dong tao don INQUIRING, khong het han (UC16 muc 2). */
     public static TaskApplication inquire(UUID id, UUID taskId, UUID taskerId, String message, Instant now) {

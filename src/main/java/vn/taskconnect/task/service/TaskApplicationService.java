@@ -38,11 +38,17 @@ import vn.taskconnect.task.api.TaskApplicationEventType;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
 import vn.taskconnect.task.api.TaskStatus;
+import vn.taskconnect.task.api.event.EscrowPaymentExpiredEvent;
 import vn.taskconnect.task.api.event.TaskApplicationCreatedEvent;
 import vn.taskconnect.task.api.event.TaskApplicationRejectedAutoEvent;
 import vn.taskconnect.task.api.event.TaskApplicationRejectedEvent;
 import vn.taskconnect.task.api.event.TaskApplicationWithdrawnEvent;
 import vn.taskconnect.task.api.event.TaskAssignedEvent;
+import vn.taskconnect.task.api.event.TaskInviteAcceptedEvent;
+import vn.taskconnect.task.api.event.TaskInviteCreatedEvent;
+import vn.taskconnect.task.api.event.TaskInviteDeclinedEvent;
+import vn.taskconnect.task.api.event.TaskInviteExpiredEvent;
+import vn.taskconnect.task.api.event.TaskInviteRevokedEvent;
 import vn.taskconnect.task.api.event.TaskTimeReconfirmedEvent;
 import vn.taskconnect.task.dto.request.ApplyToTaskRequest;
 import vn.taskconnect.task.dto.request.InquireRequest;
@@ -461,6 +467,11 @@ public class TaskApplicationService {
         String posterName = resolveDisplayName(posterId);
         chatFacade.openChannelForInvite(application.getId(), posterId, ChatSystemMessages.posterInvited(posterName),
                 request.proposedPrice(), request.message(), now);
+        // Bao Tasker biet minh vua duoc moi (UC17, xem ADR-005). Truoc 2026-11-16 luong nay chi
+        // gui 1 email (TaskerInviteCreatedListener cua module Matching, da xoa) - khong co dong
+        // notification_items nao nen loi moi khong he xuat hien o chuong thong bao.
+        eventPublisher.publishEvent(
+                new TaskInviteCreatedEvent(application.getId(), taskId, posterId, taskerId));
         return toApplicationResponse(application);
     }
 
@@ -469,20 +480,45 @@ public class TaskApplicationService {
      * ho truong hop vua het han ma tien trinh nen (InviteExpirySweeperJob) chua kip quet toi
      * (dac ta muc 8): neu da qua expires_at, tu chuyen INVITE_EXPIRED ngay va bao loi thay vi
      * cho nhan thanh cong mot loi moi thuc ra da het han.
+     *
+     * <p>Addendum 2026-11-16 (hop nhat luong moi ve module Task) - them 4 gate ve tu cach nhan
+     * viec, DUNG 4 gate voi apply(): tai khoan ngan hang VERIFIED, khong no phi nen tang qua
+     * han, khong no hoan tien khieu nai qua han, khong dang bi che tai. Truoc dot nay chi
+     * TaskerInviteService.accept() (module Matching, da xoa) co cac gate nay - neu khong mang
+     * sang day thi hop nhat se MO LAI dung cac lo hong do: Tasker dang no/bi che tai nhan loi
+     * moi, viec hoan tat, he thong khong tu dong chi tra duoc vi khong co tai khoan nhan tien.
      */
     @Transactional
     public TaskApplicationResponse acceptInvite(UUID taskerId, UUID taskId, UUID applicationId) {
+        if (!paymentFacade.hasVerifiedBankAccount(taskerId)) {
+            throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED_FOR_INVITE);
+        }
+        if (paymentFacade.hasOverdueFeeObligation(taskerId)) {
+            throw new BusinessException(ErrorCode.PLATFORM_FEE_OVERDUE);
+        }
+        if (paymentFacade.hasOverdueRefundObligation(taskerId)) {
+            throw new BusinessException(ErrorCode.REFUND_OBLIGATION_OVERDUE);
+        }
+        if (userFacade.isSanctioned(taskerId)) {
+            throw new BusinessException(ErrorCode.TASKER_SANCTIONED_FOR_INVITE);
+        }
+        Task task = taskRepository.findById(taskId).orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
         TaskApplication application = applicationRepository
                 .findByIdAndTaskIdAndTaskerId(applicationId, taskId, taskerId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_NOT_FOUND));
         requireInviteStillValid(application);
         application.acceptInvite(clock.instant());
+        // Bao Poster biet loi moi cua ho da duoc nhan - buoc tiep theo la Poster bam "Chon nguoi
+        // nay" + chon phuong thuc thanh toan (UC11), viec CHUA duoc giao o day.
+        eventPublisher.publishEvent(
+                new TaskInviteAcceptedEvent(applicationId, taskId, task.getPosterId(), taskerId));
         return toApplicationResponse(application);
     }
 
     /** Tasker tu choi mot loi moi truc tiep dang INVITED - chan moi lai vinh vien (TASKER_DECLINED_PERMANENTLY), dong kenh chat. */
     @Transactional
     public TaskApplicationResponse declineInvite(UUID taskerId, UUID taskId, UUID applicationId) {
+        Task task = taskRepository.findById(taskId).orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
         TaskApplication application = applicationRepository
                 .findByIdAndTaskIdAndTaskerId(applicationId, taskId, taskerId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_NOT_FOUND));
@@ -490,6 +526,36 @@ public class TaskApplicationService {
         application.declineInvite(clock.instant());
         chatFacade.closeChannelIfExists(applicationId,
                 ChatSystemMessages.taskerDeclinedInvite(resolveDisplayName(taskerId)));
+        // Bao Poster biet loi moi bi tu choi (UC17) - truoc 2026-11-16 luong nay im lang hoan toan.
+        eventPublisher.publishEvent(
+                new TaskInviteDeclinedEvent(applicationId, taskId, task.getPosterId(), taskerId));
+        return toApplicationResponse(application);
+    }
+
+    /**
+     * Poster tu thu hoi mot loi moi Tasker chua phan hoi (tinh nang moi 2026-11-16, quyet dinh
+     * nguoi dung khi hop nhat luong moi) - chi tu INVITED (APPLICATION_NOT_PENDING neu khac),
+     * chuyen INVITE_REVOKED + dong kenh chat. KHONG chan moi lai sau nay (khac declineInvite):
+     * chinh Poster la nguoi rut lai y dinh, khong co ly do gi de chan ho moi lai nguoi do.
+     *
+     * <p>KHONG kiem tra expires_at nhu requireInviteStillValid(): mot loi moi vua qua han ma
+     * tien trinh nen chua kip quet van nen thu hoi duoc (ket cuc nguoi dung mong doi - loi moi
+     * ket thuc - la giong nhau), chan lai chi lam Poster bi ket o mot dong khong bam duoc gi.
+     */
+    @Transactional
+    public TaskApplicationResponse revokeInvite(UUID posterId, UUID taskId, UUID applicationId) {
+        requireOwnedTask(posterId, taskId);
+        TaskApplication application = applicationRepository.findByIdAndTaskId(applicationId, taskId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_NOT_FOUND));
+        if (application.getStatus() != TaskApplicationStatus.INVITED) {
+            throw new BusinessException(ErrorCode.APPLICATION_NOT_PENDING);
+        }
+        application.revokeInvite(clock.instant());
+        chatFacade.closeChannelIfExists(applicationId,
+                ChatSystemMessages.posterRevokedInvite(resolveDisplayName(posterId)));
+        // Bao Tasker biet loi moi da nhan truoc do khong con hieu luc (UC17).
+        eventPublisher.publishEvent(
+                new TaskInviteRevokedEvent(applicationId, taskId, posterId, application.getTaskerId()));
         return toApplicationResponse(application);
     }
 
@@ -523,6 +589,13 @@ public class TaskApplicationService {
                 .findByStatusAndExpiresAtBefore(TaskApplicationStatus.INVITED, now)) {
             application.expireInvite(now);
             chatFacade.closeChannelIfExists(application.getId(), ChatSystemMessages.INVITE_EXPIRED);
+            // Bao Poster biet loi moi da het han (UC17, them 2026-11-16) - cung ly do voi
+            // EscrowPaymentExpiredEvent: khong ai bam gi ca nen neu khong bao thi Poster cu
+            // tuong con nguoi dang can nhac. Doc Task tung dong: vong lap nay thuc te rat ngan
+            // (chi cac loi moi VUA qua han trong 5 phut gan nhat), khong can gom truy van.
+            taskRepository.findById(application.getTaskId()).ifPresent(task -> eventPublisher.publishEvent(
+                    new TaskInviteExpiredEvent(application.getId(), task.getId(), task.getPosterId(),
+                            application.getTaskerId())));
         }
     }
 
@@ -839,9 +912,11 @@ public class TaskApplicationService {
      * toi day). Chuyen Booking sang CONFIRMED qua BookingFacade.confirmEscrowHeld() roi thuc hien
      * DUNG phan orchestration truoc day nam trong confirm() (xem addendum Javadoc confirm()):
      * task.assignTo(), cascade REJECTED_AUTO cac don con lai, 2 thong bao chat. Dung CHUNG logic
-     * cho ca luong ung tuyen thuong (TaskApplicationService.confirm()) VA luong moi truc tiep
-     * (TaskerInviteService.accept(), khong co ung vien nao khac canh tranh nen vong lap cascade
-     * duoi day don gian la khong tim thay gi de tu choi - vo hai).
+     * cho ca luong ung tuyen thuong VA luong moi truc tiep - tu 2026-11-16 hai luong gap nhau
+     * ngay o confirm(): Tasker nhan loi moi chi dua don ve PENDING, Poster van phai bam "Chon
+     * nguoi nay" + chon phuong thuc thanh toan (UC11) nhu moi ung vien khac, nen o day khong con
+     * phai phan biet nguon goc don nua (truoc do luong moi di duong rieng qua
+     * TaskerInviteService.accept() cua module Matching, da xoa).
      */
     @Transactional
     public void finalizeAfterEscrowHeld(UUID bookingId) {
@@ -884,10 +959,17 @@ public class TaskApplicationService {
      * nguon dedupe voi finalizeAfterEscrowHeld(). Chi can huy Booking qua
      * BookingFacade.cancelEscrowFailed() - Task van OPEN, TaskApplication van PENDING (chua ai
      * dong cham den trong confirm()), khong can don dep gi them.
+     *
+     * <p>Addendum 2026-11-14 (bao cao nguoi dung): phat them EscrowPaymentExpiredEvent de bao
+     * POSTER. Truoc day luong nay hoan toan im lang - Poster dong tab thanh toan la khong con duong
+     * nao biet lich hen da bi huy, tuong minh van dang co Tasker. CHI bao Poster, khong bao Tasker
+     * (xem Javadoc EscrowPaymentExpiredEvent ve ly do).
      */
     @Transactional
     public void cancelAfterEscrowFailed(UUID bookingId) {
-        bookingFacade.cancelEscrowFailed(bookingId);
+        BookingSummary cancelled = bookingFacade.cancelEscrowFailed(bookingId);
+        eventPublisher.publishEvent(new EscrowPaymentExpiredEvent(cancelled.applicationId(), cancelled.taskId(),
+                cancelled.posterId()));
     }
 
     /**
@@ -1208,7 +1290,8 @@ public class TaskApplicationService {
                 application.getStatus(), application.getInitiatedBy(), application.getExpiresAt(),
                 application.getCreatedAt(), application.getRespondedAt(), price.agreedAmount(), price.pendingAmount(),
                 price.pendingProposalProposedBy(), isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
-                booking.map(BookingSummary::escrowExpiresAt).orElse(null), toEventResponses(application),
+                booking.map(BookingSummary::escrowExpiresAt).orElse(null),
+                booking.map(BookingSummary::escrowStatus).orElse(null), toEventResponses(application),
                 booking.map(BookingSummary::id).orElse(null), booking.map(BookingSummary::completedAt).orElse(null),
                 booking.map(BookingSummary::paymentMethod).orElse(null),
                 booking.map(BookingSummary::reworkDueAt).orElse(null),

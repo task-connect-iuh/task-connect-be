@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.UUID;
 import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
+import vn.taskconnect.payment.api.EscrowHoldStatus;
 
 /**
  * Thong tin toi thieu 1 booking-lite, tra cho module khac qua BookingFacade (vd Chat can biet
@@ -21,6 +22,13 @@ import vn.taskconnect.booking.api.PaymentMethod;
  * doc truc tiep cot nay thay vi tinh lai tu tham so hien tai (xem
  * design_handoff_system_parameters/README.md muc 2.3). Null neu COMPLETED truoc khi co cot nay
  * va chua backfill.
+ *
+ * <p>escrowStatus them 2026-11-14 (bao cao nguoi dung) - trang thai THAT cua escrow hold, can de
+ * phan biet 2 loai booking CANCELLED ma status mot minh khong noi duoc: (a) escrow het han, Poster
+ * KHONG he bi tru tien (hold FAILED) va (b) Poster huy lich hen mot booking da tra tien, tien dang
+ * duoc hoan ve (hold REFUNDED). FE truoc day coi moi CANCELLED la loai (a) va hien "Ban chua bi
+ * tru tien" cho ca loai (b) - noi sai ve tien that. Chi tra cuu khi booking PENDING_ESCROW hoac
+ * CANCELLED (2 trang thai FE can phan biet), con lai de null de khong them truy van vo ich.
  */
 public record BookingSummary(
         UUID id,
@@ -36,6 +44,7 @@ public record BookingSummary(
         Long taskerNetAmount,
         String checkoutUrl,
         Instant escrowExpiresAt,
+        EscrowHoldStatus escrowStatus,
         Instant completedAt,
         Instant complaintDeadlineAt,
         // Them 2026-11-09 (lam lai khong hoan tien) - xem Javadoc Booking.startRework()/submitRework().

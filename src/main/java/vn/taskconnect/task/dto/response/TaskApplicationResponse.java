@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
+import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
 
@@ -44,7 +45,13 @@ import vn.taskconnect.task.api.TaskApplicationStatus;
  * tung duoc expose qua DTO nay), null khi hasBooking=false. FE dung de tinh dung ty le chia hoan
  * tien 92/8 (FULL_ESCROW) hay Tasker tra lai toan bo (FEE_ONLY_ESCROW) o man khieu nai - truoc
  * khi co field nay FE luon doc undefined/null va mac dinh coi nhu FULL_ESCROW, sai voi booking
- * FEE_ONLY_ESCROW (nguoi dung bao loi 2026-11-09).
+ * FEE_ONLY_ESCROW (nguoi dung bao loi 2026-11-09). escrowStatus them (bao cao nguoi dung
+ * 2026-11-14) - trang thai THAT cua escrow hold, lay thang tu BookingSummary.escrowStatus. CAN
+ * THIET vi bookingStatus = CANCELLED mot minh KHONG phan biet duoc "escrow het han, Poster chua bi
+ * tru dong nao" (escrowStatus = FAILED) voi "Poster huy lich hen mot booking da tra tien, tien dang
+ * hoan ve" (escrowStatus = REFUNDED) - FE truoc day hien "Ban chua bi tru tien" cho ca 2, noi sai
+ * ve tien that. Chi khac null khi bookingStatus la PENDING_ESCROW hoac CANCELLED (xem Javadoc
+ * BookingSummary.escrowStatus), va luon null voi FEE_ONLY_ESCROW (luong tien mat khong co hold).
  */
 public record TaskApplicationResponse(
         UUID id,
@@ -64,6 +71,7 @@ public record TaskApplicationResponse(
         boolean hasBooking,
         BookingStatus bookingStatus,
         Instant escrowExpiresAt,
+        EscrowHoldStatus escrowStatus,
         List<TaskApplicationEventResponse> events,
         UUID bookingId,
         Instant bookingCompletedAt,

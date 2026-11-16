@@ -229,14 +229,12 @@ public enum ErrorCode {
     // --- MATCH ---
     NO_TASKER_FOUND("MATCH-404-NO_TASKER_FOUND", HttpStatus.NOT_FOUND,
             "Chưa tìm được Tasker phù hợp."),
-    ALREADY_INVITED("MATCH-409-ALREADY_INVITED", HttpStatus.CONFLICT,
-            "Tasker này đã được mời cho công việc này rồi."),
-    INVITE_NOT_FOUND("MATCH-404-INVITE_NOT_FOUND", HttpStatus.NOT_FOUND,
-            "Không tìm thấy lời mời này."),
-    INVITE_NOT_PENDING("MATCH-409-INVITE_NOT_PENDING", HttpStatus.CONFLICT,
-            "Lời mời này đã được xử lý."),
-    CANNOT_INVITE_SELF("MATCH-403-CANNOT_INVITE_SELF", HttpStatus.FORBIDDEN,
-            "Không thể mời chính bạn làm công việc do bạn đăng."),
+    // Da xoa 4 ma loi cua luong moi trung lap (2026-11-16, xem MatchingController): ALREADY_INVITED,
+    // INVITE_NOT_FOUND, INVITE_NOT_PENDING, CANNOT_INVITE_SELF. Luong moi duy nhat con lai nam o
+    // module Task va da co ma rieng cho tung truong hop: ALREADY_APPLIED (da co don/loi moi dang
+    // treo), APPLICATION_NOT_FOUND, APPLICATION_NOT_PENDING, CANNOT_APPLY_OWN_TASK.
+    // Hai ma duoi day VAN DUNG - TaskApplicationService.acceptInvite() kiem tra dieu kien cua
+    // Tasker luc chap nhan loi moi (mang tu TaskerInviteService.accept() cu sang).
     BANK_ACCOUNT_NOT_VERIFIED_FOR_INVITE("MATCH-409-BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
             "Bạn cần liên kết tài khoản ngân hàng đã xác minh trước khi nhận lời mời làm việc."),
     TASKER_SANCTIONED_FOR_INVITE("MATCH-403-TASKER_SANCTIONED", HttpStatus.FORBIDDEN,
@@ -265,6 +263,10 @@ public enum ErrorCode {
             "Bước di chuyển không đúng thứ tự, vui lòng tải lại trang."),
     ESCROW_PAYMENT_IN_PROGRESS("BKG-409-ESCROW_PAYMENT_IN_PROGRESS", HttpStatus.CONFLICT,
             "Công việc này đang chờ một ứng viên khác thanh toán, vui lòng thử lại sau."),
+    // Tach rieng khoi ESCROW_PAYMENT_IN_PROGRESS tu V113: don ung tuyen nay DA co 1 booking con
+    // song (chinh ung vien nay da duoc chon), khac han "mot ung vien KHAC dang thanh toan".
+    BOOKING_ALREADY_ACTIVE("BKG-409-BOOKING_ALREADY_ACTIVE", HttpStatus.CONFLICT,
+            "Bạn đã chọn ứng viên này rồi, không cần chọn lại."),
     BANK_ACCOUNT_NOT_VERIFIED_FOR_BOOKING("BKG-409-BANK_ACCOUNT_NOT_VERIFIED", HttpStatus.CONFLICT,
             "Tasker này chưa liên kết tài khoản ngân hàng đã xác minh, không thể tạo booking."),
     EXTRA_COST_NOT_FULLY_PAID("BKG-409-EXTRA_COST_NOT_FULLY_PAID", HttpStatus.CONFLICT,

@@ -12,6 +12,7 @@ import vn.taskconnect.notification.api.NotificationFacade;
 import vn.taskconnect.notification.api.NotificationType;
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingCancelledByPosterNotice;
+import vn.taskconnect.notification.api.dto.EscrowPaymentExpiredNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
 import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
@@ -33,8 +34,8 @@ import vn.taskconnect.notification.api.dto.TaskAssignedNotice;
 import vn.taskconnect.notification.api.dto.TaskCancelledNotice;
 import vn.taskconnect.notification.api.dto.TaskClosedNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
+import vn.taskconnect.notification.api.dto.TaskInviteNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteNotice;
 import vn.taskconnect.notification.entity.NotificationItem;
 import vn.taskconnect.notification.infrastructure.EmailDeliveryException;
 import vn.taskconnect.notification.infrastructure.EmailOtpTemplate;
@@ -137,15 +138,61 @@ class NotificationFacadeImpl implements NotificationFacade {
         }
     }
 
+    /**
+     * Loai thong bao DUY NHAT trong app gui kem email - giu lai hanh vi cua notifyTaskerInvited()
+     * cu (module Matching, da xoa) vi loi moi truc tiep la viec Tasker khong he mong doi, co the
+     * nhieu ngay khong mo app, va chi co 24h de phan hoi truoc khi tu het han. Dong
+     * notification_items ghi TRUOC (loi o day nem ra ngoai nhu moi method record() khac), email
+     * gui sau va loi chi log - mat email khong duoc lam mat thong bao trong app.
+     */
     @Override
-    public void notifyTaskerInvited(TaskerInviteNotice notice) {
+    public void notifyTaskInviteReceived(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_RECEIVED,
+                notice.counterpartName() + " mời bạn nhận việc \"" + notice.taskTitle() + "\"",
+                "Xem chi tiết và phản hồi trước khi lời mời hết hạn.", notice.taskId(), notice.applicationId(),
+                false);
+        if (notice.recipientEmail() == null) {
+            // Khong doc duoc tai khoan (khong nen xay ra) - dong thong bao trong app o tren da
+            // ghi xong, chi bo qua phan email thay vi nem NPE vao executor @Async.
+            return;
+        }
         try {
             emailSender.send(notice.recipientEmail(), template.taskerInvitedSubject(),
                     template.taskerInvitedBody(notice.taskTitle()));
         } catch (EmailDeliveryException | MailException ex) {
-            log.error("Gui thong bao moi lam viec that bai cho account {}: {}",
-                    notice.accountId(), ex.getMessage(), ex);
+            log.error("Gui email thong bao moi lam viec that bai cho account {}: {}",
+                    notice.recipientId(), ex.getMessage(), ex);
         }
+    }
+
+    @Override
+    public void notifyTaskInviteAccepted(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_ACCEPTED,
+                notice.counterpartName() + " đã nhận lời mời cho \"" + notice.taskTitle() + "\"",
+                "Chọn người này để giữ tiền và chốt lịch hẹn.", notice.taskId(), notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyTaskInviteDeclined(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_DECLINED,
+                notice.counterpartName() + " đã từ chối lời mời cho \"" + notice.taskTitle() + "\"",
+                "Bạn có thể mời một Tasker khác cho công việc này.", notice.taskId(), notice.applicationId(),
+                false);
+    }
+
+    @Override
+    public void notifyTaskInviteExpired(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_EXPIRED,
+                "Lời mời gửi " + notice.counterpartName() + " đã hết hạn",
+                "Tasker này không phản hồi. Bạn có thể mời lại hoặc mời người khác.", notice.taskId(),
+                notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyTaskInviteRevoked(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_REVOKED,
+                notice.counterpartName() + " đã thu hồi lời mời cho \"" + notice.taskTitle() + "\"",
+                "Lời mời này không còn hiệu lực.", notice.taskId(), notice.applicationId(), false);
     }
 
     @Override
@@ -189,6 +236,20 @@ class NotificationFacadeImpl implements NotificationFacade {
         record(notice.taskerId(), NotificationType.BOOKING_CANCELLED_BY_POSTER,
                 "\"" + notice.taskTitle() + "\" đã bị huỷ lịch hẹn",
                 "Người đăng đã huỷ lịch hẹn trước giờ hẹn.", notice.taskId(), notice.applicationId(), false);
+    }
+
+    /**
+     * Thong bao cho Poster biet lan chon ung vien vua roi khong thanh vi khong chuyen khoan kip han
+     * giu tien. isMoney = false co y: Poster KHONG bi tru dong nao (hold ket thuc o FAILED, chua
+     * bao gio co tien vao), to vang la noi sai ve tien. applicationId gui kem de FE mo dung the ung
+     * vien - sau V113 Poster co the bam "Chon nguoi nay" lai chinh ung vien do.
+     */
+    @Override
+    public void notifyEscrowPaymentExpired(EscrowPaymentExpiredNotice notice) {
+        record(notice.posterId(), NotificationType.ESCROW_PAYMENT_EXPIRED,
+                "Hết hạn thanh toán cho \"" + notice.taskTitle() + "\"",
+                "Lịch hẹn đã bị huỷ vì chưa nhận được tiền giữ tạm. Bạn không bị trừ tiền và có thể chọn lại.",
+                notice.taskId(), notice.applicationId(), false);
     }
 
     @Override

@@ -33,16 +33,11 @@ public interface TaskFacade {
      */
     void assignTask(UUID taskId, UUID posterId);
 
-    /**
-     * Tao 1 dong task_applications "vo chua" (status ACCEPTED, externalInviteRef = inviteId) chi
-     * de co applicationId hop le cho ChatFacade mo kenh chat - dung boi Matching ngay sau
-     * assignTask() khi Tasker chap nhan mot loi moi AI goi y (TaskerInviteService.accept()),
-     * dac ta theo yeu cau nguoi dung "mo chat khi nhan loi moi" (xem
-     * PROGRESS-AI-MATCHING-MODULE.md). Dong nay bi loai khoi listApplicantsForOwner/
-     * listMyApplications (externalInviteRef != null) - KHONG phai mot don ung tuyen thuc su,
-     * khong di qua cac gate cua invite()/apply(). Tra ve id cua dong vua tao.
-     */
-    UUID createAcceptedApplicationForExternalInvite(UUID taskId, UUID taskerId, UUID inviteId);
+    // Da xoa createAcceptedApplicationForExternalInvite() (2026-11-16): caller duy nhat la
+    // TaskerInviteService.accept() cua luong moi trung lap, nay khong con - loi moi gio la mot
+    // task_applications that (status INVITED) nen khong can dong "vo chua" nao de ChatFacade bam
+    // vao. Cot external_invite_ref VAN GIU (du lieu cu da sinh ra truoc dot nay) va cac truy van
+    // loc externalInviteRefIsNull cung giu nguyen - xem Javadoc TaskApplication.externalInviteRef.
 
     /**
      * Thong tin 2 ben (Poster/Tasker) cua 1 don ung tuyen, dung boi Chat de kiem tra quyen xem

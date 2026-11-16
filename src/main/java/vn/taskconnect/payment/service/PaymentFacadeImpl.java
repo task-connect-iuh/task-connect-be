@@ -181,8 +181,11 @@ class PaymentFacadeImpl implements PaymentFacade {
         String returnUrl = frontendProperties.frontendBaseUrl() + "/payment/return?bookingId=" + bookingId;
         PayOsClient.PaymentLink link;
         try {
+            // expiredAt = DUNG han cua hold nay (khong tre hon) - PayOS tu dong dong link cung
+            // luc PaymentEscrowExpiryJob ket luan het han, nen khong con cua so "Poster chuyen
+            // khoan sau khi he thong da huy" (xem Javadoc PayOsClient.createPaymentLink() 6 tham so).
             link = payOsClient.createPaymentLink(orderCode, hold.getHeldAmount(), "TC" + orderCode, cancelUrl,
-                    returnUrl);
+                    returnUrl, toPayOsExpiredAt(hold.getExpiresAt()));
         } catch (PayOsApiException e) {
             throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
         }
@@ -192,6 +195,16 @@ class PaymentFacadeImpl implements PaymentFacade {
             reloaded.attachCheckoutUrl(String.valueOf(orderCode), link.checkoutUrl(), clock.instant());
             return toSummary(reloaded);
         });
+    }
+
+    /**
+     * Doi han cua minh sang {@code expiredAt} PayOS cho (unix epoch GIAY). Tra null khi ban ghi
+     * khong co han - chi xay ra voi du lieu tao TRUOC V72 (hold) / V82 (topup), luc do cot
+     * expires_at con NULL; gui null thi link khong tu dong dong, dung hanh vi cu, khong NPE giua
+     * luong tien.
+     */
+    private Long toPayOsExpiredAt(Instant expiresAt) {
+        return expiresAt == null ? null : expiresAt.getEpochSecond();
     }
 
     /** Doc ban ghi tam giu theo bookingId, rong neu booking do chua tung duoc giu tien. */
@@ -292,8 +305,12 @@ class PaymentFacadeImpl implements PaymentFacade {
         String returnUrl = frontendProperties.frontendBaseUrl() + "/payment/topup-return?bookingId=" + bookingId;
         PayOsClient.PaymentLink link;
         try {
+            // expiredAt = dung han cua phien topup nay - cung ly do voi requestCheckoutLink() o
+            // tren. Tien ve muon o luong topup KHONG mat (handleTopupPayment() co nhanh FAILED
+            // cong thang vao held_amount), nhung dong link dung han van tot hon: Poster khong
+            // chuyen vao 1 phien da bi sieu roi phai doi soat lai bang mat.
             link = payOsClient.createPaymentLink(orderCode, topup.getDeltaAmount(), "TCX" + orderCode, cancelUrl,
-                    returnUrl);
+                    returnUrl, toPayOsExpiredAt(topup.getExpiresAt()));
         } catch (PayOsApiException e) {
             throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
         }

@@ -31,5 +31,14 @@ public enum TaskApplicationStatus {
     /** Poster huy ca cong viec khi con OPEN/PENDING_REVIEW (UC07) - cong viec khong con ton tai. */
     CANCELLED,
     /** Poster doi scheduledAt luc don dang PENDING (UC07 Tier 3) - Tasker phai xac nhan lai hoac rut. */
-    TIME_CHANGED_NEEDS_RECONFIRM
+    TIME_CHANGED_NEEDS_RECONFIRM,
+    /**
+     * Poster TU THU HOI loi moi khi Tasker chua phan hoi (chi tu INVITED, quyet dinh nguoi dung
+     * 2026-11-16 khi hop nhat luong moi ve module Task). KHONG tai su dung INVITE_EXPIRED du
+     * ket cuc giong nhau ("khong ai nhan viec, duoc moi lai") - Poster can phan biet duoc lanh
+     * dao nao da ket thuc loi moi de doc dung lich su o trang ung vien, va Tasker nhan 2 loai
+     * thong bao khac nhau. Giong INVITE_EXPIRED, trang thai nay KHONG chan moi lai (khong nam
+     * trong BLOCKING_APPLICATION_STATUSES, khac DECLINED).
+     */
+    INVITE_REVOKED
 }

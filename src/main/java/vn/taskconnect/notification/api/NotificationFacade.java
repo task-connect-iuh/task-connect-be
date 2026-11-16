@@ -5,6 +5,7 @@ import vn.taskconnect.notification.api.dto.BookingCancelledByPosterNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
 import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
+import vn.taskconnect.notification.api.dto.EscrowPaymentExpiredNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostApprovedNotice;
 import vn.taskconnect.notification.api.dto.PaymentReleasedNotice;
 import vn.taskconnect.notification.api.dto.PriceProposalAcceptedNotice;
@@ -23,8 +24,8 @@ import vn.taskconnect.notification.api.dto.TaskAssignedNotice;
 import vn.taskconnect.notification.api.dto.TaskCancelledNotice;
 import vn.taskconnect.notification.api.dto.TaskClosedNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
+import vn.taskconnect.notification.api.dto.TaskInviteNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteNotice;
 
 /**
  * Be mat cong khai duy nhat cua module Notification. Module khac chi duoc goi qua day,
@@ -70,11 +71,26 @@ public interface NotificationFacade {
     void sendEmailChangedNotices(EmailChangedNotice notice);
 
     /**
-     * Bao Tasker biet ho vua duoc mot Task Poster moi lam truc tiep mot cong viec (module
-     * Matching, luong "Poster moi Tasker" - xem TaskerInviteCreatedEvent). Cung dieu kien
-     * goi va cam ket khong nem exception nhu sendEmailVerificationOtp.
+     * Bao Tasker biet ho vua duoc mot Poster moi truc tiep nhan mot cong viec (luong "Poster
+     * moi Tasker", xem TaskInviteCreatedEvent) - ghi 1 dong notification_items VA gui 1 email.
+     *
+     * <p>Thay cho notifyTaskerInvited() cua module Matching (da xoa 2026-11-16 cung voi ca
+     * luong moi trung lap, xem docs/PROGRESS-AI-MATCHING-MODULE.md). Khac biet: method cu CHI
+     * gui email - Tasker khong he thay loi moi o chuong thong bao trong app.
      */
-    void notifyTaskerInvited(TaskerInviteNotice notice);
+    void notifyTaskInviteReceived(TaskInviteNotice notice);
+
+    /** Ghi 1 thong bao cho Poster khi Tasker chap nhan loi moi truc tiep (don chuyen INVITED -> PENDING). */
+    void notifyTaskInviteAccepted(TaskInviteNotice notice);
+
+    /** Ghi 1 thong bao cho Poster khi Tasker tu choi loi moi truc tiep. */
+    void notifyTaskInviteDeclined(TaskInviteNotice notice);
+
+    /** Ghi 1 thong bao cho Poster khi loi moi truc tiep tu dong het han vi Tasker im lang. */
+    void notifyTaskInviteExpired(TaskInviteNotice notice);
+
+    /** Ghi 1 thong bao cho Tasker khi Poster tu thu hoi loi moi ho chua phan hoi. */
+    void notifyTaskInviteRevoked(TaskInviteNotice notice);
 
     /**
      * Ghi 1 dong vao trung tam thong bao (UC17, notification_items) khi co Tasker vua ung
@@ -98,6 +114,9 @@ public interface NotificationFacade {
 
     /** Ghi 1 thong bao "da huy lich hen" cho Tasker khi Poster vua huy 1 booking dang CONFIRMED truoc gio hen. */
     void notifyBookingCancelledByPoster(BookingCancelledByPosterNotice notice);
+
+    /** Ghi 1 thong bao "het han chuyen khoan giu tien" cho POSTER khi booking PENDING_ESCROW vua bi huy - khong phai thong bao tien (Poster chua bi tru dong nao), xem Javadoc EscrowPaymentExpiredEvent. */
+    void notifyEscrowPaymentExpired(EscrowPaymentExpiredNotice notice);
 
     /** Ghi 1 thong bao "nhan tien" cho Tasker - luon to vang (lien quan tien, rule 20-design-system.md). */
     void notifyPaymentReleased(PaymentReleasedNotice notice);

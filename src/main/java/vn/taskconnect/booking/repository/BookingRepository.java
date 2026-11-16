@@ -16,11 +16,25 @@ import vn.taskconnect.booking.entity.Booking;
  */
 public interface BookingRepository extends JpaRepository<Booking, UUID> {
 
-    /** Booking gan voi 1 application - UNIQUE trong V31, toi da 1 ket qua. */
-    Optional<Booking> findByApplicationId(UUID applicationId);
+    /**
+     * MOI lan dat lich cua 1 application, moi nhat truoc. Tra ve LIST (khong con Optional) tu
+     * V113: UNIQUE(application_id) cua V31 da duoc thay bang UNIQUE(alive_application_guard), nen
+     * 1 application co the co nhieu dong - 1 dong cho moi lan Poster chon roi khong tra tien kip
+     * (CANCELLED), cong toi da 1 dong con song. Caller KHONG duoc tu lay dong dau tien tho: dung
+     * BookingFacadeImpl.findEffective() de co dung thu tu uu tien "con song truoc, het thi lan
+     * gan nhat".
+     */
+    List<Booking> findByApplicationIdOrderByCreatedAtDesc(UUID applicationId);
 
-    /** Booking gan voi 1 task - chi co the co toi da 1 (UC11 chi chon dung 1 ung vien thang cho moi task). */
-    Optional<Booking> findByTaskId(UUID taskId);
+    /**
+     * MOI lan dat lich cua 1 task, moi nhat truoc. Cung ly do tra LIST voi method tren, nhung van
+     * de o day co TRUOC V113 va nang hon mot bac: task_id CHUA BAO GIO co UNIQUE (chi co
+     * uq_booking_bookings_pending_escrow_task cho rieng PENDING_ESCROW, xem V76), nen ngay truoc
+     * V113 mot task da co the co 2 dong - 1 CANCELLED do escrow het han cong 1 dong moi khi Poster
+     * chon Tasker KHAC - va findByTaskId() cu (Optional) se nem
+     * IncorrectResultSizeDataAccessException thay vi tra booking hien hanh.
+     */
+    List<Booking> findByTaskIdOrderByCreatedAtDesc(UUID taskId);
 
     /**
      * Da co booking nao cua task nay dang PENDING_ESCROW chua - dung lam "giu cho" chong Poster

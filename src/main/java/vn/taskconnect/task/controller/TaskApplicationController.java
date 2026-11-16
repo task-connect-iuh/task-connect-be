@@ -295,6 +295,20 @@ public class TaskApplicationController {
                 "Đã nhận lời mời.");
     }
 
+    /**
+     * Poster tu thu hoi mot loi moi Tasker chua phan hoi (INVITED -> INVITE_REVOKED, tinh nang
+     * moi 2026-11-16) - KHONG chan moi lai nguoi do sau nay, xem Javadoc
+     * TaskApplicationService.revokeInvite().
+     */
+    @PostMapping("/{taskId}/invitations/{applicationId}/revoke")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<TaskApplicationResponse> revokeInvite(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID taskId,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.revokeInvite(principal.accountId(), taskId, applicationId),
+                "Đã thu hồi lời mời.");
+    }
+
     /** Tasker tu choi mot loi moi truc tiep dang cho (INVITED) - chan moi lai vinh vien cho cung task nay. */
     @PostMapping("/{taskId}/invitations/{applicationId}/decline")
     @PreAuthorize("hasRole('TASKER')")

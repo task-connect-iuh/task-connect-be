@@ -59,12 +59,18 @@ class ReviewFacadeImplTest {
 
     {
         when(reviewRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        // Gate "thanh toan THAT da xong" them 2026-11-10 (xem ReviewFacadeImpl.submit()) - stub
+        // true o day lam mac dinh de cac test hanh vi danh gia khong bi chan nham; test nao can
+        // kiem chung chinh gate nay se tu stub lai false (Mockito lay stub gan nhat).
+        when(bookingFacade.isSettlementComplete(APPLICATION_ID)).thenReturn(true);
     }
 
     private BookingSummary completedBooking() {
         return new BookingSummary(BOOKING_ID, APPLICATION_ID, TASK_ID, POSTER_ID, TASKER_ID, 500_000L,
-                PaymentMethod.FULL_ESCROW, BookingStatus.COMPLETED, FIXED_NOW, 40_000L, 460_000L, null, null, FIXED_NOW,
-                null, null, null, null, 0);
+                PaymentMethod.FULL_ESCROW, BookingStatus.COMPLETED, FIXED_NOW, 40_000L, 460_000L, null, null,
+                // escrowStatus (them 2026-11-14): null o day la dung - chi tra cuu cho booking
+                // PENDING_ESCROW/CANCELLED, booking COMPLETED khong can.
+                null, FIXED_NOW, null, null, null, null, 0);
     }
 
     @Test
@@ -92,7 +98,7 @@ class ReviewFacadeImplTest {
     void should_throwTaskNotCompleted_when_bookingNotCompletedYet() {
         BookingSummary confirmedBooking = new BookingSummary(BOOKING_ID, APPLICATION_ID, TASK_ID, POSTER_ID,
                 TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, BookingStatus.CONFIRMED, FIXED_NOW, null, null, null,
-                null, null, null, null, null, null, 0);
+                null, null, null, null, null, null, null, 0);
         when(bookingFacade.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(confirmedBooking));
 
         assertThatThrownBy(() -> facade.submit(APPLICATION_ID, POSTER_ID, 5, null, null))

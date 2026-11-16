@@ -125,6 +125,11 @@ public final class ChatSystemMessages {
         return taskerName + " đã từ chối lời mời này.";
     }
 
+    /** SYSTEM message khi Poster tu thu hoi loi moi Tasker chua phan hoi (INVITE_REVOKED, 2026-11-16). */
+    public static String posterRevokedInvite(String posterName) {
+        return posterName + " đã thu hồi lời mời này.";
+    }
+
     /**
      * SYSTEM message khi 1 de xuat gia duoc Dong y (dac ta muc 3 khong cho san chuoi chinh
      * xac - suy luan theo van phong cac message khac, xem docs/PROGRESS-CHAT-MODULE.md).

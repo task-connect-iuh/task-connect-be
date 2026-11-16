@@ -184,9 +184,10 @@ public interface PaymentFacade {
     /**
      * Co it nhat 1 tai khoan ngan hang VERIFIED khong (Checkpoint 8) - dung cho gate "Tasker
      * phai lien ket tai khoan ngan hang dung ten KYC truoc khi duoc nhan viec", goi tu 3 noi:
-     * Task (TaskApplicationService.apply(), ung tuyen), Matching (TaskerInviteService.accept(),
-     * nhan loi moi truc tiep), Booking (BookingFacadeImpl.createFromApplication(), lop chan
-     * phong thu thu 2 ngay truoc khi tao booking that su - bat loi 2 noi tren neu co sai sot).
+     * Task (TaskApplicationService.apply(), ung tuyen), Task (acceptInvite(), nhan loi moi truc
+     * tiep - truoc 2026-11-16 la TaskerInviteService.accept() cua module Matching, da xoa),
+     * Booking (BookingFacadeImpl.createFromApplication(), lop chan phong thu thu 2 ngay truoc khi
+     * tao booking that su - bat loi 2 noi tren neu co sai sot).
      */
     boolean hasVerifiedBankAccount(UUID accountId);
 
@@ -260,7 +261,7 @@ public interface PaymentFacade {
      * Tasker nay co nghia vu hoan tien khieu nai nao dang OVERDUE khong (uy quyen
      * ComplaintFacade.hasOverdueRefundObligation(), giu dung convention "cac check nghiep vu
      * thanh toan deu qua PaymentFacade") - dung cho gate TaskApplicationService.apply()/
-     * TaskerInviteService.accept(), cung tinh than voi hasOverdueFeeObligation().
+     * acceptInvite(), cung tinh than voi hasOverdueFeeObligation().
      */
     boolean hasOverdueRefundObligation(UUID taskerId);
 

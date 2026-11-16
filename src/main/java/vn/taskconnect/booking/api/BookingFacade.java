@@ -23,10 +23,23 @@ import vn.taskconnect.booking.api.dto.BookingSummary;
  */
 public interface BookingFacade {
 
-    /** Booking gan voi 1 application, rong neu application do chua duoc chon o UC11. */
+    /**
+     * Booking HIEN HANH cua 1 application, rong neu application do chua duoc chon o UC11.
+     *
+     * <p>Tu V113 (quyet dinh nguoi dung 2026-11-14) 1 application co the co NHIEU booking - moi
+     * lan Poster chon roi khong chuyen khoan kip 15 phut de lai 1 dong CANCELLED, cong toi da 1
+     * dong con song. "Hien hanh" = dong con song neu co, khong con thi dong GAN NHAT (ke ca khi no
+     * CANCELLED, de goi phia Poster con biet "lan truoc qua han thanh toan"). Xem
+     * BookingFacadeImpl.findEffective().
+     */
     Optional<BookingSummary> findByApplicationId(UUID applicationId);
 
-    /** Booking gan voi 1 task, rong neu task do chua tung duoc assign (UC11) - dung de Task tra winningApplicationId cho FE. */
+    /**
+     * Booking HIEN HANH cua 1 task, rong neu task do chua tung duoc assign (UC11) - dung de Task
+     * tra winningApplicationId cho FE. Cung quy tac "con song truoc, het thi gan nhat" voi
+     * findByApplicationId(): 1 task co the co nhieu booking khi Poster lan luot chon nhieu Tasker
+     * ma lan nao cung qua han thanh toan.
+     */
     Optional<BookingSummary> findByTaskId(UUID taskId);
 
     /**

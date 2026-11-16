@@ -78,5 +78,23 @@ public enum NotificationType {
     RESCHEDULE_PROPOSAL_REJECTED,
 
     /** Poster vua huy 1 booking dang CONFIRMED truoc gio hen (BookingFacadeImpl.cancelByPoster(), tinh nang moi) - bao cho Tasker da duoc chon. */
-    BOOKING_CANCELLED_BY_POSTER
+    BOOKING_CANCELLED_BY_POSTER,
+
+    /** Het han chuyen khoan giu tien sau khi Poster bam "Chon nguoi nay", booking vua bi huy (PaymentEscrowExpiryJob, 2026-11-14) - CHI bao cho Poster, Tasker chua tung biet minh duoc chon (xem Javadoc EscrowPaymentExpiredEvent). */
+    ESCROW_PAYMENT_EXPIRED,
+
+    /** Poster vua moi truc tiep 1 Tasker nhan cong viec (TaskApplicationService.invite()) - bao cho Tasker duoc moi. Them 2026-11-16: truoc do luong nay CHI gui email, khong co thong bao trong app. */
+    TASK_INVITE_RECEIVED,
+
+    /** Tasker vua chap nhan loi moi truc tiep, don chuyen INVITED -> PENDING (TaskApplicationService.acceptInvite()) - bao cho Poster de ho bam "Chon nguoi nay". */
+    TASK_INVITE_ACCEPTED,
+
+    /** Tasker vua tu choi loi moi truc tiep (TaskApplicationService.declineInvite()) - bao cho Poster. */
+    TASK_INVITE_DECLINED,
+
+    /** Loi moi truc tiep tu dong het han vi Tasker im lang (TaskApplicationService.sweepExpiredInvites()) - CHI bao cho Poster, xem Javadoc TaskInviteExpiredEvent. */
+    TASK_INVITE_EXPIRED,
+
+    /** Poster tu thu hoi loi moi khi Tasker chua phan hoi (TaskApplicationService.revokeInvite()) - bao cho Tasker da nhan thong bao moi truoc do. */
+    TASK_INVITE_REVOKED
 }

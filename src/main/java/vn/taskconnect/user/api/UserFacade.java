@@ -82,7 +82,8 @@ public interface UserFacade {
 
     /**
      * Tasker nay dang bi che tai khoa nhan viec moi khong (sanctionedUntil con hieu luc) - dung
-     * cho gate TaskApplicationService.apply()/TaskerInviteService.accept(). False neu chua tung
+     * cho gate TaskApplicationService.apply()/acceptInvite() (truoc 2026-11-16 la
+     * TaskerInviteService.accept() cua module Matching, da xoa). False neu chua tung
      * co ho so hoac khong dang bi che tai.
      */
     boolean isSanctioned(UUID accountId);
