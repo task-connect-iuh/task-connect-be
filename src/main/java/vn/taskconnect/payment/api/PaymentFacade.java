@@ -7,6 +7,7 @@ import java.util.UUID;
 import vn.taskconnect.payment.api.dto.BankAccountSummary;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
+import vn.taskconnect.payment.api.dto.PaymentCheckoutLinkResult;
 import vn.taskconnect.payment.api.dto.PendingEscrowEvent;
 import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.payment.api.dto.WalletSummary;
@@ -100,15 +101,27 @@ public interface PaymentFacade {
     EscrowHoldSummary release(UUID bookingId, long taskerNetAmount);
 
     /**
-     * Hoan tien (moi) - dung khi huy 1 booking con dang CONFIRMED (truoc khi Tasker bam "Bat dau
-     * di chuyen" - quy tac huy ngoai pham vi module Payment, Booking tu quyet dinh khi nao duoc
-     * goi method nay). Cong lai TOAN BO heldAmount hien tai vao vi Poster (khong tru phi - khac
-     * release(), huy truoc khi lam viec thi hoan du 100%), ghi 1 dong payment_wallet_transactions
-     * loai ESCROW_REFUND, chuyen payment_escrow_holds.status sang REFUNDED. Nem
+     * Hoan tien - dung khi huy 1 booking con dang CONFIRMED (truoc khi Tasker bam "Bat dau di
+     * chuyen" - quy tac huy ngoai pham vi module Payment, Booking tu quyet dinh khi nao duoc goi
+     * method nay). Hoan DU 100% heldAmount (khong tru phi - khac release()), CHI doi
+     * payment_escrow_holds.status sang REFUNDED trong transaction nay - KHONG goi PayOS (cam goi
+     * API ben ngoai trong transaction). Tien that chi thuc su ve tay Poster sau khi caller goi
+     * tiep {@link #payoutEscrowRefund(UUID)} (buoc rieng, non-transactional). Nem
      * BusinessException(PAY-404-ESCROW_NOT_FOUND) neu booking chua tung duoc giu tien,
      * BusinessException(PAY-409-ESCROW_NOT_HELD) neu da giai ngan hoac hoan tien roi (goi lai lan 2).
      */
     EscrowHoldSummary refund(UUID bookingId);
+
+    /**
+     * Chi ho PayOS thuc hoan tien ve dung tai khoan ngan hang Poster da dung de thanh toan luc
+     * tao escrow (payer_bank_bin/payer_account_number_enc capture luc markHeld()) - buoc TIEP
+     * THEO cua refund(), goi SAU khi transaction cua refund() da commit (khong @Transactional -
+     * co goi PayOsClient). Khong lam gi (no-op) neu hold chua REFUNDED hoac da co
+     * refundPayosPayoutId roi (idempotent, an toan goi lai nhieu lan tu EscrowRefundPayoutJob).
+     * Nem BusinessException(PAY-503-PAYOS_UNAVAILABLE) neu PayOS loi - caller (controller/job)
+     * tu quyet dinh retry, khong duoc chan response chinh cua buoc huy booking.
+     */
+    void payoutEscrowRefund(UUID bookingId);
 
     /**
      * So du vi hien tai cua 1 tai khoan (Checkpoint 7 - rut tien Tasker). Tra ve balance = 0 (KHONG
@@ -132,6 +145,18 @@ public interface PaymentFacade {
      * tai khoan + ngan hang nay truoc do.
      */
     BankAccountSummary linkBankAccount(UUID accountId, String bankBin, String bankAccountNumber,
+            String accountHolderName);
+
+    /**
+     * Lien ket tai khoan ngan hang nhan hoan tien cho Poster (module Complaint, luong khieu nai) -
+     * KHAC {@link #linkBankAccount} ve dieu kien xac thuc: Poster khong bat buoc KYC day du (quyet
+     * dinh nguoi dung "Poster chi so ten khop ho so, khong yeu cau KYC day du"), nen so sanh ten
+     * (chuan hoa giong nhau) voi UserFacade.findProfile().fullName() thay vi VerifiedIdentitySummary.
+     * Nem BusinessException(PAY-400-BANK_ACCOUNT_NAME_MISMATCH) neu ten khong khop,
+     * BusinessException(PAY-409-BANK_ACCOUNT_ALREADY_LINKED) neu da lien ket dung so tai khoan +
+     * ngan hang nay truoc do.
+     */
+    BankAccountSummary linkBankAccountForRefund(UUID posterId, String bankBin, String bankAccountNumber,
             String accountHolderName);
 
     /** Danh sach tai khoan ngan hang da lien ket cua 1 tai khoan, moi nhat truoc. */
@@ -159,9 +184,10 @@ public interface PaymentFacade {
     /**
      * Co it nhat 1 tai khoan ngan hang VERIFIED khong (Checkpoint 8) - dung cho gate "Tasker
      * phai lien ket tai khoan ngan hang dung ten KYC truoc khi duoc nhan viec", goi tu 3 noi:
-     * Task (TaskApplicationService.apply(), ung tuyen), Matching (TaskerInviteService.accept(),
-     * nhan loi moi truc tiep), Booking (BookingFacadeImpl.createFromApplication(), lop chan
-     * phong thu thu 2 ngay truoc khi tao booking that su - bat loi 2 noi tren neu co sai sot).
+     * Task (TaskApplicationService.apply(), ung tuyen), Task (acceptInvite(), nhan loi moi truc
+     * tiep - truoc 2026-11-16 la TaskerInviteService.accept() cua module Matching, da xoa),
+     * Booking (BookingFacadeImpl.createFromApplication(), lop chan phong thu thu 2 ngay truoc khi
+     * tao booking that su - bat loi 2 noi tren neu co sai sot).
      */
     boolean hasVerifiedBankAccount(UUID accountId);
 
@@ -186,6 +212,15 @@ public interface PaymentFacade {
      * nhanh loi PayOS, chi tra ve WithdrawRequestSummary voi status PENDING + nextRetryAt.
      */
     WithdrawRequestSummary payoutReleasedEarnings(UUID bookingId);
+
+    /**
+     * Trang thai yeu cau chi tra tu dong gan voi 1 booking (tao boi {@link #release}) - rong neu
+     * booking do chua tung duoc giai ngan (release() chua goi, hoac la FEE_ONLY_ESCROW khong co
+     * buoc nay, xem Javadoc BookingFacadeImpl.payoutReleasedEarnings()). Dung de Booking/Task doc
+     * xem payout THAT su da COMPLETED (PayOS xac nhan qua PaymentWithdrawReconciliationJob) hay
+     * con PENDING/PROCESSING - xem Javadoc BookingFacade.isSettlementComplete().
+     */
+    Optional<WithdrawRequestSummary> findPayoutStatus(UUID bookingId);
 
     /**
      * Tao nghia vu nop phi nen tang cho 1 booking tra tien mat (PaymentMethod.FEE_ONLY_ESCROW,
@@ -221,6 +256,14 @@ public interface PaymentFacade {
      * nguoi dung 2026-10-15).
      */
     boolean hasOverdueFeeObligation(UUID taskerId);
+
+    /**
+     * Tasker nay co nghia vu hoan tien khieu nai nao dang OVERDUE khong (uy quyen
+     * ComplaintFacade.hasOverdueRefundObligation(), giu dung convention "cac check nghiep vu
+     * thanh toan deu qua PaymentFacade") - dung cho gate TaskApplicationService.apply()/
+     * acceptInvite(), cung tinh than voi hasOverdueFeeObligation().
+     */
+    boolean hasOverdueRefundObligation(UUID taskerId);
 
     /**
      * Doc toi da {@code limit} dong outbox (payment_outbox_messages) chua xu ly, cu nhat truoc -
@@ -276,4 +319,43 @@ public interface PaymentFacade {
      * (tien da duoc chuyen ve ngan hang that su, khong con trong vi).
      */
     long sumCompletedPayouts(UUID taskerId);
+
+    /**
+     * Tao 1 payment-request PayOS GENERIC (khong gan truoc voi escrow/topup/fee obligation nao
+     * co san trong module Payment) - dung boi ComplaintFacadeImpl.requestRefundCheckoutLink() de
+     * Tasker tra nghia vu hoan tien khieu nai (RefundObligation la entity cua module Complaint,
+     * khong duoc phep goi PayOsClient truc tiep - xem 10-module-boundary.md). Goi PayOS NGAY (KHONG
+     * @Transactional, cam goi API ben ngoai trong transaction dang mo) - caller tu luu lai ket qua
+     * (orderCode/checkoutUrl) vao entity cua chinh minh SAU khi method nay tra ve. Nem
+     * BusinessException(PAY-503-PAYOS_UNAVAILABLE) neu goi PayOS that bai.
+     */
+    PaymentCheckoutLinkResult createGenericCheckoutLink(long amount, String description, String cancelUrl,
+            String returnUrl);
+
+    /**
+     * Chi tra 1 lan qua PayOS payout toi 1 tai khoan ngan hang DA lien ket VA DA VERIFIED, khong
+     * gioi han chu tai khoan la Tasker - dung boi ComplaintFacadeImpl (RefundPayoutJob) de chi ho
+     * Poster so tien hoan tien, vi viec giai ma so tai khoan (AesEncryptionService) BAT BUOC nam
+     * trong module Payment (xem Javadoc PaymentFacadeImpl.attemptPayout()). Nem
+     * BusinessException(PAY-404-BANK_ACCOUNT_NOT_FOUND) neu bankAccountId khong ton tai hoac
+     * khong thuoc ve ownerAccountId, BusinessException(PAY-409-BANK_ACCOUNT_NOT_VERIFIED) neu tai
+     * khoan chua VERIFIED, BusinessException(PAY-503-PAYOS_UNAVAILABLE) neu goi PayOS that bai -
+     * caller (RefundPayoutJob) tu quyet dinh thu lai o lan quet sau, method nay KHONG tu giu trang
+     * thai retry nao.
+     *
+     * @return payosPayoutId de caller tu luu lai
+     */
+    String payoutToBankAccount(UUID bankAccountId, UUID ownerAccountId, long amount, String description,
+            String idempotencyKey);
+
+    /**
+     * Doi soat 1 link thanh toan PayOS da tao qua {@link #createGenericCheckoutLink} - dung boi
+     * RefundObligationExpiryJob (module Complaint) TRUOC khi danh dau qua han, cung nguyen tac voi
+     * PlatformFeeObligationExpiryJob (xem Javadoc class do): tranh danh OVERDUE oan 1 nghia vu that
+     * su da tra nhung webhook den tre/bi mat. PayOsClient la ha tang rieng cua module Payment nen
+     * caller khong duoc tu goi truc tiep. Rong neu goi PayOS khong thanh cong (loi tam thoi, giu
+     * nguyen trang thai cho lan quet sau) hoac payosOrderCode khong hop le; {@code true} neu PayOS
+     * xac nhan status "PAID", {@code false} neu PayOS xac nhan chua thanh toan.
+     */
+    Optional<Boolean> isGenericCheckoutLinkPaid(String payosOrderCode);
 }

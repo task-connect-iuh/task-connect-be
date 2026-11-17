@@ -77,6 +77,27 @@ public enum NotificationType {
     /** De xuat doi lich vua bi ben kia Tu choi (ChatService.rejectRescheduleProposal()) - bao cho chinh nguoi da gui de xuat. */
     RESCHEDULE_PROPOSAL_REJECTED,
 
+    /** Poster vua huy 1 booking dang CONFIRMED truoc gio hen (BookingFacadeImpl.cancelByPoster(), tinh nang moi) - bao cho Tasker da duoc chon. */
+    BOOKING_CANCELLED_BY_POSTER,
+
+    /** Het han chuyen khoan giu tien sau khi Poster bam "Chon nguoi nay", booking vua bi huy (PaymentEscrowExpiryJob, 2026-11-14) - CHI bao cho Poster, Tasker chua tung biet minh duoc chon (xem Javadoc EscrowPaymentExpiredEvent). */
+    ESCROW_PAYMENT_EXPIRED,
+
+    /** Poster vua moi truc tiep 1 Tasker nhan cong viec (TaskApplicationService.invite()) - bao cho Tasker duoc moi. Them 2026-11-16: truoc do luong nay CHI gui email, khong co thong bao trong app. */
+    TASK_INVITE_RECEIVED,
+
+    /** Tasker vua chap nhan loi moi truc tiep, don chuyen INVITED -> PENDING (TaskApplicationService.acceptInvite()) - bao cho Poster de ho bam "Chon nguoi nay". */
+    TASK_INVITE_ACCEPTED,
+
+    /** Tasker vua tu choi loi moi truc tiep (TaskApplicationService.declineInvite()) - bao cho Poster. */
+    TASK_INVITE_DECLINED,
+
+    /** Loi moi truc tiep tu dong het han vi Tasker im lang (TaskApplicationService.sweepExpiredInvites()) - CHI bao cho Poster, xem Javadoc TaskInviteExpiredEvent. */
+    TASK_INVITE_EXPIRED,
+
+    /** Poster tu thu hoi loi moi khi Tasker chua phan hoi (TaskApplicationService.revokeInvite()) - bao cho Tasker da nhan thong bao moi truoc do. */
+    TASK_INVITE_REVOKED,
+
     /** De xuat doi lich chua duyet vua tu het han (ChatService.sweepExpiredRescheduleProposals(), 2026-11-16) - bao cho chinh nguoi da gui de xuat, gio hen van giu nguyen. */
     RESCHEDULE_PROPOSAL_EXPIRED,
 
@@ -97,15 +118,6 @@ public enum NotificationType {
 
     /** Admin vua tu choi chung chi (TaskerSkillService.reject()) - bao cho Tasker, kem ly do (2026-10-28). */
     CERTIFICATION_REJECTED,
-
-    /** Poster vua moi truc tiep Tasker lam mot cong viec (TaskerInviteService.create(), UC09) - bao cho Tasker trong app, bo sung cho email da co (2026-10-28). */
-    TASKER_INVITE_RECEIVED,
-
-    /** Tasker vua chap nhan loi moi truc tiep (TaskerInviteService.accept()) - task da ASSIGNED, booking da tao - bao cho Poster da moi (2026-10-28). */
-    TASKER_INVITE_ACCEPTED,
-
-    /** Tasker vua tu choi loi moi truc tiep (TaskerInviteService.decline()) - bao cho Poster da moi (2026-10-28). */
-    TASKER_INVITE_DECLINED,
 
     /** Tasker vua gui mot batch "Chi phi phat sinh" cho Poster duyet (TaskExtraCostService.submit()) - bao cho Poster (2026-10-28). */
     EXTRA_COST_SUBMITTED,
@@ -129,5 +141,17 @@ public enum NotificationType {
     TASK_EXPIRED,
 
     /** Co viec GAP moi phu hop nang luc cua Tasker dang bat "Nhan viec gap" (UrgentTaskPostedListener, 2026-11-15, V115) - chi bao Tasker. */
-    TASK_URGENT_NEW
+    TASK_URGENT_NEW,
+
+    /** Poster vua mo khieu nai cho 1 booking COMPLETED (ComplaintFacadeImpl.fileComplaint(), 2026-11-17) - bao cho Tasker bi khieu nai. */
+    COMPLAINT_FILED,
+
+    /** Poster hoac Tasker vua gui 1 de xuat thuong luong (tien hoac lam lai) trong 1 khieu nai dang NEGOTIATING (ComplaintFacadeImpl.sendProposal(), 2026-11-17) - bao cho BEN CON LAI, khong phai nguoi gui. */
+    COMPLAINT_PROPOSAL_RECEIVED,
+
+    /** De xuat thuong luong vua bi ben kia Tu choi (ComplaintFacadeImpl.rejectProposal(), 2026-11-17) - bao cho chinh nguoi da gui de xuat. */
+    COMPLAINT_PROPOSAL_REJECTED,
+
+    /** Admin vua ra ket luan cho 1 khieu nai dang ARBITRATION (ComplaintFacadeImpl.giveVerdict(), 2026-11-17) - bao CA Poster lan Tasker (2 dong rieng, cung type). */
+    COMPLAINT_VERDICT_GIVEN
 }

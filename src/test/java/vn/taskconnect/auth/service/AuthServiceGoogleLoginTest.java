@@ -33,7 +33,6 @@ import vn.taskconnect.auth.repository.AuthPasswordResetTokenRepository;
 import vn.taskconnect.auth.repository.AuthRefreshTokenRepository;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
-import vn.taskconnect.security.AdminProperties;
 import vn.taskconnect.security.firebase.FirebaseTokenVerifierService;
 import vn.taskconnect.security.google.GoogleProfile;
 import vn.taskconnect.security.google.GoogleTokenVerifierService;
@@ -48,7 +47,6 @@ import vn.taskconnect.user.api.UserFacade;
  */
 class AuthServiceGoogleLoginTest {
 
-    private static final String SUPER_ADMIN_EMAIL = "super-admin@taskconnect.vn";
     private static final Instant FIXED_NOW = Instant.parse("2026-08-31T10:00:00Z");
     private static final String ID_TOKEN = "fake-id-token";
     private static final String GOOGLE_ID = "google-sub-123";
@@ -75,7 +73,6 @@ class AuthServiceGoogleLoginTest {
             googleTokenVerifier,
             mock(FirebaseTokenVerifierService.class),
             new JwtProperties("test-secret", 15, 15, false),
-            new AdminProperties(SUPER_ADMIN_EMAIL),
             userFacade,
             mock(ApplicationEventPublisher.class),
             clock);

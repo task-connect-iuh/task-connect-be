@@ -30,9 +30,6 @@ public record TaskResponse(
         Instant scheduledAt,
         int estimatedWorkersNeeded,
         TaskStatus status,
-        // Ly do admin tu choi (task_tasks.rejection_reason) - null tru khi status = REJECTED, dung o
-        // FE de Poster xem vi sao cong viec bi tu choi (xem TaskController.rejectFlaggedTask).
-        String rejectionReason,
         // Ly do Poster tu huy (task_tasks.cancel_reason) - null tru khi status = CANCELLED, dung o
         // FE de Tasker/applicant xem vi sao cong viec bi huy (xem TaskService.cancelTask).
         String cancelReason,
@@ -155,7 +152,7 @@ public record TaskResponse(
                 task.getTitle(), task.getDescription(), task.getAddressText(), task.getLat(), task.getLng(),
                 task.getLocationType(), task.getArrivalNotes(), task.getSuppliesStatus(), task.getSuppliesNote(),
                 task.getBudgetAmount(), task.getScheduledAt(), task.getEstimatedWorkersNeeded(), task.getStatus(),
-                task.getRejectionReason(), task.getCancelReason(), imageUrls, task.getCreatedAt(), task.getUpdatedAt(),
+                task.getCancelReason(), imageUrls, task.getCreatedAt(), task.getUpdatedAt(),
                 pendingApplicantCount, inquiringApplicantCount, budgetLocked, suppliesLocked, winningApplicationId, posterAction.any(),
                 finalAmount, taskerName, timeChangeSummary, newApplicantCount, posterHasViewed, pendingPriceProposalCount,
                 posterAction.awaitingCompletionConfirm(), posterAction.pendingExtraCostTotal(),

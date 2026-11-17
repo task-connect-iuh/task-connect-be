@@ -2,7 +2,9 @@ package vn.taskconnect.task.service;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -100,14 +102,6 @@ class TaskFacadeImpl implements TaskFacade {
         }
     }
 
-    @Override
-    @Transactional
-    public UUID createAcceptedApplicationForExternalInvite(UUID taskId, UUID taskerId, UUID inviteId) {
-        TaskApplication application = TaskApplication.createForExternalInvite(UUID.randomUUID(), taskId, taskerId,
-                inviteId, clock.instant());
-        applicationRepository.save(application);
-        return application.getId();
-    }
 
     /** Anh xa Task sang TaskSummary voi day du truong Matching can (xem Javadoc TaskSummary). */
     private TaskSummary toSummary(Task task) {
@@ -229,14 +223,47 @@ class TaskFacadeImpl implements TaskFacade {
         taskRepository.findById(taskId).ifPresent(task -> task.close(clock.instant()));
     }
 
+    /**
+     * Huy han Task - xem Javadoc TaskFacade.cancelAfterBookingCancelled(). No-op an toan neu
+     * taskId khong ton tai, cung convention voi completeTask()/closeTask().
+     */
+    @Override
+    @Transactional
+    public void cancelAfterBookingCancelled(UUID taskId) {
+        taskRepository.findById(taskId).ifPresent(task -> task.cancelAfterBookingCancelled(clock.instant()));
+    }
+
     /** Anh xa TaskExtraCostBatch + danh sach khoan cua no sang ExtraCostBatchSummary cong khai. */
     private ExtraCostBatchSummary toExtraCostBatchSummary(TaskExtraCostBatch batch) {
         List<ExtraCostBatchSummary.Item> items = extraCostItemRepository
                 .findByBatchIdOrderBySortOrderAsc(batch.getId()).stream()
-                .map(item -> new ExtraCostBatchSummary.Item(item.getName(), item.getAmount(), item.getPhotoUrl()))
+                .map(item -> new ExtraCostBatchSummary.Item(item.getName(), item.getMinAmount(), item.getMaxAmount(),
+                        item.getActualAmount(), item.getPhotoUrl(), item.getReceiptPhotoUrl()))
                 .toList();
         return new ExtraCostBatchSummary(batch.getId(), batch.getBatchNo(), batch.getStatus(), batch.getNote(),
-                items, batch.getTotalAmount(), batch.getSubmittedAt(), batch.getReviewedAt());
+                items, batch.getTotalAmount(), batch.getTotalMinAmount(), batch.getTotalMaxAmount(),
+                batch.getSubmittedAt(), batch.getReviewedAt(), batch.getConfirmDeadlineAt(),
+                batch.getWithdrawReasonCode() != null ? batch.getWithdrawReasonCode().name() : null,
+                batch.getWithdrawReasonNote());
+    }
+
+    /** Dem so cong viec theo tung trang thai, tra du moi gia tri enum ke ca 0 - xem Javadoc TaskFacade.countTasksByStatus(). */
+    @Override
+    public Map<TaskStatus, Long> countTasksByStatus() {
+        Map<TaskStatus, Long> result = new EnumMap<>(TaskStatus.class);
+        for (TaskStatus status : TaskStatus.values()) {
+            result.put(status, 0L);
+        }
+        for (TaskRepository.TaskStatusCount row : taskRepository.countByStatusGrouped()) {
+            result.put(row.getStatus(), row.getCnt());
+        }
+        return result;
+    }
+
+    /** Thoi diem tao cua moi cong viec trong [from, to) - xem Javadoc TaskFacade.listTaskCreatedTimestamps(). */
+    @Override
+    public List<Instant> listTaskCreatedTimestamps(Instant from, Instant to) {
+        return taskRepository.findCreatedAtByCreatedAtBetween(from, to);
     }
 
     /** Anh xa 1 dong TaskEditChange sang DTO cong khai. */

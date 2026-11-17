@@ -73,6 +73,9 @@ public class PaymentEscrowHold {
     @Column(name = "expires_at")
     private Instant expiresAt;
 
+    @Column(name = "refund_payos_payout_id", length = 100)
+    private String refundPayosPayoutId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -200,6 +203,16 @@ public class PaymentEscrowHold {
         this.updatedAt = now;
     }
 
+    /**
+     * Gan payosPayoutId sau khi EscrowRefundPayoutJob chi ho PayOS thanh cong ve dung tai khoan
+     * payer_* da capture luc markHeld() - khong doi status (da REFUNDED tu truoc do, xem
+     * markRefunded()). Mirror RefundObligation.attachPayoutId().
+     */
+    public void attachRefundPayoutId(String payosPayoutId, Instant now) {
+        this.refundPayosPayoutId = payosPayoutId;
+        this.updatedAt = now;
+    }
+
     /** Id noi bo cua ban ghi tam giu nay. */
     public UUID getId() {
         return id;
@@ -258,6 +271,11 @@ public class PaymentEscrowHold {
     /** Han chot Poster phai thanh toan xong, null neu hold nay khong tao qua luong PENDING (fixture test open()). */
     public Instant getExpiresAt() {
         return expiresAt;
+    }
+
+    /** Ma payout PayOS da chi ho tien hoan ve payer_* thanh cong, null neu REFUNDED nhung chua payout xong (cho EscrowRefundPayoutJob retry). */
+    public String getRefundPayosPayoutId() {
+        return refundPayosPayoutId;
     }
 
     /** Thoi diem tao, khong doi sau do. */

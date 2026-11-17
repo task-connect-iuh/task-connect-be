@@ -16,7 +16,6 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 import vn.taskconnect.booking.api.BookingFacade;
@@ -61,14 +60,12 @@ class ReviewFacadeImplTest {
     private final ReviewFacadeImpl facade = new ReviewFacadeImpl(reviewRepository, bookingFacade, chatFacade,
             userFacade, realtimePublisher, objectMapper, eventPublisher, clock);
 
-    /**
-     * save() phai tra lai chinh entity duoc luu: ReviewFacadeImpl.submit() gan lai ket qua save() vao "review"
-     * (bugfix 2026-10-14, xem comment trong submit()) nen mock tra null lam NPE. Mo phong dung hanh vi cua
-     * Spring Data (tra ve ban sao duoc quan ly - o day chinh doi tuong dau vao).
-     */
-    @BeforeEach
-    void stubSaveReturnsArgument() {
-        when(reviewRepository.save(any(Review.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    {
+        when(reviewRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        // Gate "thanh toan THAT da xong" them 2026-11-10 (xem ReviewFacadeImpl.submit()) - stub
+        // true o day lam mac dinh de cac test hanh vi danh gia khong bi chan nham; test nao can
+        // kiem chung chinh gate nay se tu stub lai false (Mockito lay stub gan nhat).
+        when(bookingFacade.isSettlementComplete(APPLICATION_ID)).thenReturn(true);
     }
 
     /** Booking COMPLETED con trong cua so danh gia (han chot 14 ngay sau FIXED_NOW). */
@@ -80,7 +77,10 @@ class ReviewFacadeImplTest {
     private BookingSummary completedBookingWithWindowEnd(Instant reviewWindowEndsAt) {
         return new BookingSummary(BOOKING_ID, APPLICATION_ID, TASK_ID, POSTER_ID, TASKER_ID, 500_000L,
                 PaymentMethod.FULL_ESCROW, BookingStatus.COMPLETED, FIXED_NOW, 40_000L, 460_000L, FIXED_NOW, FIXED_NOW,
-                null, null, reviewWindowEndsAt);
+                null, null,
+                // escrowStatus (them 2026-11-14): null o day la dung - chi tra cuu cho booking
+                // PENDING_ESCROW/CANCELLED, booking COMPLETED khong can.
+                null, FIXED_NOW, null, null, null, null, 0, reviewWindowEndsAt);
     }
 
     @Test
@@ -107,8 +107,8 @@ class ReviewFacadeImplTest {
     @Test
     void should_throwTaskNotCompleted_when_bookingNotCompletedYet() {
         BookingSummary confirmedBooking = new BookingSummary(BOOKING_ID, APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, BookingStatus.CONFIRMED, FIXED_NOW, null, null, FIXED_NOW,
-                null, null, null, null);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, BookingStatus.CONFIRMED, FIXED_NOW, null, null,
+                FIXED_NOW, null, null, null, null, null, null, null, null, null, 0, null);
         when(bookingFacade.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(confirmedBooking));
 
         assertThatThrownBy(() -> facade.submit(APPLICATION_ID, POSTER_ID, 5, null, null))

@@ -60,7 +60,8 @@ class BookingReminderJobTest {
     /** Booking da CONFIRMED (luong tien mat) hen luc scheduledAt, tao tu chieu hom truoc. */
     private Booking confirmedBooking(Instant scheduledAt) {
         return Booking.createConfirmedForCashPayment(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), UUID.randomUUID(), 300_000L, scheduledAt, Instant.parse("2026-11-03T03:00:00Z"));
+                UUID.randomUUID(), UUID.randomUUID(), 300_000L, new java.math.BigDecimal("0.08"), 24L, scheduledAt,
+                Instant.parse("2026-11-03T03:00:00Z"));
     }
 
     /** Stub vong quet: tra ve dung danh sach cho cua so ngay mai, va findById tra lai chinh booking do. */

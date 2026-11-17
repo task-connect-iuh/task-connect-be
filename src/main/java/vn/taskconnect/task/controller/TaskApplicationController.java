@@ -24,17 +24,22 @@ import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 import vn.taskconnect.task.dto.request.ApplyToTaskRequest;
 import vn.taskconnect.task.dto.request.ConfirmApplicationRequest;
+import vn.taskconnect.task.dto.request.ConfirmExtraCostPriceRequest;
 import vn.taskconnect.task.dto.request.ExtraCostImageUploadUrlRequest;
 import vn.taskconnect.task.dto.request.InquireRequest;
 import vn.taskconnect.task.dto.request.InviteTaskerRequest;
+import vn.taskconnect.task.dto.request.RejectReworkRequest;
 import vn.taskconnect.task.dto.request.SubmitExtraCostBatchRequest;
+import vn.taskconnect.task.dto.request.SubmitReworkRequest;
 import vn.taskconnect.task.dto.request.UpdateBookingLocationRequest;
+import vn.taskconnect.task.dto.request.WithdrawExtraCostBatchRequest;
 import vn.taskconnect.task.dto.response.BookingRedirectResponse;
 import vn.taskconnect.task.dto.response.ConfirmApplicationResponse;
 import vn.taskconnect.task.dto.response.EarningLedgerEntryResponse;
 import vn.taskconnect.task.dto.response.ExtraCostImageUploadUrlResponse;
 import vn.taskconnect.task.dto.response.ExtraCostMoneySummaryResponse;
 import vn.taskconnect.task.dto.response.MyApplicationResponse;
+import vn.taskconnect.task.dto.response.BookingPayoutStatusResponse;
 import vn.taskconnect.task.dto.response.MyPlatformFeeObligationResponse;
 import vn.taskconnect.task.dto.response.ScheduleConflictResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationResponse;
@@ -329,6 +334,20 @@ public class TaskApplicationController {
                 "Đã nhận lời mời.");
     }
 
+    /**
+     * Poster tu thu hoi mot loi moi Tasker chua phan hoi (INVITED -> INVITE_REVOKED, tinh nang
+     * moi 2026-11-16) - KHONG chan moi lai nguoi do sau nay, xem Javadoc
+     * TaskApplicationService.revokeInvite().
+     */
+    @PostMapping("/{taskId}/invitations/{applicationId}/revoke")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<TaskApplicationResponse> revokeInvite(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID taskId,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.revokeInvite(principal.accountId(), taskId, applicationId),
+                "Đã thu hồi lời mời.");
+    }
+
     /** Tasker tu choi mot loi moi truc tiep dang cho (INVITED) - chan moi lai vinh vien cho cung task nay. */
     @PostMapping("/{taskId}/invitations/{applicationId}/decline")
     @PreAuthorize("hasRole('TASKER')")
@@ -361,13 +380,22 @@ public class TaskApplicationController {
                 "Đã đăng chi phí phát sinh.");
     }
 
-    /** Tasker tu thu hoi mot batch chi phi phat sinh do chinh minh dang, dang cho duyet. */
+    /**
+     * Tasker tu thu hoi mot batch chi phi phat sinh do chinh minh dang - dang cho duyet (PENDING,
+     * body tuy chon) hoac da duoc duyet khoang gia (APPROVED, body BAT BUOC co reasonCode - yeu
+     * cau nguoi dung 2026-10-29, xem Javadoc TaskExtraCostService.withdraw()). body co the null
+     * (khong @Valid - cac rang buoc bat buoc tuy trang thai batch duoc kiem tra o service, khong
+     * the khai bao @NotNull tinh o DTO).
+     */
     @PostMapping("/applications/{applicationId}/extra-costs/{batchId}/withdraw")
     @PreAuthorize("hasRole('TASKER')")
     public ApiResponse<ExtraCostMoneySummaryResponse> withdrawExtraCost(
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId,
-            @PathVariable UUID batchId) {
-        return ApiResponse.ok(extraCostService.withdraw(principal.accountId(), applicationId, batchId),
+            @PathVariable UUID batchId, @RequestBody(required = false) WithdrawExtraCostBatchRequest request) {
+        var reasonCode = request != null ? request.reasonCode() : null;
+        var reasonNote = request != null ? request.reasonNote() : null;
+        return ApiResponse.ok(
+                extraCostService.withdraw(principal.accountId(), applicationId, batchId, reasonCode, reasonNote),
                 "Đã thu hồi khoản chi phí phát sinh.");
     }
 
@@ -389,6 +417,21 @@ public class TaskApplicationController {
             @PathVariable UUID batchId) {
         return ApiResponse.ok(extraCostService.reject(principal.accountId(), applicationId, batchId),
                 "Đã từ chối khoản chi phí phát sinh.");
+    }
+
+    /**
+     * Tasker xac nhan gia THUC TE sau khi da di mua, kem anh hoa don - chi goi duoc khi batch
+     * dang APPROVED va chua qua han 6h (yeu cau nguoi dung 2026-10-29, xem Javadoc
+     * TaskExtraCostService.confirmPrice()).
+     */
+    @PostMapping("/applications/{applicationId}/extra-costs/{batchId}/confirm-price")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<ExtraCostMoneySummaryResponse> confirmExtraCostPrice(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId,
+            @PathVariable UUID batchId, @Valid @RequestBody ConfirmExtraCostPriceRequest request) {
+        return ApiResponse.ok(
+                extraCostService.confirmPrice(principal.accountId(), applicationId, batchId, request),
+                "Đã xác nhận giá thực tế.");
     }
 
     /** Poster bam "Nap" - tao phien PayOS that cho du so phai tra sau khi cac batch da duyet tang len. */
@@ -485,6 +528,41 @@ public class TaskApplicationController {
     }
 
     /**
+     * Poster huy 1 lich hen dang CONFIRMED truoc gio hen >= nguong
+     * AdminFacade.getBookingCancellationWindowHours() (tinh nang moi 2026-11-11, quyet dinh
+     * nguoi dung) - cung pattern 2 buoc voi confirmBookingCompletion(): BUOC 1
+     * (applicationService.cancelBooking()) doi trang thai Booking/Task/escrow trong transaction,
+     * BUOC 2 (bookingFacade.payoutCancellationRefund()) goi PayOS payout hoan tien NGOAI
+     * transaction, loi bi BAT va CHI log canh bao (tien van an toan - EscrowRefundPayoutJob se tu
+     * retry, xem Javadoc PaymentFacadeImpl.payoutEscrowRefund()).
+     */
+    @PostMapping("/applications/{applicationId}/booking/cancel")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingSummary> cancelBooking(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        BookingSummary summary = applicationService.cancelBooking(applicationId, principal.accountId());
+        try {
+            bookingFacade.payoutCancellationRefund(applicationId);
+        } catch (BusinessException e) {
+            log.warn("Hoan tien tu dong cho Poster loi sau khi huy lich hen applicationId={}: {}", applicationId,
+                    e.getMessage());
+        }
+        return ApiResponse.ok(summary, "Đã huỷ lịch hẹn.");
+    }
+
+    /**
+     * Ca Poster lan Tasker xem trang thai thanh toan THAT cua booking nay - dung de FE poll (5s)
+     * cho toi khi settled=true thi moi tick buoc "Thanh toan" va mo khoa buoc "Danh gia", xem
+     * Javadoc TaskApplicationService.getPayoutStatus().
+     */
+    @GetMapping("/applications/{applicationId}/booking/payout-status")
+    @PreAuthorize("hasAnyRole('TASK_POSTER', 'TASKER')")
+    public ApiResponse<BookingPayoutStatusResponse> getPayoutStatus(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.getPayoutStatus(applicationId, principal.accountId()));
+    }
+
+    /**
      * Tasker xem nghia vu nop phi nen tang cho booking tra tien mat (PaymentMethod.FEE_ONLY_ESCROW,
      * quyet dinh nguoi dung 2026-10-15) - rong (tra null) neu booking nay la FULL_ESCROW hoac chua
      * nghiem thu xong, xem Javadoc TaskApplicationService.getPlatformFeeObligation().
@@ -504,6 +582,33 @@ public class TaskApplicationController {
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
         return ApiResponse.ok(applicationService
                 .requestPlatformFeeObligationCheckoutLink(applicationId, principal.accountId()).orElse(null));
+    }
+
+    /** Tasker nop ket qua lam lai (2026-11-09) - Booking van IN_REWORK, mo cua so 48h cho Poster nghiem thu. */
+    @PostMapping("/applications/{applicationId}/booking/rework/submit")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<BookingSummary> submitBookingRework(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId, @Valid @RequestBody SubmitReworkRequest request) {
+        return ApiResponse.ok(applicationService.submitRework(applicationId, principal.accountId(),
+                request.checkedItems(), request.note(), request.attachmentFileUrls()), "Đã nộp kết quả làm lại.");
+    }
+
+    /** Poster xac nhan lam lai dat yeu cau (2026-11-09) - Booking IN_REWORK -> COMPLETED. */
+    @PostMapping("/applications/{applicationId}/booking/rework/confirm")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingSummary> confirmBookingRework(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(applicationService.confirmRework(applicationId, principal.accountId()),
+                "Đã xác nhận kết quả làm lại.");
+    }
+
+    /** Poster tu choi ket qua lam lai (2026-11-09) - mo lai khieu nai sang phan xu vong 2, Booking van IN_REWORK. */
+    @PostMapping("/applications/{applicationId}/booking/rework/reject")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingSummary> rejectBookingRework(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId, @Valid @RequestBody RejectReworkRequest request) {
+        return ApiResponse.ok(applicationService.rejectRework(applicationId, principal.accountId(), request.reason()),
+                "Đã mở lại khiếu nại để Admin phân xử.");
     }
 
     /** Xin presigned URL de Tasker tu tai 1 anh minh chung chi phi phat sinh len S3. */

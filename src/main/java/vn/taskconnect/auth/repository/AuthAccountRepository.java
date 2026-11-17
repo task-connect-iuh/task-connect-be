@@ -49,4 +49,8 @@ public interface AuthAccountRepository extends JpaRepository<AuthAccount, UUID> 
     @Modifying
     @Query("delete from AuthAccount a where a.id in :ids")
     int deleteByIdIn(@Param("ids") Collection<UUID> ids);
+
+    /** Thoi diem tao cua moi tai khoan trong [from, to) - dung cho AdminDashboardService gom nhom "Nguoi dung moi". */
+    @Query("select a.createdAt from AuthAccount a where a.createdAt >= :from and a.createdAt < :to")
+    List<Instant> findCreatedAtByCreatedAtBetween(@Param("from") Instant from, @Param("to") Instant to);
 }

@@ -63,6 +63,13 @@ public class NotificationItem {
     @Column(name = "chat_message_id", columnDefinition = "BINARY(16)")
     private UUID chatMessageId;
 
+    // Khieu nai lien quan (them 2026-11-17, UC "thong bao khieu nai") - khac han taskId/applicationId
+    // vi Complaint khong gan truc tiep voi 1 task/don nao ma Poster/Tasker da biet qua taskId - FE dung
+    // truong nay de dieu huong thang toi /khieu-nai/{complaintId} khi bam vao thong bao loai COMPLAINT_*.
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "complaint_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID complaintId;
+
     @Column(name = "is_money_related", nullable = false, updatable = false)
     private boolean moneyRelated;
 
@@ -88,6 +95,14 @@ public class NotificationItem {
     public static NotificationItem create(UUID id, UUID recipientAccountId, NotificationType type,
             NotificationRecipientRole recipientRole, String title, String body, UUID taskId, UUID applicationId,
             UUID chatMessageId, boolean moneyRelated, Instant now) {
+        return create(id, recipientAccountId, type, recipientRole, title, body, taskId, applicationId, chatMessageId,
+                null, moneyRelated, now);
+    }
+
+    /** Qua tai them complaintId (cac loai COMPLAINT_*) - xem Javadoc truong complaintId. */
+    public static NotificationItem create(UUID id, UUID recipientAccountId, NotificationType type,
+            NotificationRecipientRole recipientRole, String title, String body, UUID taskId, UUID applicationId,
+            UUID chatMessageId, UUID complaintId, boolean moneyRelated, Instant now) {
         NotificationItem item = new NotificationItem();
         item.id = id;
         item.recipientAccountId = recipientAccountId;
@@ -98,6 +113,7 @@ public class NotificationItem {
         item.taskId = taskId;
         item.applicationId = applicationId;
         item.chatMessageId = chatMessageId;
+        item.complaintId = complaintId;
         item.moneyRelated = moneyRelated;
         item.createdAt = now;
         return item;
@@ -153,6 +169,11 @@ public class NotificationItem {
     /** Tin nhan PRICE_PROPOSAL lien quan, null cho cac loai thong bao khac (xem Javadoc create()). */
     public UUID getChatMessageId() {
         return chatMessageId;
+    }
+
+    /** Khieu nai lien quan, null cho cac loai thong bao khong phai COMPLAINT_* (xem Javadoc truong complaintId). */
+    public UUID getComplaintId() {
+        return complaintId;
     }
 
     /** Co to vang o FE khong (rule 20-design-system.md, chi danh cho tien). */

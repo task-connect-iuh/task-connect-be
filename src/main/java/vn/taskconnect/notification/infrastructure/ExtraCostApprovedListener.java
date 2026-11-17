@@ -26,6 +26,6 @@ class ExtraCostApprovedListener {
     void on(ExtraCostApprovedEvent event) {
         String taskTitle = taskFacade.findTask(event.taskId()).map(t -> t.title()).orElse("một công việc");
         notificationFacade.notifyExtraCostApproved(new ExtraCostApprovedNotice(event.taskerId(), event.taskId(),
-                event.applicationId(), taskTitle, event.amount()));
+                event.applicationId(), taskTitle, event.minAmount(), event.maxAmount()));
     }
 }

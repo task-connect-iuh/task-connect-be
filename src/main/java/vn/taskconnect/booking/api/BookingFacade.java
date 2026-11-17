@@ -3,9 +3,11 @@ package vn.taskconnect.booking.api;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import vn.taskconnect.booking.api.dto.BookingEscrowSummary;
+import vn.taskconnect.booking.api.dto.BookingRevenuePoint;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.booking.api.dto.PosterPerformance;
 import vn.taskconnect.booking.api.dto.TaskerPerformance;
@@ -23,10 +25,23 @@ import vn.taskconnect.booking.api.dto.TaskerPerformance;
  */
 public interface BookingFacade {
 
-    /** Booking gan voi 1 application, rong neu application do chua duoc chon o UC11. */
+    /**
+     * Booking HIEN HANH cua 1 application, rong neu application do chua duoc chon o UC11.
+     *
+     * <p>Tu V138 (quyet dinh nguoi dung 2026-11-14) 1 application co the co NHIEU booking - moi
+     * lan Poster chon roi khong chuyen khoan kip 15 phut de lai 1 dong CANCELLED, cong toi da 1
+     * dong con song. "Hien hanh" = dong con song neu co, khong con thi dong GAN NHAT (ke ca khi no
+     * CANCELLED, de goi phia Poster con biet "lan truoc qua han thanh toan"). Xem
+     * BookingFacadeImpl.findEffective().
+     */
     Optional<BookingSummary> findByApplicationId(UUID applicationId);
 
-    /** Booking gan voi 1 task, rong neu task do chua tung duoc assign (UC11) - dung de Task tra winningApplicationId cho FE. */
+    /**
+     * Booking HIEN HANH cua 1 task, rong neu task do chua tung duoc assign (UC11) - dung de Task
+     * tra winningApplicationId cho FE. Cung quy tac "con song truoc, het thi gan nhat" voi
+     * findByApplicationId(): 1 task co the co nhieu booking khi Poster lan luot chon nhieu Tasker
+     * ma lan nao cung qua han thanh toan.
+     */
     Optional<BookingSummary> findByTaskId(UUID taskId);
 
     /**
@@ -213,6 +228,19 @@ public interface BookingFacade {
     void payoutReleasedEarnings(UUID applicationId);
 
     /**
+     * Thanh toan THAT da hoan tat chua cho booking cua application nay - FULL_ESCROW: payout cho
+     * Tasker da COMPLETED qua PayOS (PaymentWithdrawReconciliationJob xac nhan, khong phai webhook
+     * - xem Javadoc PaymentWithdrawReconciliationJob); FEE_ONLY_ESCROW: nghia vu phi nen tang da
+     * PAID (webhook PayOS that). false neu booking chua tung settlement (vd chua COMPLETED) hoac
+     * con dang PENDING/PROCESSING/OVERDUE. Dung de ReviewFacadeImpl.submit() khoa danh gia cho toi
+     * khi thanh toan THAT xong - tranh buoc "Thanh toan" va "Danh gia" tick cung luc o FE (bao cao
+     * nguoi dung 2026-11-10: truoc day FE cho phep danh gia ngay sau nghiem thu, khong co tin
+     * hieu rieng de tick "Thanh toan" truoc "Danh gia"). Nem BOOKING_NOT_FOUND neu application
+     * chua tung co booking.
+     */
+    boolean isSettlementComplete(UUID applicationId);
+
+    /**
      * Dong Task gan voi application nay sau khi CA HAI ben da cong khai danh gia (UC15,
      * 2026-10-14, quyet dinh nguoi dung) - goi tu ReviewFacadeImpl.submit() ngay sau khi phat
      * hien danh gia cua ca hai ben vua duoc publish() cung luc. Booking dong vai tro cau noi vi
@@ -227,6 +255,103 @@ public interface BookingFacade {
      * (booking_bookings.review_window_closed_at), dong Task va gui TaskClosedEvent; cac lan sau la no-op.
      */
     void closeTaskAfterReviews(UUID applicationId);
+
+    /**
+     * Admin ket luan REQUIRE_REDO, hoac 2 ben tu thoa thuan lam lai (chap nhan 1 de xuat redo) -
+     * COMPLETED -> IN_REWORK (them 2026-11-09, UC khieu nai "lam lai, khong hoan tien"). Goi tu
+     * ComplaintFacadeImpl (biet bookingId, khong biet applicationId) - KHONG goi nguoc lai
+     * ComplaintFacade tu module Booking (tranh circular bean dependency, Complaint da phu thuoc
+     * BookingFacade tu truoc). Nem BOOKING_NOT_FOUND neu bookingId khong ton tai,
+     * BOOKING_NOT_IN_REWORK neu booking khong dang COMPLETED hoac da dung het 1 lan lam lai.
+     */
+    BookingSummary startRework(UUID bookingId, int reworkDeadlineDays);
+
+    /**
+     * Tasker bam "Nop ket qua lam lai" - danh dau da nop, mo cua so 48h (hang so co dinh, khong
+     * phai tham so Admin) cho Poster nghiem thu lai. KHONG luu checkedItems/note/anh o day - noi
+     * goi (TaskApplicationService) tu goi tiep ComplaintFacade.recordReworkSubmission() de luu
+     * vao thread khieu nai, tranh circular bean dependency voi Complaint module. Nem
+     * BOOKING_NOT_FOUND, FORBIDDEN neu actingTaskerId khong phai tasker cua booking nay,
+     * BOOKING_NOT_IN_REWORK neu booking khong dang IN_REWORK hoac da nop roi.
+     */
+    BookingSummary submitRework(UUID applicationId, UUID actingTaskerId);
+
+    /**
+     * Poster xac nhan lam lai dat yeu cau (hoac job tu-confirm sau 48h, coi nhu dat) -
+     * IN_REWORK -> COMPLETED, KHONG doi completedAt. Nem BOOKING_NOT_FOUND, FORBIDDEN neu
+     * actingPosterId khong phai poster cua booking nay, BOOKING_NOT_IN_REWORK neu booking khong
+     * dang IN_REWORK hoac Tasker chua nop.
+     */
+    BookingSummary confirmRework(UUID applicationId, UUID actingPosterId);
+
+    /**
+     * Dong booking sau khi Admin ket luan vong phan xu thu 2 (Poster reject rework, hoac Tasker
+     * khong nop gi + requestedAmount == 0) - IN_REWORK -> COMPLETED, KHONG doi completedAt. Goi
+     * tu ComplaintFacadeImpl.giveVerdict() khi complaint.isReopened(). Nem BOOKING_NOT_FOUND neu
+     * bookingId khong ton tai.
+     */
+    void closeReworkAfterArbitration(UUID bookingId);
+
+    /**
+     * Tasker khong nop gi truoc han lam lai, VA requestedAmount cua complaint > 0 (tu dong tao
+     * RefundObligation, khong qua Admin) - IN_REWORK -> REWORK_FAILED. Goi tu
+     * BookingReworkDeadlineExpiryJob TRUOC khi goi ComplaintFacade.autoRefundOnReworkMissed(), vi
+     * job nam o module Booking (query BookingRepository) nen khong vi pham circular bean
+     * dependency khi tu goi facade cua chinh module minh. Nem BOOKING_NOT_FOUND neu bookingId
+     * khong ton tai.
+     */
+    void failRework(UUID bookingId);
+
+    /**
+     * Poster huy booking truoc gio hen (tinh nang 2026-11-11, quyet dinh nguoi dung) - CONFIRMED
+     * -> CANCELLED, dong thoi huy han Task gan voi application nay (ASSIGNED -> CANCELLED thang,
+     * qua TaskFacade.cancelAfterBookingCancelled() - SUA LAI cung ngay: ban dau mo lai ve OPEN de
+     * tim Tasker khac, nguoi dung quyet dinh KHONG ghep lai nua, coi nhu huy han luon). Luong co giu escrow
+     * thuc (FULL_ESCROW) goi them PaymentFacade.refund() (hoan DU 100%, khong tru phi) CUNG
+     * transaction nay - chi doi trang thai escrow, KHONG goi PayOS (xem Javadoc
+     * PaymentFacade.refund()); tien that chi payout ve Poster o buoc rieng
+     * {@link #payoutCancellationRefund(UUID)}. Nem BOOKING_NOT_FOUND neu application chua tung
+     * duoc chon o UC11, FORBIDDEN neu actingPosterId khong phai poster cua booking nay,
+     * BOOKING_NOT_CONFIRMED neu booking khong con dang CONFIRMED (da MOVING/ARRIVED/WORKING...),
+     * BOOKING_CANCELLATION_WINDOW_EXPIRED neu con lai it hon
+     * AdminFacade.getBookingCancellationWindowHours() gio truoc scheduledAt - qua cua so nay thi
+     * cam tuyet doi, khong co duong complaint/admin (quyet dinh nguoi dung).
+     */
+    BookingSummary cancelByPoster(UUID applicationId, UUID actingPosterId);
+
+    /**
+     * Buoc 2 cua huy booking - chi ho PayOS thuc hoan tien ve dung tai khoan nguon Poster, uy
+     * quyen PaymentFacade.payoutEscrowRefund(). Goi SAU khi cancelByPoster() da commit (controller
+     * goi 2 buoc lien tiep, KHONG cung 1 transaction - cam goi API ben ngoai trong transaction
+     * dang mo). KHONG lam gi voi luong FEE_ONLY_ESCROW (chua tung giu tien thuc). KHONG
+     * @Transactional. Idempotent, an toan goi lai (EscrowRefundPayoutJob tu dong retry neu PayOS
+     * loi tam thoi). Nem BOOKING_NOT_FOUND neu application chua tung duoc chon o UC11.
+     */
+    void payoutCancellationRefund(UUID applicationId);
+
+    /**
+     * Anh chup so luong booking theo tung trang thai HIEN TAI (khong loc theo thoi gian) - dung
+     * boi AdminDashboardService cho donut "Phan bo trang thai Booking" (xem
+     * design_handoff_admin_dashboard/README.md muc 2/6). Tra du moi gia tri cua
+     * {@link BookingStatus}, ke ca 0, de legend FE on dinh.
+     */
+    Map<BookingStatus, Long> countBookingsByStatus();
+
+    /**
+     * Thoi diem tao cua moi booking trong khoang {@code [from, to)} - dung boi
+     * AdminDashboardService de gom nhom "Booking moi" theo Ngay/Thang/Quy/Nam (admin tu bucket).
+     */
+    List<Instant> listBookingCreatedTimestamps(Instant from, Instant to);
+
+    /**
+     * Cac booking COMPLETED co {@code completedAt} trong khoang {@code [from, to)} - dung boi
+     * AdminDashboardService de tinh lai doanh thu phi nen tang (phi khong luu san tren Booking).
+     * Moi phan tu mang theo {@code feeBaseAmount}/{@code platformFeeRate} da chot san tren chinh
+     * booking do - admin layer tu nhan + lam tron XUONG TUNG booking roi moi cong tong, dung dung
+     * cong thuc trong {@code BookingFacadeImpl.confirmCompletion()} (xem Javadoc
+     * BookingRevenuePoint).
+     */
+    List<BookingRevenuePoint> listCompletedBookingRevenuePoints(Instant from, Instant to);
 
     /**
      * Toi da {@code limit} booking da COMPLETED, chua chot cua so danh gia va da qua han (completedAt +

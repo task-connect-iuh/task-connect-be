@@ -37,6 +37,8 @@ class ServiceCategoryServiceTest {
             setField(category, "id", id);
             setField(category, "code", code);
             setField(category, "name", name);
+            setField(category, "description", null);
+            setField(category, "keywords", null);
             setField(category, "minExperienceYears", minExperienceYears);
             setField(category, "active", true);
             return category;
@@ -76,6 +78,7 @@ class ServiceCategoryServiceTest {
 
         List<ServiceCategorySummary> result = facade.listActiveServiceCategories();
 
-        assertThat(result).containsExactly(new ServiceCategorySummary(categoryId, "DIEN_LANH", "Điện lạnh", null, null, 2));
+        assertThat(result)
+                .containsExactly(new ServiceCategorySummary(categoryId, "DIEN_LANH", "Điện lạnh", null, null, 2));
     }
 }

@@ -13,8 +13,11 @@ import org.springframework.stereotype.Service;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.common.time.AppTimeZone;
 import vn.taskconnect.notification.api.NotificationFacade;
+import vn.taskconnect.notification.api.NotificationRecipientRole;
 import vn.taskconnect.notification.api.NotificationType;
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
+import vn.taskconnect.notification.api.dto.BookingCancelledByPosterNotice;
+import vn.taskconnect.notification.api.dto.EscrowPaymentExpiredNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingScheduleReminderNotice;
 import vn.taskconnect.notification.api.dto.BookingTaskerArrivedNotice;
@@ -23,6 +26,10 @@ import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
 import vn.taskconnect.notification.api.dto.CertificationApprovedNotice;
 import vn.taskconnect.notification.api.dto.CertificationRejectedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintFiledNotice;
+import vn.taskconnect.notification.api.dto.ComplaintProposalReceivedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintProposalRejectedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintVerdictGivenNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostApprovedNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostRejectedNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostSubmittedNotice;
@@ -42,7 +49,6 @@ import vn.taskconnect.notification.api.dto.ReviewInvitedNotice;
 import vn.taskconnect.notification.api.dto.ReviewReceivedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationCreatedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationRejectedAutoNotice;
-import vn.taskconnect.notification.api.dto.TaskApplicationRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationRejectedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationWithdrawnNotice;
 import vn.taskconnect.notification.api.dto.TaskAssignedNotice;
@@ -51,13 +57,9 @@ import vn.taskconnect.notification.api.dto.TaskClosedNotice;
 import vn.taskconnect.notification.api.dto.TaskExpiredNotice;
 import vn.taskconnect.notification.api.dto.TaskOverdueNotice;
 import vn.taskconnect.notification.api.dto.TaskUrgentNotice;
-import vn.taskconnect.notification.api.dto.TaskRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
+import vn.taskconnect.notification.api.dto.TaskInviteNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteAcceptedNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteDeclinedNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteReceivedNotice;
 import vn.taskconnect.notification.entity.NotificationItem;
 import vn.taskconnect.notification.infrastructure.EmailDeliveryException;
 import vn.taskconnect.notification.infrastructure.EmailOtpTemplate;
@@ -190,15 +192,61 @@ class NotificationFacadeImpl implements NotificationFacade {
         }
     }
 
+    /**
+     * Loai thong bao DUY NHAT trong app gui kem email - giu lai hanh vi cua notifyTaskerInvited()
+     * cu (module Matching, da xoa) vi loi moi truc tiep la viec Tasker khong he mong doi, co the
+     * nhieu ngay khong mo app, va chi co 24h de phan hoi truoc khi tu het han. Dong
+     * notification_items ghi TRUOC (loi o day nem ra ngoai nhu moi method record() khac), email
+     * gui sau va loi chi log - mat email khong duoc lam mat thong bao trong app.
+     */
     @Override
-    public void notifyTaskerInvited(TaskerInviteNotice notice) {
+    public void notifyTaskInviteReceived(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_RECEIVED,
+                notice.counterpartName() + " mời bạn nhận việc \"" + notice.taskTitle() + "\"",
+                "Xem chi tiết và phản hồi trước khi lời mời hết hạn.", notice.taskId(), notice.applicationId(),
+                false);
+        if (notice.recipientEmail() == null) {
+            // Khong doc duoc tai khoan (khong nen xay ra) - dong thong bao trong app o tren da
+            // ghi xong, chi bo qua phan email thay vi nem NPE vao executor @Async.
+            return;
+        }
         try {
             emailSender.send(notice.recipientEmail(), template.taskerInvitedSubject(),
                     template.taskerInvitedBody(notice.taskTitle()));
         } catch (EmailDeliveryException | MailException ex) {
-            log.error("Gui thong bao moi lam viec that bai cho account {}: {}",
-                    notice.accountId(), ex.getMessage(), ex);
+            log.error("Gui email thong bao moi lam viec that bai cho account {}: {}",
+                    notice.recipientId(), ex.getMessage(), ex);
         }
+    }
+
+    @Override
+    public void notifyTaskInviteAccepted(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_ACCEPTED,
+                notice.counterpartName() + " đã nhận lời mời cho \"" + notice.taskTitle() + "\"",
+                "Chọn người này để giữ tiền và chốt lịch hẹn.", notice.taskId(), notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyTaskInviteDeclined(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_DECLINED,
+                notice.counterpartName() + " đã từ chối lời mời cho \"" + notice.taskTitle() + "\"",
+                "Bạn có thể mời một Tasker khác cho công việc này.", notice.taskId(), notice.applicationId(),
+                false);
+    }
+
+    @Override
+    public void notifyTaskInviteExpired(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_EXPIRED,
+                "Lời mời gửi " + notice.counterpartName() + " đã hết hạn",
+                "Tasker này không phản hồi. Bạn có thể mời lại hoặc mời người khác.", notice.taskId(),
+                notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyTaskInviteRevoked(TaskInviteNotice notice) {
+        record(notice.recipientId(), NotificationType.TASK_INVITE_REVOKED,
+                notice.counterpartName() + " đã thu hồi lời mời cho \"" + notice.taskTitle() + "\"",
+                "Lời mời này không còn hiệu lực.", notice.taskId(), notice.applicationId(), false);
     }
 
     @Override
@@ -221,7 +269,8 @@ class NotificationFacadeImpl implements NotificationFacade {
     @Override
     public void notifyExtraCostApproved(ExtraCostApprovedNotice notice) {
         record(notice.taskerId(), NotificationType.EXTRA_COST_APPROVED, "Chi phí phát sinh đã được duyệt",
-                formatVnd(notice.amount()) + " đã được chấp nhận cho \"" + notice.taskTitle() + "\".",
+                "Khoảng giá " + formatVnd(notice.minAmount()) + " - " + formatVnd(notice.maxAmount())
+                        + " đã được duyệt cho \"" + notice.taskTitle() + "\". Hãy xác nhận giá thực tế trong 6 giờ.",
                 notice.taskId(), notice.applicationId(), false);
     }
 
@@ -262,6 +311,27 @@ class NotificationFacadeImpl implements NotificationFacade {
         record(notice.taskerId(), NotificationType.BOOKING_COMPLETED,
                 "Người đăng đã xác nhận hoàn tất \"" + notice.taskTitle() + "\"",
                 body, notice.taskId(), notice.applicationId(), cash);
+    }
+
+    @Override
+    public void notifyBookingCancelledByPoster(BookingCancelledByPosterNotice notice) {
+        record(notice.taskerId(), NotificationType.BOOKING_CANCELLED_BY_POSTER,
+                "\"" + notice.taskTitle() + "\" đã bị huỷ lịch hẹn",
+                "Người đăng đã huỷ lịch hẹn trước giờ hẹn.", notice.taskId(), notice.applicationId(), false);
+    }
+
+    /**
+     * Thong bao cho Poster biet lan chon ung vien vua roi khong thanh vi khong chuyen khoan kip han
+     * giu tien. isMoney = false co y: Poster KHONG bi tru dong nao (hold ket thuc o FAILED, chua
+     * bao gio co tien vao), to vang la noi sai ve tien. applicationId gui kem de FE mo dung the ung
+     * vien - sau V138 Poster co the bam "Chon nguoi nay" lai chinh ung vien do.
+     */
+    @Override
+    public void notifyEscrowPaymentExpired(EscrowPaymentExpiredNotice notice) {
+        record(notice.posterId(), NotificationType.ESCROW_PAYMENT_EXPIRED,
+                "Hết hạn thanh toán cho \"" + notice.taskTitle() + "\"",
+                "Lịch hẹn đã bị huỷ vì chưa nhận được tiền giữ tạm. Bạn không bị trừ tiền và có thể chọn lại.",
+                notice.taskId(), notice.applicationId(), false);
     }
 
     @Override
@@ -427,21 +497,6 @@ class NotificationFacadeImpl implements NotificationFacade {
     }
 
     @Override
-    public void notifyTaskRejectedByAdmin(TaskRejectedByAdminNotice notice) {
-        record(notice.posterId(), NotificationType.TASK_REJECTED_BY_ADMIN,
-                "\"" + notice.taskTitle() + "\" bị quản trị viên từ chối",
-                "Xem lý do từ chối trong chi tiết công việc.", notice.taskId(), null, false);
-    }
-
-    @Override
-    public void notifyTaskApplicationRejectedByAdmin(TaskApplicationRejectedByAdminNotice notice) {
-        record(notice.taskerId(), NotificationType.TASK_APPLICATION_REJECTED_BY_ADMIN,
-                "\"" + notice.taskTitle() + "\" bị quản trị viên từ chối",
-                "Quản trị viên đã từ chối công việc này sau khi kiểm duyệt.", notice.taskId(),
-                notice.applicationId(), false);
-    }
-
-    @Override
     public void notifyRescheduleProposalCreated(RescheduleProposalCreatedNotice notice) {
         boolean alreadyRead = chatFacade.isViewingChannel(notice.recipientAccountId(), notice.applicationId());
         recordReplacing(notice.recipientAccountId(), NotificationType.RESCHEDULE_PROPOSAL_CREATED, notice.taskId(),
@@ -509,29 +564,6 @@ class NotificationFacadeImpl implements NotificationFacade {
     }
 
     @Override
-    public void notifyTaskerInviteReceived(TaskerInviteReceivedNotice notice) {
-        record(notice.taskerId(), NotificationType.TASKER_INVITE_RECEIVED,
-                "Bạn được mời làm \"" + notice.taskTitle() + "\"",
-                "Xem chi tiết công việc và phản hồi lời mời.", notice.taskId(), null, false);
-    }
-
-    @Override
-    public void notifyTaskerInviteAccepted(TaskerInviteAcceptedNotice notice) {
-        record(notice.posterId(), NotificationType.TASKER_INVITE_ACCEPTED,
-                notice.taskerName() + " đã nhận lời mời làm \"" + notice.taskTitle() + "\"",
-                "Công việc đã được giao. Xem lịch hẹn và trao đổi với Tasker.", notice.taskId(),
-                notice.applicationId(), false);
-    }
-
-    @Override
-    public void notifyTaskerInviteDeclined(TaskerInviteDeclinedNotice notice) {
-        recordGrouped(notice.posterId(), NotificationType.TASKER_INVITE_DECLINED, notice.taskId(), null,
-                count -> groupedActor(notice.taskerName(), count) + " đã từ chối lời mời làm \"" + notice.taskTitle()
-                        + "\"",
-                count -> "Bạn có thể mời Tasker khác cho công việc này.", false);
-    }
-
-    @Override
     public void notifyExtraCostSubmitted(ExtraCostSubmittedNotice notice) {
         boolean alreadyRead = chatFacade.isViewingChannel(notice.posterId(), notice.applicationId());
         // Khong co chatMessageId nen goi thang overload 9-param (xem canh bao o notifyTaskTimeReconfirmed()).
@@ -571,6 +603,47 @@ class NotificationFacadeImpl implements NotificationFacade {
                 "Nhắc lịch: " + notice.taskerName() + " sẽ có mặt lúc " + when,
                 "Cho việc \"" + notice.taskTitle() + "\". Hãy sắp xếp để có người ở nơi làm việc đón Tasker.",
                 notice.taskId(), notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyComplaintFiled(ComplaintFiledNotice notice) {
+        recordComplaint(notice.taskerId(), NotificationType.COMPLAINT_FILED, NotificationRecipientRole.TASKER,
+                "Có khiếu nại mới cho một công việc đã hoàn tất",
+                "Người đăng đã mở khiếu nại. Vào xem chi tiết và phản hồi.", notice.complaintId(), false);
+    }
+
+    @Override
+    public void notifyComplaintProposalReceived(ComplaintProposalReceivedNotice notice) {
+        String body = notice.isRedoOffer()
+                ? notice.senderName() + " đề xuất làm lại, không hoàn tiền."
+                : notice.senderName() + " đề xuất hoàn " + formatVnd(notice.amount()) + ".";
+        recordComplaint(notice.recipientAccountId(), NotificationType.COMPLAINT_PROPOSAL_RECEIVED,
+                notice.recipientRole(), "Có đề xuất thương lượng mới", body, notice.complaintId(),
+                !notice.isRedoOffer());
+    }
+
+    @Override
+    public void notifyComplaintProposalRejected(ComplaintProposalRejectedNotice notice) {
+        recordComplaint(notice.recipientAccountId(), NotificationType.COMPLAINT_PROPOSAL_REJECTED,
+                notice.recipientRole(), notice.rejecterName() + " đã từ chối đề xuất thương lượng",
+                "Bạn có thể gửi một đề xuất khác hoặc yêu cầu Admin phân xử.", notice.complaintId(), false);
+    }
+
+    @Override
+    public void notifyComplaintVerdictGiven(ComplaintVerdictGivenNotice notice) {
+        boolean isPoster = notice.recipientRole() == NotificationRecipientRole.POSTER;
+        String body = switch (notice.verdictType()) {
+            case "REFUND_POSTER" -> isPoster
+                    ? "Bạn được hoàn " + formatVnd(notice.refundAmount()) + "."
+                    : "Bạn cần hoàn " + formatVnd(notice.refundAmount()) + " cho người đăng.";
+            case "REQUIRE_REDO" -> isPoster
+                    ? "Admin yêu cầu Tasker làm lại theo các hạng mục đã nêu."
+                    : "Bạn cần làm lại theo các hạng mục Admin đã yêu cầu.";
+            default -> "Khiếu nại đã bị từ chối.";
+        };
+        recordComplaint(notice.recipientAccountId(), NotificationType.COMPLAINT_VERDICT_GIVEN,
+                notice.recipientRole(), "Admin đã ra kết luận khiếu nại", body, notice.complaintId(),
+                "REFUND_POSTER".equals(notice.verdictType()));
     }
 
     @Override
@@ -718,6 +791,24 @@ class NotificationFacadeImpl implements NotificationFacade {
         itemRepository.save(item);
         long unreadCount = itemRepository.countByRecipientAccountIdAndReadAtIsNull(recipientAccountId);
         realtimePublisher.publishNew(recipientAccountId, type, taskId, applicationId, unreadCount);
+    }
+
+    /**
+     * Dung cho 4 loai COMPLAINT_* - khac 3 overload record() ben tren vi recipientRole luon biet
+     * CHAC CHAN ngay tai noi goi (Complaint chi co dung 2 phia la Poster/Tasker cua chinh no, khong
+     * can RecipientRoleResolver tra cuu qua TaskFacade nhu cac loai khac), va gan voi complaintId
+     * thay vi taskId/applicationId/chatMessageId (ca 3 deu null) - xem Javadoc truong
+     * NotificationItem.complaintId.
+     */
+    private void recordComplaint(UUID recipientAccountId, NotificationType type,
+            NotificationRecipientRole recipientRole, String title, String body, UUID complaintId,
+            boolean moneyRelated) {
+        Instant now = clock.instant();
+        NotificationItem item = NotificationItem.create(UUID.randomUUID(), recipientAccountId, type, recipientRole,
+                title, body, null, null, null, complaintId, moneyRelated, now);
+        itemRepository.save(item);
+        long unreadCount = itemRepository.countByRecipientAccountIdAndReadAtIsNull(recipientAccountId);
+        realtimePublisher.publishNew(recipientAccountId, type, null, null, unreadCount);
     }
 
     /** Dinh dang tien theo .claude/rules/22-vietnamese-copy.md - trung voi ChatSystemMessages.formatVnd() nhung khong tai su dung duoc vi method do private va khac module. */

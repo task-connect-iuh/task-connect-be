@@ -1,5 +1,6 @@
 package vn.taskconnect.user.api;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -87,4 +88,20 @@ public interface UserFacade {
      * so nhung chua khai bao toa do (tai khoan cu truoc khi form Ho so bat buoc chon dia chi).
      */
     Optional<TaskerLocationSummary> findOwnLocation(UUID accountId);
+
+    /**
+     * Tasker nay dang bi che tai khoa nhan viec moi khong (sanctionedUntil con hieu luc) - dung
+     * cho gate TaskApplicationService.apply()/acceptInvite() (truoc 2026-11-16 la
+     * TaskerInviteService.accept() cua module Matching, da xoa). False neu chua tung
+     * co ho so hoac khong dang bi che tai.
+     */
+    boolean isSanctioned(UUID accountId);
+
+    /**
+     * Admin dat/xoa han che tai nhan viec moi cho 1 Tasker - goi tu ComplaintFacadeImpl.giveVerdict()
+     * khi sanctionDays > 0 (until = now + sanctionDays), until null de xoa che tai. Khong lam gi
+     * neu accountId chua tung co ho so (bat bien he thong, khong nen xay ra - Tasker luon co ho so
+     * tu luc dang ky).
+     */
+    void sanctionUntil(UUID accountId, Instant until);
 }

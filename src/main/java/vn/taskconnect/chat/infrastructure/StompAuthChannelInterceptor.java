@@ -9,8 +9,10 @@ import org.springframework.messaging.MessagingException;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.stereotype.Component;
+import vn.taskconnect.complaint.api.ComplaintFacade;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 import vn.taskconnect.security.jwt.JwtTokenProvider;
 import vn.taskconnect.task.api.TaskFacade;
@@ -31,9 +33,20 @@ import vn.taskconnect.task.api.dto.TaskApplicationParties;
  * "booking" de tai su dung dung 1 gate da co, xem ReviewRealtimePublisher) - tat ca them cung
  * ly do: ben khong hanh dong khong phai tai lai trang - ben canh "/topic/chat/{applicationId}"
  * da co - dung chung 1 gate Poster/Tasker cua application qua TaskFacade.getApplicationParties(),
- * vi ca 4 kenh deu khoa theo dung applicationId. Dat chung trong class nay (khong tach rieng
- * theo tung module) vi day la ha tang WebSocket DUY NHAT cua toan he thong, khong phai nghiep
- * vu cua rieng Chat.
+ * vi ca 4 kenh deu khoa theo dung applicationId.
+ *
+ * <p>Tu 2026-11-06 them "/topic/complaints/{complaintId}" VA "/topic/complaints/{complaintId}/
+ * status" (xem ComplaintWebSocketPublisher) - khoa theo complaintId, nguoi duoc subscribe la
+ * Poster/Tasker cua CHINH khieu nai do hoac bat ky ai mang vai tro ADMIN (ComplaintFacade.
+ * isParticipantOrAdmin()), vi day la kenh chat 3 ben (Poster, Tasker, Admin), khac 4 kenh tren
+ * chi 2 ben. Truoc do destination nay khong khop CHAT_TOPIC_PREFIX/BOOKING_TOPIC_PREFIX nao nen
+ * khong bi chan - bat ky tai khoan da dang nhap nao cung subscribe duoc khieu nai cua nguoi
+ * khac, da vit lai thanh 1 lo hong, gio cham gate nhu cac kenh con lai.
+ *
+ * <p>Dat chung trong class nay (khong tach rieng theo tung module) vi day la ha tang WebSocket
+ * DUY NHAT cua toan he thong, khong phai nghiep vu cua rieng Chat - Chat goi qua TaskFacade
+ * (cua module Task) va ComplaintFacade (cua module Complaint) giong nhu moi module khac, khong
+ * dung truc tiep entity/repository cua 2 module do.
  */
 @Component
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
@@ -41,13 +54,23 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private static final String CHAT_TOPIC_PREFIX = "/topic/chat/";
     private static final String BOOKING_TOPIC_PREFIX = "/topic/booking/";
     private static final String[] BOOKING_TOPIC_SUFFIXES = { "/location", "/status", "/reviews" };
+    private static final String COMPLAINT_TOPIC_PREFIX = "/topic/complaints/";
+    private static final String COMPLAINT_STATUS_SUFFIX = "/status";
 
     private final JwtTokenProvider tokenProvider;
     private final TaskFacade taskFacade;
+    private final ComplaintFacade complaintFacade;
 
-    public StompAuthChannelInterceptor(JwtTokenProvider tokenProvider, TaskFacade taskFacade) {
+    // @Lazy bat buoc: ComplaintFacadeImpl -> BookingFacadeImpl -> BookingRealtimePublisher ->
+    // DelegatingWebSocketMessageBrokerConfiguration -> WebSocketConfig -> chinh
+    // StompAuthChannelInterceptor nay, tao vong lap neu inject ComplaintFacade truc tiep (eager)
+    // - phat hien luc khoi dong context 2026-11-06, cung pattern @Lazy da dung o
+    // PaymentFacadeImpl (vi ComplaintFacade cung nam trong vong goi nguoc do).
+    public StompAuthChannelInterceptor(JwtTokenProvider tokenProvider, TaskFacade taskFacade,
+            @Lazy ComplaintFacade complaintFacade) {
         this.tokenProvider = tokenProvider;
         this.taskFacade = taskFacade;
+        this.complaintFacade = complaintFacade;
     }
 
     @Override
@@ -85,7 +108,13 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
      * che convertAndSendToUser cua Spring, khong can kiem tra them o day.
      */
     private void authorizeSubscribe(StompHeaderAccessor accessor) {
-        UUID applicationId = extractScopedApplicationId(accessor.getDestination());
+        String destination = accessor.getDestination();
+        UUID complaintId = extractComplaintId(destination);
+        if (complaintId != null) {
+            authorizeComplaintSubscribe(accessor, complaintId);
+            return;
+        }
+        UUID applicationId = extractScopedApplicationId(destination);
         if (applicationId == null) {
             return;
         }
@@ -96,6 +125,26 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         if (!allowed) {
             throw new MessagingException("CHT-403-FORBIDDEN_CHANNEL: khong co quyen xem kenh nay");
         }
+    }
+
+    /** Rieng cho "/topic/complaints/{id}" va "/topic/complaints/{id}/status" - xem ComplaintFacade.isParticipantOrAdmin(). */
+    private void authorizeComplaintSubscribe(StompHeaderAccessor accessor, UUID complaintId) {
+        UUID accountId = resolveAccountId(accessor.getUser());
+        boolean allowed = accountId != null && complaintFacade.isParticipantOrAdmin(complaintId, accountId);
+        if (!allowed) {
+            throw new MessagingException("CHT-403-FORBIDDEN_CHANNEL: khong co quyen xem kenh nay");
+        }
+    }
+
+    /** Tach complaintId tu "/topic/complaints/{uuid}" hoac "/topic/complaints/{uuid}/status" - null neu khong khop. */
+    private UUID extractComplaintId(String destination) {
+        if (destination == null || !destination.startsWith(COMPLAINT_TOPIC_PREFIX)) {
+            return null;
+        }
+        String rest = destination.substring(COMPLAINT_TOPIC_PREFIX.length());
+        String idPart = rest.endsWith(COMPLAINT_STATUS_SUFFIX)
+                ? rest.substring(0, rest.length() - COMPLAINT_STATUS_SUFFIX.length()) : rest;
+        return parseUuid(idPart);
     }
 
     /** Bore token khoi header "Bearer <token>" va xac thuc qua JwtTokenProvider - null neu thieu/sai. */

@@ -91,6 +91,11 @@ public class AiSuggestionService {
         return responses;
     }
 
+    // Da xoa invalidateCache(taskId) (2026-11-16): caller duy nhat la TaskerInviteService.create()
+    // cua luong moi trung lap, nay khong con. Khong noi lai sang TaskApplicationService.invite():
+    // SuggestedTaskerResponse khong chua trang thai "da moi" nen mot loi moi moi KHONG lam cache
+    // sai lech - FE tu doc trang thai da moi tu danh sach ung vien (xem getTaskApplicants).
+
     /**
      * Do khop cua MOT SO Tasker voi cong viec cua Poster (2026-11-11, thanh "N% khop ky nang" tren the ung vien): fitPercent =
      * structuredScore (khoang cach/kinh nghiem/lich ranh) quy ra %, ly do/diem luu y lay tu template tren cac facts da tinh -
@@ -115,12 +120,6 @@ public class AiSuggestionService {
                     templateReasons(candidate), templateConcerns(candidate), candidate.distanceKm()));
         }
         return responses;
-    }
-
-    /** Xoa cache goi y (ca 2 bien the mac dinh/expand) cua mot Task - goi khi co loi moi moi duoc tao cho task do (xem TaskerInviteService.create()). */
-    void invalidateCache(UUID taskId) {
-        cache.remove(new CacheKey(taskId, false));
-        cache.remove(new CacheKey(taskId, true));
     }
 
     /** Tinh danh sach goi y tu dau: xep hang (buoc 1+2) roi sinh ly do (buoc 3, uu tien Groq, fallback template). */

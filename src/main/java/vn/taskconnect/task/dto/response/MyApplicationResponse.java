@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import vn.taskconnect.booking.api.BookingStatus;
+import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.task.api.SuppliesStatus;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
@@ -49,19 +50,24 @@ import vn.taskconnect.user.api.LocationType;
  * thoi gian nay de gop banner "doi thoi gian" va "de xuat gia" thanh 1 the duy nhat, sap xep thu
  * tu hien thi theo thoi gian xay ra truoc-sau thay vi thu tu co dinh (yeu cau nguoi dung, man
  * ApplicationRow o TaskerJobsPage.tsx).
- * taskRejectionReason/taskCancelReason/taskReviewedAt them (2026-10-13, yeu cau nguoi dung) -
- * doc lai Task.rejectionReason/cancelReason/reviewedAt (da co san tu truoc, TaskResponse ben
- * Poster da dung) de FE dung cho the "Ung tuyen da dong" cua Tasker khi task bi Admin tu choi
- * hoac Poster huy - taskReviewedAt la thoi diem Admin xu ly hau kiem gan nhat (chi khac null khi
- * task da tung bi Admin tu choi/xac nhan khong vi pham), dung lam moc thoi gian cho truong hop
- * taskStatus=REJECTED vi don ung tuyen khong co respondedAt rieng cho su kien nay (status cua
- * chinh don khong doi khi Admin tu choi CA cong viec).
+ * taskCancelReason them (2026-10-13, yeu cau nguoi dung) - doc lai Task.cancelReason (da co
+ * san tu truoc, TaskResponse ben Poster da dung) de FE dung cho the "Ung tuyen da dong" cua
+ * Tasker khi Poster huy viec.
  * distanceKm them (2026-10-15, yeu cau nguoi dung) - khoang cach haversine giua toa do ho so
  * Tasker (UserFacade.findOwnLocation) va taskLat/taskLng, dung cho the "Viec cua toi" o
  * TaskerJobsPage.tsx. Null neu Tasker chua khai bao toa do trong ho so (tai khoan cu) - FE an
  * han muc khoang cach trong truong hop nay thay vi hien gia tri sai/gia doan (quyet dinh
  * nguoi dung, lien quan OQ-02 nhung la hien thi thong tin don thuan, khong phai loc/sap xep
  * theo ban kinh nen khong bi chan boi cau hoi do).
+ * bookingCompletedAt them (module Khieu nai) - null khi hasBooking=false/booking chua
+ * COMPLETED, nguoc lai la moc "Xac nhan hoan tat" that cua booking, cung nguon du lieu voi
+ * TaskApplicationResponse.bookingCompletedAt ben phia Poster - dung de man chi tiet khieu nai
+ * (KhieuNaiDetailPage.tsx) hien the "DA GIAI NGAN" o ca 2 phia.
+ * paymentMethod them (module Khieu nai, 2026-11-09) - cung nguon du lieu voi
+ * TaskApplicationResponse.paymentMethod ben phia Poster (BookingSummary.paymentMethod), null khi
+ * hasBooking=false. FE dung de tinh dung ty le chia hoan tien 92/8 (FULL_ESCROW) hay Tasker tra
+ * lai toan bo (FEE_ONLY_ESCROW) o man khieu nai - truoc khi co field nay FE luon mac dinh coi
+ * nhu FULL_ESCROW du booking la FEE_ONLY_ESCROW (nguoi dung bao loi 2026-11-09).
  * pendingRescheduleProposedTime them (2026-10-27, yeu cau nguoi dung) - gio lam viec moi ma POSTER
  * de xuat (RESCHEDULE_PROPOSAL dang PROPOSED, Tasker chua tra loi), doc qua
  * ChatFacade.findPendingRescheduleProposals(). null khi khong co de xuat nao, HOAC de xuat do chinh
@@ -103,9 +109,7 @@ public record MyApplicationResponse(
         TaskApplicationInitiator pendingProposalProposedBy,
         Instant timeChangedAt,
         Instant pendingProposalAt,
-        String taskRejectionReason,
         String taskCancelReason,
-        Instant taskReviewedAt,
         Double distanceKm,
         Instant pendingRescheduleProposedTime,
         // Moc NGAY tien (2026-10-28, khoi "Thong ke" o Tong quan) - cung nghia voi
@@ -119,6 +123,14 @@ public record MyApplicationResponse(
         boolean timeChangePending,
         boolean priceRejectionPending,
         // Viec gap (2026-11-15, V115) - xem TaskResponse.urgent; de the viec cua Tasker hien nhan "Viec gap".
-        boolean taskUrgent
+        boolean taskUrgent,
+        Instant bookingCompletedAt,
+        PaymentMethod paymentMethod,
+        // Them 2026-11-09 (rework "lam lai, khong hoan tien") - cung nguon du lieu voi
+        // TaskApplicationResponse ben phia Poster (xem Javadoc do).
+        Instant reworkDueAt,
+        Instant reworkSubmittedAt,
+        Instant reworkReviewDueAt,
+        int reworkCount
 ) {
 }

@@ -1,6 +1,7 @@
 package vn.taskconnect.notification.api;
 
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
+import vn.taskconnect.notification.api.dto.BookingCancelledByPosterNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingScheduleReminderNotice;
 import vn.taskconnect.notification.api.dto.BookingTaskerArrivedNotice;
@@ -9,6 +10,11 @@ import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
 import vn.taskconnect.notification.api.dto.CertificationApprovedNotice;
 import vn.taskconnect.notification.api.dto.CertificationRejectedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintFiledNotice;
+import vn.taskconnect.notification.api.dto.ComplaintProposalReceivedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintProposalRejectedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintVerdictGivenNotice;
+import vn.taskconnect.notification.api.dto.EscrowPaymentExpiredNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostApprovedNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostRejectedNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostSubmittedNotice;
@@ -28,7 +34,6 @@ import vn.taskconnect.notification.api.dto.ReviewInvitedNotice;
 import vn.taskconnect.notification.api.dto.ReviewReceivedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationCreatedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationRejectedAutoNotice;
-import vn.taskconnect.notification.api.dto.TaskApplicationRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationRejectedNotice;
 import vn.taskconnect.notification.api.dto.TaskApplicationWithdrawnNotice;
 import vn.taskconnect.notification.api.dto.TaskAssignedNotice;
@@ -37,13 +42,9 @@ import vn.taskconnect.notification.api.dto.TaskExpiredNotice;
 import vn.taskconnect.notification.api.dto.TaskOverdueNotice;
 import vn.taskconnect.notification.api.dto.TaskUrgentNotice;
 import vn.taskconnect.notification.api.dto.TaskClosedNotice;
-import vn.taskconnect.notification.api.dto.TaskRejectedByAdminNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
+import vn.taskconnect.notification.api.dto.TaskInviteNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteAcceptedNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteDeclinedNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteNotice;
-import vn.taskconnect.notification.api.dto.TaskerInviteReceivedNotice;
 
 /**
  * Be mat cong khai duy nhat cua module Notification. Module khac chi duoc goi qua day,
@@ -95,11 +96,26 @@ public interface NotificationFacade {
     void sendEmailChangedNotices(EmailChangedNotice notice);
 
     /**
-     * Bao Tasker biet ho vua duoc mot Task Poster moi lam truc tiep mot cong viec (module
-     * Matching, luong "Poster moi Tasker" - xem TaskerInviteCreatedEvent). Cung dieu kien
-     * goi va cam ket khong nem exception nhu sendEmailVerificationOtp.
+     * Bao Tasker biet ho vua duoc mot Poster moi truc tiep nhan mot cong viec (luong "Poster
+     * moi Tasker", xem TaskInviteCreatedEvent) - ghi 1 dong notification_items VA gui 1 email.
+     *
+     * <p>Thay cho notifyTaskerInvited() cua module Matching (da xoa 2026-11-16 cung voi ca
+     * luong moi trung lap, xem docs/PROGRESS-AI-MATCHING-MODULE.md). Khac biet: method cu CHI
+     * gui email - Tasker khong he thay loi moi o chuong thong bao trong app.
      */
-    void notifyTaskerInvited(TaskerInviteNotice notice);
+    void notifyTaskInviteReceived(TaskInviteNotice notice);
+
+    /** Ghi 1 thong bao cho Poster khi Tasker chap nhan loi moi truc tiep (don chuyen INVITED -> PENDING). */
+    void notifyTaskInviteAccepted(TaskInviteNotice notice);
+
+    /** Ghi 1 thong bao cho Poster khi Tasker tu choi loi moi truc tiep. */
+    void notifyTaskInviteDeclined(TaskInviteNotice notice);
+
+    /** Ghi 1 thong bao cho Poster khi loi moi truc tiep tu dong het han vi Tasker im lang. */
+    void notifyTaskInviteExpired(TaskInviteNotice notice);
+
+    /** Ghi 1 thong bao cho Tasker khi Poster tu thu hoi loi moi ho chua phan hoi. */
+    void notifyTaskInviteRevoked(TaskInviteNotice notice);
 
     /**
      * Ghi 1 dong vao trung tam thong bao (UC17, notification_items) khi co Tasker vua ung
@@ -129,6 +145,12 @@ public interface NotificationFacade {
      * kem loi nhac danh gia, don tra tien mat kem loi nhac nop phi nen tang + danh gia (to vang, lien quan tien).
      */
     void notifyBookingCompleted(BookingCompletedNotice notice);
+
+    /** Ghi 1 thong bao "da huy lich hen" cho Tasker khi Poster vua huy 1 booking dang CONFIRMED truoc gio hen. */
+    void notifyBookingCancelledByPoster(BookingCancelledByPosterNotice notice);
+
+    /** Ghi 1 thong bao "het han chuyen khoan giu tien" cho POSTER khi booking PENDING_ESCROW vua bi huy - khong phai thong bao tien (Poster chua bi tru dong nao), xem Javadoc EscrowPaymentExpiredEvent. */
+    void notifyEscrowPaymentExpired(EscrowPaymentExpiredNotice notice);
 
     /** Ghi 1 thong bao "nhan tien" cho Tasker - luon to vang (lien quan tien, rule 20-design-system.md). */
     void notifyPaymentReleased(PaymentReleasedNotice notice);
@@ -178,12 +200,6 @@ public interface NotificationFacade {
     /** Ghi 1 thong bao "da giao cho nguoi khac" cho tung Tasker thua khi Poster chon xong nguoi khac (UC11). */
     void notifyTaskApplicationRejectedAuto(TaskApplicationRejectedAutoNotice notice);
 
-    /** Ghi 1 thong bao "viec bi Admin tu choi" cho Poster chu task. */
-    void notifyTaskRejectedByAdmin(TaskRejectedByAdminNotice notice);
-
-    /** Ghi 1 thong bao "viec bi Admin tu choi" cho tung Tasker con don active cua task do. */
-    void notifyTaskApplicationRejectedByAdmin(TaskApplicationRejectedByAdminNotice notice);
-
     /** Ghi 1 thong bao "co de xuat doi lich moi" cho ben con lai (khong phai nguoi gui) trong kenh chat cua don ung tuyen. */
     void notifyRescheduleProposalCreated(RescheduleProposalCreatedNotice notice);
 
@@ -211,14 +227,6 @@ public interface NotificationFacade {
     /** Ghi 1 thong bao "chung chi bi tu choi" kem ly do cho Tasker da nop chung chi (2026-10-28). */
     void notifyCertificationRejected(CertificationRejectedNotice notice);
 
-    /** Ghi 1 thong bao trong app "ban duoc moi lam viec" cho Tasker - bo sung cho email cua notifyTaskerInvited() (2026-10-28). */
-    void notifyTaskerInviteReceived(TaskerInviteReceivedNotice notice);
-
-    /** Ghi 1 thong bao "Tasker da chap nhan loi moi" cho Poster da moi (2026-10-28). */
-    void notifyTaskerInviteAccepted(TaskerInviteAcceptedNotice notice);
-
-    /** Ghi 1 thong bao "Tasker da tu choi loi moi" cho Poster da moi (2026-10-28). */
-    void notifyTaskerInviteDeclined(TaskerInviteDeclinedNotice notice);
 
     /** Ghi 1 thong bao "Tasker gui chi phi phat sinh can duyet" cho Poster chu task (2026-10-28). */
     void notifyExtraCostSubmitted(ExtraCostSubmittedNotice notice);
@@ -243,4 +251,16 @@ public interface NotificationFacade {
      * exception - loi gui mail chi duoc log.
      */
     void sendNewDeviceLoginNotice(NewDeviceLoginNotice notice);
+
+    /** Ghi 1 thong bao "Co khieu nai moi" cho Tasker bi khieu nai (ComplaintFacadeImpl.fileComplaint(), 2026-11-17). */
+    void notifyComplaintFiled(ComplaintFiledNotice notice);
+
+    /** Ghi 1 thong bao "Co de xuat thuong luong moi" cho ben KHONG gui de xuat (ComplaintFacadeImpl.sendProposal(), 2026-11-17). */
+    void notifyComplaintProposalReceived(ComplaintProposalReceivedNotice notice);
+
+    /** Ghi 1 thong bao "De xuat thuong luong bi tu choi" cho chinh nguoi da gui de xuat (ComplaintFacadeImpl.rejectProposal(), 2026-11-17). */
+    void notifyComplaintProposalRejected(ComplaintProposalRejectedNotice notice);
+
+    /** Ghi 1 thong bao "Admin da ra ket luan khieu nai" cho 1 ben (Poster hoac Tasker) - goi 2 lan/ben (ComplaintFacadeImpl.giveVerdict(), 2026-11-17). */
+    void notifyComplaintVerdictGiven(ComplaintVerdictGivenNotice notice);
 }

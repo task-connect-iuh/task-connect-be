@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
@@ -27,6 +28,7 @@ import vn.taskconnect.common.config.AppFrontendProperties;
 import vn.taskconnect.common.crypto.AesEncryptionService;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.complaint.api.ComplaintFacade;
 import vn.taskconnect.payment.api.BankAccountStatus;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.EscrowTopupStatus;
@@ -78,6 +80,7 @@ class PaymentFacadeImplTest {
     private final PayOsClient payOsClient = mock(PayOsClient.class);
     private final AdminFacade adminFacade = mock(AdminFacade.class);
     private final UserFacade userFacade = mock(UserFacade.class);
+    private final ComplaintFacade complaintFacade = mock(ComplaintFacade.class);
     private final AesEncryptionService encryptionService = mock(AesEncryptionService.class);
     private final AppFrontendProperties frontendProperties = new AppFrontendProperties("https://app.test");
     private final OutboxPublisher outboxPublisher = mock(OutboxPublisher.class);
@@ -86,7 +89,15 @@ class PaymentFacadeImplTest {
     private final PaymentFacadeImpl facade = new PaymentFacadeImpl(
             walletRepository, transactionRepository, escrowHoldRepository, escrowTopupRepository,
             bankAccountRepository, withdrawRequestRepository, feeObligationRepository, payOsClient, adminFacade,
-            userFacade, encryptionService, frontendProperties, outboxPublisher, transactionManager, clock);
+            userFacade, complaintFacade, encryptionService, frontendProperties, outboxPublisher, transactionManager,
+            clock);
+
+    {
+        // Mac dinh khong co no hoan tien qua han - tra nguyen so tien goc, mirror hanh vi that
+        // cua ComplaintFacade.applyPayoutTowardRefundDebt() khi Tasker khong co RefundObligation OVERDUE.
+        when(complaintFacade.applyPayoutTowardRefundDebt(any(), anyLong()))
+                .thenAnswer(invocation -> invocation.getArgument(1));
+    }
 
     @Test
     void should_createPendingHold_when_holdInitialCalled() {
@@ -110,7 +121,7 @@ class PaymentFacadeImplTest {
                 500_000L, FIXED_NOW.plusSeconds(900), FIXED_NOW);
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
         when(payOsClient.generateOrderCode()).thenReturn(123L);
-        when(payOsClient.createPaymentLink(eq(123L), eq(500_000L), any(), any(), any())).thenReturn(
+        when(payOsClient.createPaymentLink(eq(123L), eq(500_000L), any(), any(), any(), any())).thenReturn(
                 new PayOsClient.PaymentLink(null, null, null, 500_000L, null, 123L, null, null, "PENDING", null,
                         "https://pay.payos.vn/web/abc", null));
         stubTransactionTemplateToRunCallback();
@@ -123,6 +134,29 @@ class PaymentFacadeImplTest {
     }
 
     @Test
+    void should_sendExpiredAtEqualToHoldDeadline_when_requestCheckoutLinkCalled() {
+        // Lop CHAN duong mat tien (bao cao nguoi dung 2026-11-14): link PayOS phai tu dong dong
+        // DUNG luc hold het han, neu khong Poster van chuyen khoan duoc sau khi
+        // PaymentEscrowExpiryJob da huy booking. Tre hon bao nhieu la cua so mat tien bay nhieu,
+        // nen test khoa cung "dung bang expiresAt", don vi GIAY (PayOS khong nhan milli).
+        Instant deadline = FIXED_NOW.plusSeconds(900);
+        PaymentEscrowHold hold = PaymentEscrowHold.pendingPayment(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
+                500_000L, deadline, FIXED_NOW);
+        when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
+        when(payOsClient.generateOrderCode()).thenReturn(123L);
+        when(payOsClient.createPaymentLink(anyLong(), anyLong(), any(), any(), any(), any())).thenReturn(
+                new PayOsClient.PaymentLink(null, null, null, 500_000L, null, 123L, null, null, "PENDING", null,
+                        "https://pay.payos.vn/web/abc", null));
+        stubTransactionTemplateToRunCallback();
+
+        facade.requestCheckoutLink(BOOKING_ID);
+
+        ArgumentCaptor<Long> expiredAtCaptor = ArgumentCaptor.forClass(Long.class);
+        verify(payOsClient).createPaymentLink(anyLong(), anyLong(), any(), any(), any(), expiredAtCaptor.capture());
+        assertThat(expiredAtCaptor.getValue()).isEqualTo(deadline.getEpochSecond());
+    }
+
+    @Test
     void should_returnExistingCheckoutUrl_when_requestCheckoutLinkCalledTwice() {
         PaymentEscrowHold hold = PaymentEscrowHold.pendingPayment(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
                 500_000L, FIXED_NOW.plusSeconds(900), FIXED_NOW);
@@ -132,7 +166,7 @@ class PaymentFacadeImplTest {
         EscrowHoldSummary summary = facade.requestCheckoutLink(BOOKING_ID);
 
         assertThat(summary.checkoutUrl()).isEqualTo("https://pay.payos.vn/web/abc");
-        verify(payOsClient, never()).createPaymentLink(anyLong(), anyLong(), any(), any(), any());
+        verify(payOsClient, never()).createPaymentLink(anyLong(), anyLong(), any(), any(), any(), any());
     }
 
     @Test
@@ -141,7 +175,7 @@ class PaymentFacadeImplTest {
                 500_000L, FIXED_NOW.plusSeconds(900), FIXED_NOW);
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
         when(payOsClient.generateOrderCode()).thenReturn(123L);
-        when(payOsClient.createPaymentLink(anyLong(), anyLong(), any(), any(), any()))
+        when(payOsClient.createPaymentLink(anyLong(), anyLong(), any(), any(), any(), any()))
                 .thenThrow(new PayOsApiException("createPaymentLink", "01", "loi"));
 
         assertThatThrownBy(() -> facade.requestCheckoutLink(BOOKING_ID))
@@ -236,7 +270,7 @@ class PaymentFacadeImplTest {
                 EscrowTopupStatus.PENDING)).thenReturn(Optional.of(topup));
         when(escrowTopupRepository.findById(topup.getId())).thenReturn(Optional.of(topup));
         when(payOsClient.generateOrderCode()).thenReturn(456L);
-        when(payOsClient.createPaymentLink(eq(456L), eq(220_000L), any(), any(), any())).thenReturn(
+        when(payOsClient.createPaymentLink(eq(456L), eq(220_000L), any(), any(), any(), any())).thenReturn(
                 new PayOsClient.PaymentLink(null, null, null, 220_000L, null, 456L, null, null, "PENDING", null,
                         "https://pay.payos.vn/web/xyz", null));
         stubTransactionTemplateToRunCallback();
@@ -259,7 +293,7 @@ class PaymentFacadeImplTest {
         Optional<EscrowTopupSummary> summary = facade.requestTopupCheckoutLink(BOOKING_ID);
 
         assertThat(summary).isEmpty();
-        verify(payOsClient, never()).createPaymentLink(anyLong(), anyLong(), any(), any(), any());
+        verify(payOsClient, never()).createPaymentLink(anyLong(), anyLong(), any(), any(), any(), any());
     }
 
     @Test
@@ -470,7 +504,11 @@ class PaymentFacadeImplTest {
     }
 
     @Test
-    void should_creditPosterWalletFullAmountAndMarkRefunded_when_refundCalledOnHeldEscrow() {
+    void should_markRefundedWithoutTouchingWallet_when_refundCalledOnHeldEscrow() {
+        // Tien hoan cho Poster KHONG con di qua vi noi bo: refund() chi doi trang thai hold, con
+        // tien duoc chi ho ve DUNG tai khoan ngan hang nguon o payoutEscrowRefund() (chay ngoai
+        // transaction, EscrowRefundPayoutJob goi). Test nay khoa cung "khong cong vi, khong sinh
+        // wallet_transactions" - truoc do no ky vong nguoc lai va da lac hau so voi code.
         PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
                 500_000L, FIXED_NOW);
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
@@ -481,21 +519,22 @@ class PaymentFacadeImplTest {
 
         assertThat(summary.status()).isEqualTo(EscrowHoldStatus.REFUNDED);
         assertThat(summary.heldAmount()).isEqualTo(500_000L);
-        assertThat(posterWallet.getBalance()).isEqualTo(500_000L);
-        verify(transactionRepository, times(1)).save(any());
+        assertThat(posterWallet.getBalance()).isZero();
+        verify(transactionRepository, never()).save(any());
     }
 
     @Test
-    void should_createPosterWallet_when_refundCalledAndPosterHasNoWalletYet() {
+    void should_notCreatePosterWallet_when_refundCalledAndPosterHasNoWalletYet() {
+        // He qua cua tren: Poster chua tung co vi thi refund() cung khong duoc tao vi trong de
+        // cho 1 khoan tien se khong bao gio chay qua do.
         PaymentEscrowHold hold = PaymentEscrowHold.open(UUID.randomUUID(), BOOKING_ID, POSTER_ID, TASKER_ID,
                 500_000L, FIXED_NOW);
         when(escrowHoldRepository.findByBookingId(BOOKING_ID)).thenReturn(Optional.of(hold));
         when(walletRepository.findByAccountId(POSTER_ID)).thenReturn(Optional.empty());
-        when(walletRepository.save(any(PaymentWallet.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         facade.refund(BOOKING_ID);
 
-        verify(walletRepository, times(1)).save(any(PaymentWallet.class));
+        verify(walletRepository, never()).save(any(PaymentWallet.class));
     }
 
     @Test
