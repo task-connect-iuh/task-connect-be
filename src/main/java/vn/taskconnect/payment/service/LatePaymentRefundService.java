@@ -16,7 +16,7 @@ import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.repository.LatePaymentRefundRepository;
 
 /**
- * Chi ho that khoan tien chuyen khoan VE MUON ve tai khoan nguon cua Poster (xem V115 va
+ * Chi ho that khoan tien chuyen khoan VE MUON ve tai khoan nguon cua Poster (xem V140 va
  * PaymentWebhookService.handleLatePayment() ve ly do khoan nay ton tai). Tach khoi PaymentFacade CO
  * Y: khong module nao ngoai Payment can goi viec nay, ma Facade la bien gioi dung cho loi goi
  * LIEN module (.claude/rules/10-module-boundary.md) - mo rong API cong khai cho 1 viec noi bo chi

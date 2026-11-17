@@ -28,7 +28,7 @@ public interface BookingFacade {
     /**
      * Booking HIEN HANH cua 1 application, rong neu application do chua duoc chon o UC11.
      *
-     * <p>Tu V113 (quyet dinh nguoi dung 2026-11-14) 1 application co the co NHIEU booking - moi
+     * <p>Tu V138 (quyet dinh nguoi dung 2026-11-14) 1 application co the co NHIEU booking - moi
      * lan Poster chon roi khong chuyen khoan kip 15 phut de lai 1 dong CANCELLED, cong toi da 1
      * dong con song. "Hien hanh" = dong con song neu co, khong con thi dong GAN NHAT (ke ca khi no
      * CANCELLED, de goi phia Poster con biet "lan truoc qua han thanh toan"). Xem

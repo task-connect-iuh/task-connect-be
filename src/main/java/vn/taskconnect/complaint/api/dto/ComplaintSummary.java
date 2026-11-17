@@ -18,6 +18,12 @@ public record ComplaintSummary(
         String description,
         ComplaintOutcome requestedOutcome,
         Long requestedAmount,
+        // Tran hoan tien toi da Admin duoc tuyen cho khieu nai nay (= requestedAmount neu Poster da
+        // yeu cau 1 so tien cu the; neu khong (vd requestedOutcome=REDO_NO_REFUND, requestedAmount
+        // null) thi fallback ve gia goc booking - xem ComplaintFacadeImpl.verdictAmountCap(), day la
+        // cung 1 cong thuc dung de validate GiveVerdictRequest.refundAmount o BE, tra kem o day de FE
+        // Admin khong phai tu doan/hardcode lai (tranh bug hien 0d khi requestedAmount null).
+        Long maxRefundAmount,
         UUID refundBankAccountId,
         ComplaintStatus status,
         VerdictType verdictType,

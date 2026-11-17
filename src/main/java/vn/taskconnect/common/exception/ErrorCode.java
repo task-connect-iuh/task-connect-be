@@ -288,7 +288,7 @@ public enum ErrorCode {
             "Bước di chuyển không đúng thứ tự, vui lòng tải lại trang."),
     ESCROW_PAYMENT_IN_PROGRESS("BKG-409-ESCROW_PAYMENT_IN_PROGRESS", HttpStatus.CONFLICT,
             "Công việc này đang chờ một ứng viên khác thanh toán, vui lòng thử lại sau."),
-    // Tach rieng khoi ESCROW_PAYMENT_IN_PROGRESS tu V113: don ung tuyen nay DA co 1 booking con
+    // Tach rieng khoi ESCROW_PAYMENT_IN_PROGRESS tu V138: don ung tuyen nay DA co 1 booking con
     // song (chinh ung vien nay da duoc chon), khac han "mot ung vien KHAC dang thanh toan".
     BOOKING_ALREADY_ACTIVE("BKG-409-BOOKING_ALREADY_ACTIVE", HttpStatus.CONFLICT,
             "Bạn đã chọn ứng viên này rồi, không cần chọn lại."),

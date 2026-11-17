@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.common.time.AppTimeZone;
 import vn.taskconnect.notification.api.NotificationFacade;
+import vn.taskconnect.notification.api.NotificationRecipientRole;
 import vn.taskconnect.notification.api.NotificationType;
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingCancelledByPosterNotice;
@@ -25,6 +26,10 @@ import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
 import vn.taskconnect.notification.api.dto.CertificationApprovedNotice;
 import vn.taskconnect.notification.api.dto.CertificationRejectedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintFiledNotice;
+import vn.taskconnect.notification.api.dto.ComplaintProposalReceivedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintProposalRejectedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintVerdictGivenNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostApprovedNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostRejectedNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostSubmittedNotice;
@@ -319,7 +324,7 @@ class NotificationFacadeImpl implements NotificationFacade {
      * Thong bao cho Poster biet lan chon ung vien vua roi khong thanh vi khong chuyen khoan kip han
      * giu tien. isMoney = false co y: Poster KHONG bi tru dong nao (hold ket thuc o FAILED, chua
      * bao gio co tien vao), to vang la noi sai ve tien. applicationId gui kem de FE mo dung the ung
-     * vien - sau V113 Poster co the bam "Chon nguoi nay" lai chinh ung vien do.
+     * vien - sau V138 Poster co the bam "Chon nguoi nay" lai chinh ung vien do.
      */
     @Override
     public void notifyEscrowPaymentExpired(EscrowPaymentExpiredNotice notice) {
@@ -601,6 +606,47 @@ class NotificationFacadeImpl implements NotificationFacade {
     }
 
     @Override
+    public void notifyComplaintFiled(ComplaintFiledNotice notice) {
+        recordComplaint(notice.taskerId(), NotificationType.COMPLAINT_FILED, NotificationRecipientRole.TASKER,
+                "Có khiếu nại mới cho một công việc đã hoàn tất",
+                "Người đăng đã mở khiếu nại. Vào xem chi tiết và phản hồi.", notice.complaintId(), false);
+    }
+
+    @Override
+    public void notifyComplaintProposalReceived(ComplaintProposalReceivedNotice notice) {
+        String body = notice.isRedoOffer()
+                ? notice.senderName() + " đề xuất làm lại, không hoàn tiền."
+                : notice.senderName() + " đề xuất hoàn " + formatVnd(notice.amount()) + ".";
+        recordComplaint(notice.recipientAccountId(), NotificationType.COMPLAINT_PROPOSAL_RECEIVED,
+                notice.recipientRole(), "Có đề xuất thương lượng mới", body, notice.complaintId(),
+                !notice.isRedoOffer());
+    }
+
+    @Override
+    public void notifyComplaintProposalRejected(ComplaintProposalRejectedNotice notice) {
+        recordComplaint(notice.recipientAccountId(), NotificationType.COMPLAINT_PROPOSAL_REJECTED,
+                notice.recipientRole(), notice.rejecterName() + " đã từ chối đề xuất thương lượng",
+                "Bạn có thể gửi một đề xuất khác hoặc yêu cầu Admin phân xử.", notice.complaintId(), false);
+    }
+
+    @Override
+    public void notifyComplaintVerdictGiven(ComplaintVerdictGivenNotice notice) {
+        boolean isPoster = notice.recipientRole() == NotificationRecipientRole.POSTER;
+        String body = switch (notice.verdictType()) {
+            case "REFUND_POSTER" -> isPoster
+                    ? "Bạn được hoàn " + formatVnd(notice.refundAmount()) + "."
+                    : "Bạn cần hoàn " + formatVnd(notice.refundAmount()) + " cho người đăng.";
+            case "REQUIRE_REDO" -> isPoster
+                    ? "Admin yêu cầu Tasker làm lại theo các hạng mục đã nêu."
+                    : "Bạn cần làm lại theo các hạng mục Admin đã yêu cầu.";
+            default -> "Khiếu nại đã bị từ chối.";
+        };
+        recordComplaint(notice.recipientAccountId(), NotificationType.COMPLAINT_VERDICT_GIVEN,
+                notice.recipientRole(), "Admin đã ra kết luận khiếu nại", body, notice.complaintId(),
+                "REFUND_POSTER".equals(notice.verdictType()));
+    }
+
+    @Override
     public void sendPasswordChangedNotice(PasswordChangedNotice notice) {
         try {
             emailSender.send(notice.recipientEmail(), template.passwordChangedSubject(),
@@ -745,6 +791,24 @@ class NotificationFacadeImpl implements NotificationFacade {
         itemRepository.save(item);
         long unreadCount = itemRepository.countByRecipientAccountIdAndReadAtIsNull(recipientAccountId);
         realtimePublisher.publishNew(recipientAccountId, type, taskId, applicationId, unreadCount);
+    }
+
+    /**
+     * Dung cho 4 loai COMPLAINT_* - khac 3 overload record() ben tren vi recipientRole luon biet
+     * CHAC CHAN ngay tai noi goi (Complaint chi co dung 2 phia la Poster/Tasker cua chinh no, khong
+     * can RecipientRoleResolver tra cuu qua TaskFacade nhu cac loai khac), va gan voi complaintId
+     * thay vi taskId/applicationId/chatMessageId (ca 3 deu null) - xem Javadoc truong
+     * NotificationItem.complaintId.
+     */
+    private void recordComplaint(UUID recipientAccountId, NotificationType type,
+            NotificationRecipientRole recipientRole, String title, String body, UUID complaintId,
+            boolean moneyRelated) {
+        Instant now = clock.instant();
+        NotificationItem item = NotificationItem.create(UUID.randomUUID(), recipientAccountId, type, recipientRole,
+                title, body, null, null, null, complaintId, moneyRelated, now);
+        itemRepository.save(item);
+        long unreadCount = itemRepository.countByRecipientAccountIdAndReadAtIsNull(recipientAccountId);
+        realtimePublisher.publishNew(recipientAccountId, type, null, null, unreadCount);
     }
 
     /** Dinh dang tien theo .claude/rules/22-vietnamese-copy.md - trung voi ChatSystemMessages.formatVnd() nhung khong tai su dung duoc vi method do private va khac module. */

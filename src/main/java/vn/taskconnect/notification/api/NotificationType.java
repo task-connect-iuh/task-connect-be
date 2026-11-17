@@ -141,5 +141,17 @@ public enum NotificationType {
     TASK_EXPIRED,
 
     /** Co viec GAP moi phu hop nang luc cua Tasker dang bat "Nhan viec gap" (UrgentTaskPostedListener, 2026-11-15, V115) - chi bao Tasker. */
-    TASK_URGENT_NEW
+    TASK_URGENT_NEW,
+
+    /** Poster vua mo khieu nai cho 1 booking COMPLETED (ComplaintFacadeImpl.fileComplaint(), 2026-11-17) - bao cho Tasker bi khieu nai. */
+    COMPLAINT_FILED,
+
+    /** Poster hoac Tasker vua gui 1 de xuat thuong luong (tien hoac lam lai) trong 1 khieu nai dang NEGOTIATING (ComplaintFacadeImpl.sendProposal(), 2026-11-17) - bao cho BEN CON LAI, khong phai nguoi gui. */
+    COMPLAINT_PROPOSAL_RECEIVED,
+
+    /** De xuat thuong luong vua bi ben kia Tu choi (ComplaintFacadeImpl.rejectProposal(), 2026-11-17) - bao cho chinh nguoi da gui de xuat. */
+    COMPLAINT_PROPOSAL_REJECTED,
+
+    /** Admin vua ra ket luan cho 1 khieu nai dang ARBITRATION (ComplaintFacadeImpl.giveVerdict(), 2026-11-17) - bao CA Poster lan Tasker (2 dong rieng, cung type). */
+    COMPLAINT_VERDICT_GIVEN
 }

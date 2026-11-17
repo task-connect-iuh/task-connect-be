@@ -1,5 +1,5 @@
 -- Them 5 loai thong bao cho luong "Poster moi Tasker nhan viec" (UC09, 2026-11-16) vao
--- notification_items. Cung cach V67/V69/V70/V71/V95/V114 (DROP roi ADD lai CHECK constraint voi
+-- notification_items. Cung cach V67/V69/V70/V71/V95/V139 (DROP roi ADD lai CHECK constraint voi
 -- danh sach day du - MariaDB khong co ALTER CONSTRAINT), tach thanh 2 cau ALTER TABLE rieng.
 --
 -- Truoc dot nay loi moi CHI co email (NotificationFacadeImpl.notifyTaskerInvited) va cac buoc

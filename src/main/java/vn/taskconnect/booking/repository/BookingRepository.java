@@ -20,7 +20,7 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
 
     /**
      * MOI lan dat lich cua 1 application, moi nhat truoc. Tra ve LIST (khong con Optional) tu
-     * V113: UNIQUE(application_id) cua V31 da duoc thay bang UNIQUE(alive_application_guard), nen
+     * V138: UNIQUE(application_id) cua V31 da duoc thay bang UNIQUE(alive_application_guard), nen
      * 1 application co the co nhieu dong - 1 dong cho moi lan Poster chon roi khong tra tien kip
      * (CANCELLED), cong toi da 1 dong con song. Caller KHONG duoc tu lay dong dau tien tho: dung
      * BookingFacadeImpl.findEffective() de co dung thu tu uu tien "con song truoc, het thi lan
@@ -30,9 +30,9 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
 
     /**
      * MOI lan dat lich cua 1 task, moi nhat truoc. Cung ly do tra LIST voi method tren, nhung van
-     * de o day co TRUOC V113 va nang hon mot bac: task_id CHUA BAO GIO co UNIQUE (chi co
+     * de o day co TRUOC V138 va nang hon mot bac: task_id CHUA BAO GIO co UNIQUE (chi co
      * uq_booking_bookings_pending_escrow_task cho rieng PENDING_ESCROW, xem V76), nen ngay truoc
-     * V113 mot task da co the co 2 dong - 1 CANCELLED do escrow het han cong 1 dong moi khi Poster
+     * V138 mot task da co the co 2 dong - 1 CANCELLED do escrow het han cong 1 dong moi khi Poster
      * chon Tasker KHAC - va findByTaskId() cu (Optional) se nem
      * IncorrectResultSizeDataAccessException thay vi tra booking hien hanh.
      */

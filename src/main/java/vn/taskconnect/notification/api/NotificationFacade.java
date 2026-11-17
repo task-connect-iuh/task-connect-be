@@ -10,6 +10,10 @@ import vn.taskconnect.notification.api.dto.EmailChangedNotice;
 import vn.taskconnect.notification.api.dto.EmailOtpMessage;
 import vn.taskconnect.notification.api.dto.CertificationApprovedNotice;
 import vn.taskconnect.notification.api.dto.CertificationRejectedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintFiledNotice;
+import vn.taskconnect.notification.api.dto.ComplaintProposalReceivedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintProposalRejectedNotice;
+import vn.taskconnect.notification.api.dto.ComplaintVerdictGivenNotice;
 import vn.taskconnect.notification.api.dto.EscrowPaymentExpiredNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostApprovedNotice;
 import vn.taskconnect.notification.api.dto.ExtraCostRejectedNotice;
@@ -247,4 +251,16 @@ public interface NotificationFacade {
      * exception - loi gui mail chi duoc log.
      */
     void sendNewDeviceLoginNotice(NewDeviceLoginNotice notice);
+
+    /** Ghi 1 thong bao "Co khieu nai moi" cho Tasker bi khieu nai (ComplaintFacadeImpl.fileComplaint(), 2026-11-17). */
+    void notifyComplaintFiled(ComplaintFiledNotice notice);
+
+    /** Ghi 1 thong bao "Co de xuat thuong luong moi" cho ben KHONG gui de xuat (ComplaintFacadeImpl.sendProposal(), 2026-11-17). */
+    void notifyComplaintProposalReceived(ComplaintProposalReceivedNotice notice);
+
+    /** Ghi 1 thong bao "De xuat thuong luong bi tu choi" cho chinh nguoi da gui de xuat (ComplaintFacadeImpl.rejectProposal(), 2026-11-17). */
+    void notifyComplaintProposalRejected(ComplaintProposalRejectedNotice notice);
+
+    /** Ghi 1 thong bao "Admin da ra ket luan khieu nai" cho 1 ben (Poster hoac Tasker) - goi 2 lan/ben (ComplaintFacadeImpl.giveVerdict(), 2026-11-17). */
+    void notifyComplaintVerdictGiven(ComplaintVerdictGivenNotice notice);
 }

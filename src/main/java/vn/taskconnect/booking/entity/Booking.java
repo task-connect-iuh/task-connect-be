@@ -536,7 +536,7 @@ public class Booking {
      * AdminFacade.getComplaintWindowHours() tai thoi diem do, KHONG tinh lai sau nay (xem
      * design_handoff_system_parameters/README.md muc 2.3 - doi tham so sau khi booking da
      * COMPLETED khong duoc anh huong nguoc lai han nay). Null neu booking tao truoc khi co cot
-     * nay va chua duoc backfill (xem V109).
+     * nay va chua duoc backfill (xem V134).
      */
     public Instant getComplaintDeadlineAt() {
         return complaintDeadlineAt;

@@ -30,7 +30,7 @@ import vn.taskconnect.payment.repository.LatePaymentRefundRepository;
 
 /**
  * Unit test (mock, khong DB) cho LatePaymentRefundService - khoan tien Poster chuyen khoan VE MUON
- * sau khi escrow hold da FAILED, phai hoan 100% ve tai khoan nguon (xem V115 va Javadoc
+ * sau khi escrow hold da FAILED, phai hoan 100% ve tai khoan nguon (xem V140 va Javadoc
  * PaymentWebhookService.handleLatePayment()). Trong tam la TINH IDEMPOTENT: job quet lai moi phut
  * nen moi bao dam "khong chi ho 2 lan cho cung 1 khoan" phai duoc khoa bang test, day la tien that
  * cua nguoi dung.
@@ -70,7 +70,7 @@ class LatePaymentRefundServiceTest {
         service.payout(REFUND_ID);
 
         // Hoan DUNG so da nhan, 100%, KHONG tru phi nen tang: day khong phai 1 giao dich dich vu
-        // ma la tien he thong dang giu nham (xem header V115).
+        // ma la tien he thong dang giu nham (xem header V140).
         verify(payOsClient).createPayout(eq(REFUND_ID.toString()), eq(500_000L), any(), eq("970436"),
                 eq("0123456789"), eq(IDEMPOTENCY_KEY));
         assertThat(refund.getPayosPayoutId()).isEqualTo("payout-1");

@@ -11,7 +11,7 @@ import org.hibernate.type.SqlTypes;
 
 /**
  * Mot khoan tien chuyen khoan VE MUON cho 1 escrow hold da FAILED, dang cho (hoac da) hoan 100% ve
- * tai khoan nguon - xem V115 ve ly do bang nay phai ton tai. Vong doi rat ngan: tao boi
+ * tai khoan nguon - xem V140 ve ly do bang nay phai ton tai. Vong doi rat ngan: tao boi
  * PaymentWebhookService.handleHoldPayment() (trong transaction cua webhook, KHONG goi PayOS o do),
  * roi LatePaymentRefundJob goi PaymentFacadeImpl.payoutLatePaymentRefund() ngoai transaction de chi
  * ho that va gan payosPayoutId.
@@ -88,7 +88,7 @@ public class LatePaymentRefund {
     /**
      * Ghi nhan 1 khoan tien ve muon can hoan - goi tu webhook, chua chi ho gi ca. idempotencyKey
      * sinh NGAY TAI DAY va khong bao gio doi, de moi lan retry POST /v1/payouts ve sau dung lai
-     * dung 1 khoa (xem V115). amount la so tien THAT webhook bao, khong phai heldAmount cua hold.
+     * dung 1 khoa (xem V140). amount la so tien THAT webhook bao, khong phai heldAmount cua hold.
      */
     public static LatePaymentRefund record(UUID id, UUID escrowHoldId, UUID bookingId, UUID posterId,
             String payosOrderCode, long amount, String payerBankBin, byte[] payerAccountNumberEnc,

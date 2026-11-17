@@ -105,13 +105,13 @@ class BookingFacadeImpl implements BookingFacade {
     }
 
     /**
-     * Chon ra DUNG 1 booking "hien hanh" trong danh sach moi lan dat lich (V113 cho phep 1
+     * Chon ra DUNG 1 booking "hien hanh" trong danh sach moi lan dat lich (V138 cho phep 1
      * application/1 task co nhieu dong, moi lan Poster chon roi khong tra tien kip de lai 1 dong
      * CANCELLED). Thu tu uu tien:
      *
      * <ol>
      * <li>Dong CON SONG (status != CANCELLED) - toi da 1 dong cho moi application, bao dam o tang
-     * DB boi UNIQUE(alive_application_guard) o V113. Day la nguon su that cho moi cau hoi "booking
+     * DB boi UNIQUE(alive_application_guard) o V138. Day la nguon su that cho moi cau hoi "booking
      * cua don nay dang the nao".</li>
      * <li>Khong con dong nao song thi lay dong GAN NHAT (danh sach da sap xep createdAt giam dan).
      * KHONG tra rong: FE/Poster can thay duoc "lan truoc qua han thanh toan" de hieu tai sao, va
@@ -196,14 +196,14 @@ class BookingFacadeImpl implements BookingFacade {
     }
 
     /**
-     * Tao booking-lite moi - UNIQUE(alive_application_guard) o V113 tu chan tao trung neu bi goi
+     * Tao booking-lite moi - UNIQUE(alive_application_guard) o V138 tu chan tao trung neu bi goi
      * lai nham cho 1 application DANG co booking con song. Khong goi nguoc lai Task/Chat o day
      * (tranh circular bean dependency da gap va sua o Round B3, xem docs/PROGRESS-CHAT-MODULE.md) -
      * moi thong tin can thiet do TaskApplicationService truyen vao san.
      *
      * <p>Addendum (quyet dinh nguoi dung 2026-11-14, phuong an B) - MOI LAN dat lich tao 1 dong
      * booking RIENG, UNIQUE cu tren application_id da duoc thay bang UNIQUE tren cot sinh
-     * alive_application_guard (xem V113). Nho vay Poster chon lai DUNG Tasker da de qua han thanh
+     * alive_application_guard (xem V138). Nho vay Poster chon lai DUNG Tasker da de qua han thanh
      * toan lan truoc van tao duoc booking moi (truoc day bi chan vinh vien va bao sai thanh
      * ESCROW_PAYMENT_IN_PROGRESS), dong thoi lich su tung lan tra that bai duoc giu nguyen - moi
      * dong giu payos_order_code rieng nen webhook ve muon luon tra cuu duoc ve dung lan tra cua no.
@@ -239,7 +239,7 @@ class BookingFacadeImpl implements BookingFacade {
             throw new BusinessException(ErrorCode.ESCROW_PAYMENT_IN_PROGRESS);
         }
         // Don nay DA co 1 booking con song (vd Poster bam "Chon nguoi nay" 2 lan cho cung 1 ung
-        // vien) - UNIQUE(alive_application_guard) o V113 cung se chan, nhung chan som o day de tra
+        // vien) - UNIQUE(alive_application_guard) o V138 cung se chan, nhung chan som o day de tra
         // dung thong diep BOOKING_ALREADY_ACTIVE thay vi roi vao catch ben duoi va bao sai thanh
         // "dang cho mot ung vien KHAC thanh toan". Van la TOCTOU nhu guard tren - hang chan that
         // su la UNIQUE o tang DB.

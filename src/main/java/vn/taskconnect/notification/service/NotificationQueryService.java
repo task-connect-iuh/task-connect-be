@@ -77,6 +77,6 @@ public class NotificationQueryService {
     private NotificationItemResponse toResponse(NotificationItem item) {
         return new NotificationItemResponse(item.getId(), item.getType(), item.getRecipientRole(), item.getTitle(),
                 item.getBody(), item.getTaskId(), item.getApplicationId(), item.getChatMessageId(),
-                item.isMoneyRelated(), item.getReadAt() != null, item.getCreatedAt());
+                item.getComplaintId(), item.isMoneyRelated(), item.getReadAt() != null, item.getCreatedAt());
     }
 }

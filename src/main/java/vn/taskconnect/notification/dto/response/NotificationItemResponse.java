@@ -13,6 +13,6 @@ import vn.taskconnect.notification.api.NotificationType;
  * xac dinh duoc.
  */
 public record NotificationItemResponse(UUID id, NotificationType type, NotificationRecipientRole recipientRole,
-        String title, String body, UUID taskId, UUID applicationId, UUID chatMessageId, boolean moneyRelated,
-        boolean read, Instant createdAt) {
+        String title, String body, UUID taskId, UUID applicationId, UUID chatMessageId, UUID complaintId,
+        boolean moneyRelated, boolean read, Instant createdAt) {
 }

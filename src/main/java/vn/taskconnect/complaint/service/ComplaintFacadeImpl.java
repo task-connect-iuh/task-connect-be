@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -35,6 +36,10 @@ import vn.taskconnect.complaint.api.VerdictType;
 import vn.taskconnect.complaint.api.dto.ComplaintMessageSummary;
 import vn.taskconnect.complaint.api.dto.ComplaintSummary;
 import vn.taskconnect.complaint.api.dto.RefundObligationSummary;
+import vn.taskconnect.complaint.api.event.ComplaintFiledEvent;
+import vn.taskconnect.complaint.api.event.ComplaintProposalRejectedEvent;
+import vn.taskconnect.complaint.api.event.ComplaintProposalSentEvent;
+import vn.taskconnect.complaint.api.event.ComplaintVerdictGivenEvent;
 import vn.taskconnect.complaint.entity.Complaint;
 import vn.taskconnect.complaint.entity.ComplaintMessage;
 import vn.taskconnect.complaint.entity.ComplaintMessageAttachment;
@@ -76,13 +81,15 @@ class ComplaintFacadeImpl implements ComplaintFacade {
     private final ComplaintWebSocketPublisher publisher;
     private final AppFrontendProperties frontendProperties;
     private final Clock clock;
+    private final ApplicationEventPublisher eventPublisher;
 
     ComplaintFacadeImpl(ComplaintRepository complaintRepository, ComplaintMessageRepository messageRepository,
             ComplaintMessageAttachmentRepository attachmentRepository,
             RefundObligationRepository refundObligationRepository, BookingFacade bookingFacade,
             PaymentFacade paymentFacade, AdminFacade adminFacade, AuthFacade authFacade,
             vn.taskconnect.user.api.UserFacade userFacade, ComplaintWebSocketPublisher publisher,
-            AppFrontendProperties frontendProperties, Clock clock, S3PresignedUploadService s3Service) {
+            AppFrontendProperties frontendProperties, Clock clock, S3PresignedUploadService s3Service,
+            ApplicationEventPublisher eventPublisher) {
         this.complaintRepository = complaintRepository;
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
@@ -96,6 +103,7 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         this.s3Service = s3Service;
         this.frontendProperties = frontendProperties;
         this.clock = clock;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -114,7 +122,7 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         // Doc truc tiep cot snapshot complaintDeadlineAt (chot luc booking COMPLETED) thay vi
         // tinh lai tu AdminFacade.getComplaintWindowHours() hien tai - xem Javadoc
         // BookingSummary.complaintDeadlineAt() va design_handoff_system_parameters/README.md muc 2.3.
-        // V109 backfill dam bao cot nay khong null cho booking COMPLETED nao.
+        // V134 backfill dam bao cot nay khong null cho booking COMPLETED nao.
         if (now.isAfter(booking.complaintDeadlineAt())) {
             throw new BusinessException(ErrorCode.CPL_WINDOW_EXPIRED);
         }
@@ -129,6 +137,7 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         complaintRepository.save(complaint);
         ComplaintMessage system = saveSystemMessage(complaint.getId(), "Poster da mo khieu nai.", now);
         publisher.publishMessage(complaint.getId(), toMessageSummary(system));
+        eventPublisher.publishEvent(new ComplaintFiledEvent(complaint.getId(), complaint.getTaskerId()));
         return toSummary(complaint);
     }
 
@@ -278,6 +287,8 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         messageRepository.save(proposal);
         ComplaintMessageSummary summary = toMessageSummary(proposal);
         publisher.publishMessage(complaintId, summary);
+        eventPublisher.publishEvent(new ComplaintProposalSentEvent(complaintId, complaint.getPosterId(),
+                complaint.getTaskerId(), senderId, senderId.equals(complaint.getPosterId()), isRedoOffer, amount));
         return summary;
     }
 
@@ -332,6 +343,9 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         publisher.publishMessage(complaintId, toMessageSummary(proposal));
         ComplaintMessage system = saveSystemMessage(complaintId, "De xuat hoan tien da bi tu choi.", now);
         publisher.publishMessage(complaintId, toMessageSummary(system));
+        UUID proposerId = proposal.getSenderAccountId();
+        eventPublisher.publishEvent(new ComplaintProposalRejectedEvent(complaintId, proposerId, userId,
+                proposerId.equals(complaint.getPosterId())));
     }
 
     @Override
@@ -449,6 +463,9 @@ class ComplaintFacadeImpl implements ComplaintFacade {
         publisher.publishMessage(complaintId, toMessageSummary(system));
         ComplaintSummary summary = toSummary(complaint);
         publisher.publishStatusChange(complaintId, summary);
+        eventPublisher.publishEvent(new ComplaintVerdictGivenEvent(complaintId, complaint.getPosterId(),
+                complaint.getTaskerId(), verdictType.name(),
+                verdictType == VerdictType.REFUND_POSTER ? refundAmount : null));
         return summary;
     }
 
@@ -731,7 +748,8 @@ class ComplaintFacadeImpl implements ComplaintFacade {
     private ComplaintSummary toSummary(Complaint complaint) {
         return new ComplaintSummary(complaint.getId(), complaint.getBookingId(), complaint.getPosterId(),
                 complaint.getTaskerId(), complaint.getReason(), complaint.getDescription(),
-                complaint.getRequestedOutcome(), complaint.getRequestedAmount(), complaint.getRefundBankAccountId(),
+                complaint.getRequestedOutcome(), complaint.getRequestedAmount(), verdictAmountCap(complaint),
+                complaint.getRefundBankAccountId(),
                 complaint.getStatus(), complaint.getVerdictType(), complaint.getVerdictRefundAmount(),
                 complaint.getVerdictReason(), complaint.getVerdictSanctionDays(), complaint.getNegotiationExpiresAt(),
                 complaint.getEscalatedAt(), complaint.getCreatedAt(), complaint.getUpdatedAt(),
