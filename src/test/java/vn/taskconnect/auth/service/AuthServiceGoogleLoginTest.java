@@ -28,6 +28,7 @@ import vn.taskconnect.auth.repository.AuthAccountRepository;
 import vn.taskconnect.auth.repository.AuthAccountRoleRepository;
 import vn.taskconnect.auth.repository.AuthEmailChangeTokenRepository;
 import vn.taskconnect.auth.repository.AuthEmailVerificationTokenRepository;
+import vn.taskconnect.auth.repository.AuthLoginChallengeRepository;
 import vn.taskconnect.auth.repository.AuthPasswordResetTokenRepository;
 import vn.taskconnect.auth.repository.AuthRefreshTokenRepository;
 import vn.taskconnect.common.exception.BusinessException;
@@ -66,6 +67,7 @@ class AuthServiceGoogleLoginTest {
             mock(AuthEmailVerificationTokenRepository.class),
             mock(AuthPasswordResetTokenRepository.class),
             mock(AuthEmailChangeTokenRepository.class),
+            mock(AuthLoginChallengeRepository.class),
             mock(PasswordEncoder.class),
             tokenProvider,
             googleTokenVerifier,
@@ -101,7 +103,7 @@ class AuthServiceGoogleLoginTest {
 
         verify(accountRoleRepository, times(1)).save(argThatRole(AccountRole.TASK_POSTER, created.getId()));
         verify(accountRoleRepository, times(1)).save(argThatRole(AccountRole.TASKER, created.getId()));
-        verify(tokenProvider, times(1)).generateAccessToken(any(), any());
+        verify(tokenProvider, times(1)).generateAccessToken(any(), any(), any());
         verify(userFacade, times(1)).createInitialProfile(any(), eq(NAME));
     }
 
@@ -129,7 +131,7 @@ class AuthServiceGoogleLoginTest {
 
         verify(accountRepository, never()).saveAndFlush(any());
         verify(accountRepository, times(1)).save(existing);
-        verify(tokenProvider, times(1)).generateAccessToken(any(), any());
+        verify(tokenProvider, times(1)).generateAccessToken(any(), any(), any());
     }
 
     // loginWithGoogle - email trung mot tai khoan mat khau cu, chua tung gan Google: KHONG tu
@@ -149,7 +151,7 @@ class AuthServiceGoogleLoginTest {
         assertThat(existing.getGoogleId()).isNull();
         verify(accountRepository, never()).save(any());
         verify(accountRepository, never()).saveAndFlush(any());
-        verify(tokenProvider, never()).generateAccessToken(any(), any());
+        verify(tokenProvider, never()).generateAccessToken(any(), any(), any());
     }
 
     // loginWithGoogle - email Google chua duoc Google xac thuc.
@@ -199,7 +201,7 @@ class AuthServiceGoogleLoginTest {
 
         assertThat(unverified.getGoogleId()).isEqualTo(GOOGLE_ID);
         assertThat(unverified.getStatus()).isEqualTo(AccountStatus.ACTIVE);
-        verify(tokenProvider, times(1)).generateAccessToken(any(), any());
+        verify(tokenProvider, times(1)).generateAccessToken(any(), any(), any());
     }
 
     // confirmGoogleLink - tai khoan goc khong con ton tai giua chung (bien hiem).

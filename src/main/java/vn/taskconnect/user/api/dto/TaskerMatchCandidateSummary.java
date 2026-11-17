@@ -27,6 +27,8 @@ import vn.taskconnect.user.api.SkillVerificationStatus;
  * @param preferredRadiusKm ban kinh lam viec uu tien (km) Tasker tu khai, null neu chua khai bao
  * @param bio gioi thieu ban than dang van ban tu do, dung lam ngu lieu embedding ngu nghia
  * @param availability danh sach khung gio ranh trong tuan cua Tasker
+ * @param acceptingNewJobs "Dang nhan viec moi" (V115, 2026-11-15) - false thi Tasker khong duoc goi y cho Poster, xem
+ *                         TaskerMatchingService.rankCandidates (CHI buoc goi y, khong anh huong cac noi khac dung findMatchCandidates)
  */
 public record TaskerMatchCandidateSummary(
         UUID accountId,
@@ -38,7 +40,8 @@ public record TaskerMatchCandidateSummary(
         BigDecimal locationLng,
         Integer preferredRadiusKm,
         String bio,
-        List<AvailabilitySlot> availability
+        List<AvailabilitySlot> availability,
+        boolean acceptingNewJobs
 ) {
 
     /** Mot khung gio ranh trong tuan, day = 1 (Thu 2) ... 7 (Chu nhat) - dung khop TaskerAvailability. */

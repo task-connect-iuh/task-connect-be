@@ -1,5 +1,6 @@
 package vn.taskconnect.auth.service;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -12,16 +13,28 @@ import vn.taskconnect.auth.api.dto.AccountSummary;
 import vn.taskconnect.auth.entity.AuthAccountRole;
 import vn.taskconnect.auth.repository.AuthAccountRepository;
 import vn.taskconnect.auth.repository.AuthAccountRoleRepository;
+import vn.taskconnect.auth.repository.AuthRefreshTokenRepository;
 
 @Service
 class AuthFacadeImpl implements AuthFacade {
 
     private final AuthAccountRepository accountRepository;
     private final AuthAccountRoleRepository accountRoleRepository;
+    private final AuthRefreshTokenRepository refreshTokenRepository;
+    private final Clock clock;
 
-    AuthFacadeImpl(AuthAccountRepository accountRepository, AuthAccountRoleRepository accountRoleRepository) {
+    AuthFacadeImpl(AuthAccountRepository accountRepository, AuthAccountRoleRepository accountRoleRepository,
+            AuthRefreshTokenRepository refreshTokenRepository, Clock clock) {
         this.accountRepository = accountRepository;
         this.accountRoleRepository = accountRoleRepository;
+        this.refreshTokenRepository = refreshTokenRepository;
+        this.clock = clock;
+    }
+
+    @Override
+    public boolean isSessionActive(UUID accountId, UUID sessionId) {
+        return refreshTokenRepository.existsByAccountIdAndSessionIdAndRevokedAtIsNullAndExpiresAtAfter(
+                accountId, sessionId, clock.instant());
     }
 
     @Override

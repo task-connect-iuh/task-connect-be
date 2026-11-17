@@ -8,6 +8,7 @@ import java.util.UUID;
 import vn.taskconnect.user.api.dto.ServiceCategorySummary;
 import vn.taskconnect.user.api.dto.TaskerLocationSummary;
 import vn.taskconnect.user.api.dto.TaskerMatchCandidateSummary;
+import vn.taskconnect.user.api.dto.UrgentTaskerCandidate;
 import vn.taskconnect.user.api.dto.UserProfileSummary;
 import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
 
@@ -62,6 +63,14 @@ public interface UserFacade {
      * nghiep vu cua module goi.
      */
     List<TaskerMatchCandidateSummary> findMatchCandidates(UUID categoryId);
+
+    /**
+     * Cac Tasker du dieu kien "nang luc + cong tac" de nhan thong bao VIEC GAP cua 1 nhom dich vu (2026-11-15): ho so ky
+     * nang VERIFIED cho dung category, KYC VERIFIED, dang bat "Dang nhan viec moi" va "Nhan viec gap". Kem vi tri, ban
+     * kinh va lich ranh de module Matching loc tiep theo khoang cach/lich ranh va chon toi da N nguoi - module User chi
+     * anh xa du lieu, khong loai Poster va khong ap logic chon nguoi cua module goi (xem UrgentTaskerCandidate).
+     */
+    List<UrgentTaskerCandidate> findUrgentTaskerCandidates(UUID categoryId);
 
     /**
      * Ten hop phap theo CCCD cua lan KYC VERIFIED gan nhat (them cho Payment - lien ket tai

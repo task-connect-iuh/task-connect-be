@@ -1,5 +1,7 @@
 package vn.taskconnect.payment.service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -235,7 +237,7 @@ class PaymentFacadeImpl implements PaymentFacade {
     public Optional<EscrowTopupSummary> topUpToTarget(UUID bookingId, long targetHeldAmount) {
         PaymentEscrowHold hold = escrowHoldRepository.findByBookingId(bookingId)
                 .orElseThrow(() -> new IllegalStateException(
-                        "Booking " + bookingId + " chưa từng được giữ tiền lần đầu, không thể nạp thêm."));
+                        "Booking " + bookingId + " chưa từng được giữ tiền lần đầu, không thể thanh toán thêm."));
         Optional<PaymentEscrowTopup> existingPending = escrowTopupRepository
                 .findFirstByEscrowHoldIdAndStatusOrderByCreatedAtDesc(hold.getId(), EscrowTopupStatus.PENDING);
         long delta = targetHeldAmount - hold.getHeldAmount();
@@ -992,8 +994,14 @@ class PaymentFacadeImpl implements PaymentFacade {
     @Override
     @Transactional(readOnly = true)
     public long sumHeldAmountAsTasker(UUID taskerId) {
+        // Tasker thay so SAU phi nen tang (yeu cau nguoi dung 2026-11-07) - tinh phi tung hold theo
+        // dung cong thuc cua BookingFacadeImpl.confirmCompletion() (lam tron XUONG phi) de so hien
+        // thi khop so thuc nhan luc giai ngan. Poster van thay 100% qua sumHeldAmountAsPost().
+        BigDecimal feeRate = adminFacade.getPlatformFeeRate();
         return escrowHoldRepository.findByTaskerIdAndStatus(taskerId, EscrowHoldStatus.HELD).stream()
-                .mapToLong(PaymentEscrowHold::getHeldAmount).sum();
+                .mapToLong(hold -> hold.getHeldAmount() - BigDecimal.valueOf(hold.getHeldAmount())
+                        .multiply(feeRate).setScale(0, RoundingMode.DOWN).longValueExact())
+                .sum();
     }
 
     /** Tong tien da duoc chi tra thanh cong (COMPLETED) - xem Javadoc PaymentFacade.sumCompletedPayouts(). */

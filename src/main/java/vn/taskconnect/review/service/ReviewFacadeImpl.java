@@ -2,6 +2,8 @@ package vn.taskconnect.review.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collections;
@@ -20,8 +22,10 @@ import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.chat.api.ChatSystemMessages;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.review.api.ReputationRole;
 import vn.taskconnect.review.api.ReviewFacade;
 import vn.taskconnect.review.api.ReviewVisibilityStatus;
+import vn.taskconnect.review.api.dto.ReputationView;
 import vn.taskconnect.review.api.dto.ReviewPairView;
 import vn.taskconnect.review.api.dto.ReviewView;
 import vn.taskconnect.review.api.event.ReviewSubmittedEvent;
@@ -95,13 +99,19 @@ class ReviewFacadeImpl implements ReviewFacade {
         }
         UUID revieweeId = booking.posterId().equals(reviewerAccountId) ? booking.taskerId() : booking.posterId();
 
+        Instant now = clock.instant();
+        // Het cua so danh gia (2026-11-09) - chan TRUOC ALREADY_REVIEWED de nguoi da gui van thay ly do het han ro rang.
+        if (isWindowClosed(booking, now)) {
+            throw new BusinessException(ErrorCode.REVIEW_WINDOW_EXPIRED);
+        }
         if (reviewRepository.findByApplicationIdAndReviewerId(applicationId, reviewerAccountId).isPresent()) {
             throw new BusinessException(ErrorCode.ALREADY_REVIEWED);
         }
 
-        Instant now = clock.instant();
-        Review review = Review.submit(UUID.randomUUID(), applicationId, reviewerAccountId, revieweeId, score,
-                comment, toTagsJson(tags), now);
+        // Vai tro cua nguoi DUOC danh gia trong giao dich nay (V108): trung tasker cua booking thi la TASKER, con lai POSTER.
+        ReputationRole revieweeRole = revieweeId.equals(booking.taskerId()) ? ReputationRole.TASKER : ReputationRole.POSTER;
+        Review review = Review.submit(UUID.randomUUID(), applicationId, reviewerAccountId, revieweeId, revieweeRole,
+                score, comment, toTagsJson(tags), now);
         // PHAI gan lai ket qua save() vao "review" (2026-10-14, bugfix) - Review tu gan id qua
         // UUID.randomUUID() TRUOC khi goi save(), nen Spring Data JPA (isNew() mac dinh chi kiem
         // tra @Id co null khong, Review khong implements Persistable) coi entity nay la "khong
@@ -121,7 +131,9 @@ class ReviewFacadeImpl implements ReviewFacade {
         if (counterpart.isPresent()) {
             review.publish(now);
             counterpart.get().publish(now);
-            chatFacade.postSystemMessageIfOpen(applicationId, ChatSystemMessages.REVIEWS_PUBLISHED);
+            // 2026-11-08 (yeu cau nguoi dung): ca hai da danh gia = cong viec dong, dong luon kenh chat
+            // (chi xem lai, khong gui them) thay vi chi gui SYSTEM message nhu truoc.
+            chatFacade.closeChannelIfExists(applicationId, ChatSystemMessages.REVIEWS_PUBLISHED);
             // Ca hai ben vua cong khai danh gia cung luc - dong Task luon (2026-10-14, quyet
             // dinh nguoi dung), xem Javadoc BookingFacade.closeTaskAfterReviews().
             bookingFacade.closeTaskAfterReviews(applicationId);
@@ -144,7 +156,7 @@ class ReviewFacadeImpl implements ReviewFacade {
     @Override
     @Transactional(readOnly = true)
     public ReviewPairView findForApplication(UUID applicationId, UUID viewerAccountId) {
-        requirePartyOfApplication(applicationId, viewerAccountId);
+        BookingSummary booking = requirePartyOfApplication(applicationId, viewerAccountId);
         List<Review> reviews = reviewRepository.findByApplicationId(applicationId);
         ReviewView mine = reviews.stream()
                 .filter(r -> r.getReviewerId().equals(viewerAccountId))
@@ -156,7 +168,34 @@ class ReviewFacadeImpl implements ReviewFacade {
                 .findFirst()
                 .map(this::toView)
                 .orElse(null);
-        return new ReviewPairView(mine, theirs);
+        return new ReviewPairView(mine, theirs, booking.reviewWindowEndsAt(), isWindowClosed(booking, clock.instant()));
+    }
+
+    /**
+     * Diem uy tin = trung binh cong don gian cua so sao cac danh gia PUBLISHED ma tai khoan nhan duoc - xem Javadoc
+     * ReviewFacade.getReputation(). Danh gia con HIDDEN KHONG duoc tinh (chua ai thay), nen diem chi doi khi danh
+     * gia duoc cong khai (ca hai da gui hoac het cua so danh gia).
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public ReputationView getReputation(UUID accountId, ReputationRole role) {
+        ReviewRepository.ReputationAggregate aggregate = reviewRepository.aggregateByReviewee(accountId, role,
+                ReviewVisibilityStatus.PUBLISHED);
+        long count = aggregate.getReviewCount() == null ? 0L : aggregate.getReviewCount();
+        if (count == 0 || aggregate.getAverageScore() == null) {
+            return new ReputationView(accountId, role, null, 0L);
+        }
+        double average = BigDecimal.valueOf(aggregate.getAverageScore()).setScale(2, RoundingMode.HALF_UP).doubleValue();
+        return new ReputationView(accountId, role, average, count);
+    }
+
+    /**
+     * Cua so danh gia da dong chua (2026-11-09): booking co han chot (reviewWindowEndsAt khac null) va bay gio da
+     * toi/qua han do. Tinh theo thoi gian thuc, KHONG doi job quet - nen submit() bi chan dung luc het han du job
+     * chua chay toi booking nay.
+     */
+    private boolean isWindowClosed(BookingSummary booking, Instant now) {
+        return booking.reviewWindowEndsAt() != null && !now.isBefore(booking.reviewWindowEndsAt());
     }
 
     /**

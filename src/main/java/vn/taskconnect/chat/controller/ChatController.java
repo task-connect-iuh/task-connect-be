@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -18,12 +19,15 @@ import vn.taskconnect.chat.dto.request.ChatAttachmentUploadUrlRequest;
 import vn.taskconnect.chat.dto.request.CreatePriceProposalRequest;
 import vn.taskconnect.chat.dto.request.CreateRescheduleProposalRequest;
 import vn.taskconnect.chat.dto.request.SendAttachmentMessageRequest;
+import vn.taskconnect.chat.dto.request.SavePrivateNoteRequest;
 import vn.taskconnect.chat.dto.request.SendTextMessageRequest;
 import vn.taskconnect.chat.dto.response.ChatApplicationStatusResponse;
+import vn.taskconnect.chat.dto.response.ChatPrivateNoteResponse;
 import vn.taskconnect.chat.dto.response.ChatAttachmentUploadUrlResponse;
 import vn.taskconnect.chat.dto.response.ChatInboxItemResponse;
 import vn.taskconnect.chat.dto.response.ChatMessageResponse;
 import vn.taskconnect.chat.dto.response.TaskEditDiffResponse;
+import vn.taskconnect.chat.service.ChatPrivateNoteService;
 import vn.taskconnect.chat.service.ChatService;
 import vn.taskconnect.common.response.ApiResponse;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
@@ -38,9 +42,11 @@ import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 public class ChatController {
 
     private final ChatService chatService;
+    private final ChatPrivateNoteService privateNoteService;
 
-    public ChatController(ChatService chatService) {
+    public ChatController(ChatService chatService, ChatPrivateNoteService privateNoteService) {
         this.chatService = chatService;
+        this.privateNoteService = privateNoteService;
     }
 
     /** Gui 1 tin nhan TEXT trong kenh cua 1 application - lazy-create kenh neu day la lan gui dau tien. */
@@ -113,6 +119,20 @@ public class ChatController {
             @PathVariable UUID applicationId) {
         chatService.markChannelRead(applicationId, principal.accountId());
         return ApiResponse.ok(null);
+    }
+
+    /** Ghi chu rieng cua nguoi dang goi cho hoi thoai nay (2026-11-09) - doi phuong khong bao gio doc duoc. */
+    @GetMapping("/applications/{applicationId}/private-note")
+    public ApiResponse<ChatPrivateNoteResponse> getPrivateNote(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        return ApiResponse.ok(privateNoteService.getNote(applicationId, principal.accountId()));
+    }
+
+    /** Luu/ghi de ghi chu rieng cua nguoi dang goi (2026-11-09) - noi dung rong thi xoa ghi chu. */
+    @PutMapping("/applications/{applicationId}/private-note")
+    public ApiResponse<ChatPrivateNoteResponse> savePrivateNote(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId, @Valid @RequestBody SavePrivateNoteRequest request) {
+        return ApiResponse.ok(privateNoteService.saveNote(applicationId, principal.accountId(), request.content()));
     }
 
     /** Chi tiet thay doi cua 1 SYSTEM message bao "Poster vừa cập nhật thông tin công việc" (UC07). */

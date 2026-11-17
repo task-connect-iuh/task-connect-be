@@ -5,8 +5,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import vn.taskconnect.chat.api.ChatAudience;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.chat.api.ChatMessageType;
+import vn.taskconnect.chat.api.PendingRescheduleProposal;
 import vn.taskconnect.chat.api.ProposalStatus;
 
 /**
@@ -42,8 +44,14 @@ class ChatFacadeImpl implements ChatFacade {
     }
 
     @Override
-    public void postTaskEditSystemMessageIfOpen(UUID applicationId, String systemMessageBody, UUID taskEditEventId) {
-        chatService.postTaskEditSystemMessageIfOpen(applicationId, systemMessageBody, taskEditEventId);
+    public void postSystemMessageIfOpen(UUID applicationId, String systemMessageBody, ChatAudience audience) {
+        chatService.postSystemMessageIfOpen(applicationId, systemMessageBody, audience);
+    }
+
+    @Override
+    public void postTaskEditSystemMessageIfOpen(UUID applicationId, String systemMessageBody, UUID taskEditEventId,
+            ChatAudience audience) {
+        chatService.postTaskEditSystemMessageIfOpen(applicationId, systemMessageBody, taskEditEventId, audience);
     }
 
     @Override
@@ -57,6 +65,11 @@ class ChatFacadeImpl implements ChatFacade {
     }
 
     @Override
+    public Map<UUID, PendingRescheduleProposal> findPendingRescheduleProposals(Set<UUID> applicationIds) {
+        return chatService.findPendingRescheduleProposals(applicationIds);
+    }
+
+    @Override
     public Map<UUID, ProposalStatus> findProposalStatusesByPriceHistoryIds(Set<UUID> priceHistoryIds) {
         return chatService.findProposalStatusesByPriceHistoryIds(priceHistoryIds);
     }
@@ -67,8 +80,9 @@ class ChatFacadeImpl implements ChatFacade {
     }
 
     @Override
-    public void notifyApplicationConfirmed(UUID applicationId, String systemMessageBody, Instant now) {
-        chatService.notifyApplicationConfirmed(applicationId, systemMessageBody, now);
+    public void notifyApplicationConfirmed(UUID applicationId, String systemMessageBody, Instant now,
+            ChatAudience audience) {
+        chatService.notifyApplicationConfirmed(applicationId, systemMessageBody, now, audience);
     }
 
     @Override

@@ -24,4 +24,10 @@ public interface AuthFacade {
      * admin khong duoc biet gi khac ve entity cua Auth.
      */
     List<Instant> listAccountCreatedTimestamps(Instant from, Instant to);
+
+    /**
+     * Phien dang nhap (claim "sid" cua access token) con hieu luc khong - false khi da bi dang xuat (chu dong, tu xa,
+     * doi mat khau) hoac het han. Dung de tu choi access token cua phien da thu hoi truoc khi no tu het han.
+     */
+    boolean isSessionActive(UUID accountId, UUID sessionId);
 }

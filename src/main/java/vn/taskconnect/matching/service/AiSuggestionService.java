@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,7 @@ import vn.taskconnect.ai.api.AiFacade;
 import vn.taskconnect.ai.api.dto.SuggestionReasonRequest;
 import vn.taskconnect.ai.api.dto.SuggestionReasonResult;
 import vn.taskconnect.matching.dto.response.SuggestedTaskerResponse;
+import vn.taskconnect.matching.dto.response.TaskerFitResponse;
 import vn.taskconnect.matching.infrastructure.MatchingProperties;
 import vn.taskconnect.task.api.TaskFacade;
 import vn.taskconnect.task.api.dto.TaskSummary;
@@ -93,6 +95,32 @@ public class AiSuggestionService {
     // cua luong moi trung lap, nay khong con. Khong noi lai sang TaskApplicationService.invite():
     // SuggestedTaskerResponse khong chua trang thai "da moi" nen mot loi moi moi KHONG lam cache
     // sai lech - FE tu doc trang thai da moi tu danh sach ung vien (xem getTaskApplicants).
+
+    /**
+     * Do khop cua MOT SO Tasker voi cong viec cua Poster (2026-11-11, thanh "N% khop ky nang" tren the ung vien): fitPercent =
+     * structuredScore (khoang cach/kinh nghiem/lich ranh) quy ra %, ly do/diem luu y lay tu template tren cac facts da tinh -
+     * KHONG goi AI, nen ket qua on dinh va dung chung duoc cho mobile. Tra ve dung 1 phan tu cho moi taskerId (giu thu tu, bo
+     * trung); Tasker chua du du lieu (chua xac minh ky nang nhom nay / chua khai bao vi tri) thi fitPercent null kem 1 diem luu y.
+     */
+    @Transactional(readOnly = true)
+    public List<TaskerFitResponse> getTaskerFits(UUID taskId, UUID posterId, List<UUID> taskerIds) {
+        List<UUID> distinctIds = taskerIds.stream().distinct().toList();
+        Map<UUID, RankedCandidate> scored = taskerMatchingService.scoreTaskers(taskId, posterId, distinctIds);
+        List<TaskerFitResponse> responses = new ArrayList<>();
+        for (UUID taskerId : distinctIds) {
+            RankedCandidate candidate = scored.get(taskerId);
+            if (candidate == null) {
+                responses.add(new TaskerFitResponse(taskerId, null, false, List.of(),
+                        List.of("Chưa đủ dữ liệu để tính độ khớp: Tasker chưa xác minh kỹ năng cho nhóm dịch vụ này hoặc chưa khai báo vị trí."),
+                        null));
+                continue;
+            }
+            int percent = (int) Math.max(0, Math.min(100, Math.round(candidate.structuredScore() * 100)));
+            responses.add(new TaskerFitResponse(taskerId, percent, percent < properties.lowConfidenceThreshold(),
+                    templateReasons(candidate), templateConcerns(candidate), candidate.distanceKm()));
+        }
+        return responses;
+    }
 
     /** Tinh danh sach goi y tu dau: xep hang (buoc 1+2) roi sinh ly do (buoc 3, uu tien Groq, fallback template). */
     private List<SuggestedTaskerResponse> compute(UUID taskId, UUID posterId, boolean expand) {

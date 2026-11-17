@@ -202,7 +202,7 @@ class TaskerMatchingScoreTest {
             candidates.add(new TaskerMatchCandidateSummary(profile.accountId(), CATEGORY_ID,
                     SkillVerificationStatus.VERIFIED, KycStatus.VERIFIED, profile.years(),
                     latitudeAtDistance(profile.km()), TASK_LNG, PREFERRED_RADIUS_KM,
-                    "Bio " + profile.label(), slotsFor(profile.availability())));
+                    "Bio " + profile.label(), slotsFor(profile.availability()), true));
         }
         return candidates;
     }
@@ -261,7 +261,7 @@ class TaskerMatchingScoreTest {
     private TaskerMatchCandidateSummary candidate(String bio, int km, int years, Availability availability) {
         return new TaskerMatchCandidateSummary(UUID.randomUUID(), CATEGORY_ID,
                 SkillVerificationStatus.VERIFIED, KycStatus.VERIFIED, years,
-                latitudeAtDistance(km), TASK_LNG, PREFERRED_RADIUS_KM, bio, slotsFor(availability));
+                latitudeAtDistance(km), TASK_LNG, PREFERRED_RADIUS_KM, bio, slotsFor(availability), true);
     }
 
     /** Vi do cua mot diem cach dia diem Task dung {@code km} km theo huong bac. */

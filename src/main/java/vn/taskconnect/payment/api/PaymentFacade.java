@@ -308,6 +308,8 @@ public interface PaymentFacade {
     /**
      * Tong held_amount dang giu (HELD) cua tat ca booking ma accountId nay la tasker (trang
      * Overview Tasker - the "Dang tam giu cho ban"). KHONG tinh PENDING/RELEASED/REFUNDED/FAILED.
+     * Tra ve SO SAU PHI nen tang (held - phi lam tron xuong, tung hold) - khac sumHeldAmountAsPost()
+     * la 100% so tien Poster da nap.
      */
     long sumHeldAmountAsTasker(UUID taskerId);
 

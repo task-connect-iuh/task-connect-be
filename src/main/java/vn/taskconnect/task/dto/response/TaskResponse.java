@@ -106,21 +106,56 @@ public record TaskResponse(
         // findTopByApplicationIdOrderByCreatedAtDesc). Dung o the cong viec trong "Viec cua toi"
         // (TaskRow.tsx) de gop vao dong thong bao "can xu ly" cung voi pendingApplicantCount - xem
         // TaskService.pendingPriceProposalCountByTaskId.
-        int pendingPriceProposalCount
+        int pendingPriceProposalCount,
+        // 3 ly do CU THE tao nen needsPosterAction (2026-10-27, yeu cau nguoi dung: thong bao tren the
+        // viec phai noi ro dang cho Poster lam gi, khong noi chung) - xem PosterActionState. Tasker
+        // da bao xong, cho Poster nghiem thu (true) / tong tien cac batch chi phi phat sinh dang
+        // PENDING (null neu khong co) / gio lam viec moi ma TASKER de xuat va Poster chua tra loi
+        // (null neu khong co). Luon false/null neu task chua ASSIGNED.
+        boolean awaitingCompletionConfirm,
+        Long pendingExtraCostTotal,
+        Instant pendingRescheduleProposedTime,
+        // Moc NGAY tien (2026-10-28, khoi "Thong ke" o Tong quan) - escrowHeldAt = luc Poster chon
+        // Tasker va tien duoc tam giu, escrowReleasedAt = luc giai ngan that (xac nhan hoan tat). Null
+        // neu task chua co booking / chua giai ngan - xem BookingSummary.heldAt/releasedAt.
+        Instant escrowHeldAt,
+        Instant escrowReleasedAt,
+        // Viec gap (2026-11-15, V115): tu suy ra tu gio hen luc dang/sua gio (cung ngay Viet Nam voi luc dang, hoac
+        // cach luc dang khong qua task_urgent_window_hours) - chi la nhan, phi y nhu viec thuong; het han ngay khi qua gio hen.
+        boolean urgent
 ) {
+
+    /**
+     * Cac viec Poster dang phai xu ly o 1 task ASSIGNED (xem TaskService.resolvePosterActionState)
+     * - needsPosterAction = co it nhat 1 trong 3 ly do. Tach record rieng de truyen vao from() 1
+     * tham so thay vi 3.
+     */
+    public record PosterActionState(boolean awaitingCompletionConfirm, Long pendingExtraCostTotal,
+            Instant pendingRescheduleProposedTime) {
+
+        /** Khong co viec nao cho Poster (task chua ASSIGNED hoac chua co gi can tra loi). */
+        public static final PosterActionState NONE = new PosterActionState(false, null, null);
+
+        /** Co it nhat 1 viec dang cho Poster xu ly hay khong. */
+        public boolean any() {
+            return awaitingCompletionConfirm || pendingExtraCostTotal != null || pendingRescheduleProposedTime != null;
+        }
+    }
 
     /** Anh xa tu entity, ten danh muc (da tra tu UserFacade) va danh sach URL anh sang DTO tra ve FE. */
     public static TaskResponse from(Task task, String categoryName, List<String> imageUrls,
             int pendingApplicantCount, int inquiringApplicantCount, boolean budgetLocked, boolean suppliesLocked,
-            UUID winningApplicationId, boolean needsPosterAction, Long finalAmount, String taskerName,
+            UUID winningApplicationId, PosterActionState posterAction, Long finalAmount, String taskerName,
             TimeChangeSummaryResponse timeChangeSummary, int newApplicantCount, boolean posterHasViewed,
-            int pendingPriceProposalCount) {
+            int pendingPriceProposalCount, Instant escrowHeldAt, Instant escrowReleasedAt) {
         return new TaskResponse(task.getId(), task.getPosterId(), task.getCategoryId(), categoryName,
                 task.getTitle(), task.getDescription(), task.getAddressText(), task.getLat(), task.getLng(),
                 task.getLocationType(), task.getArrivalNotes(), task.getSuppliesStatus(), task.getSuppliesNote(),
                 task.getBudgetAmount(), task.getScheduledAt(), task.getEstimatedWorkersNeeded(), task.getStatus(),
                 task.getCancelReason(), imageUrls, task.getCreatedAt(), task.getUpdatedAt(),
-                pendingApplicantCount, inquiringApplicantCount, budgetLocked, suppliesLocked, winningApplicationId, needsPosterAction,
-                finalAmount, taskerName, timeChangeSummary, newApplicantCount, posterHasViewed, pendingPriceProposalCount);
+                pendingApplicantCount, inquiringApplicantCount, budgetLocked, suppliesLocked, winningApplicationId, posterAction.any(),
+                finalAmount, taskerName, timeChangeSummary, newApplicantCount, posterHasViewed, pendingPriceProposalCount,
+                posterAction.awaitingCompletionConfirm(), posterAction.pendingExtraCostTotal(),
+                posterAction.pendingRescheduleProposedTime(), escrowHeldAt, escrowReleasedAt, task.isUrgent());
     }
 }

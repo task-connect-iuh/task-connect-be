@@ -95,6 +95,14 @@ app:
     # hoi origin cu the, khong duoc dung "*"). Doi sang domain that khi len production.
     allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173}
 
+  call:
+    # May chu ICE cho cuoc goi thoai trong app (WebRTC). STUN mac dinh la cong cong cua Google; TURN de trong = khong co TURN
+    # (xem CallProperties va docs/adr/ADR-006-in-app-voice-call.md). Danh sach url ngan cach bang dau phay.
+    stun-urls: ${APP_CALL_STUN_URLS:stun:stun.l.google.com:19302}
+    turn-urls: ${APP_CALL_TURN_URLS:}
+    turn-username: ${APP_CALL_TURN_USERNAME:}
+    turn-credential: ${APP_CALL_TURN_CREDENTIAL:}
+
   # Goc URL cua task-connect-fe (Poster/Tasker), dung de dung cancelUrl/returnUrl khi tao payment
   # link PayOS (PayOsClient.createPaymentLink()) - PayOS redirect trinh duyet Poster ve day sau
   # khi thanh toan xong/huy. Doi sang domain that khi len production.

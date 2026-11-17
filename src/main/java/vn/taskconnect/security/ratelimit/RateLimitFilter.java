@@ -32,10 +32,18 @@ public class RateLimitFilter extends OncePerRequestFilter {
             "/api/v1/auth/resend-verification", new Rule(5, Duration.ofHours(1)),
             "/api/v1/auth/forgot-password", new Rule(5, Duration.ofHours(1)),
             "/api/v1/auth/reset-password", new Rule(10, Duration.ofHours(1)),
+            // Buoc 2 dang nhap (OTP email, V109) - gioi han them ngoai MAX_OTP_ATTEMPTS moi thu thach.
+            "/api/v1/auth/login/two-factor", new Rule(20, Duration.ofHours(1)),
+            "/api/v1/auth/login/two-factor/resend", new Rule(10, Duration.ofHours(1)),
             // Endpoint da dang nhap nhung co the bi loi dung de do so dien thoai da dang ky
             // hay chua (enumeration) - xem AuthController.checkPhoneAvailable().
             "/api/v1/auth/me/phone/check", new Rule(10, Duration.ofHours(1))
     );
+
+    // Che do khach (2026-11-12): moi duong dan duoi tien to nay (danh sach + chi tiet viec, URI chi tiet doi theo taskId
+    // nen khong khop duoc RULES khop-chinh-xac o tren) dung CHUNG 1 bo dem theo IP, chan crawl bang viec cong khai.
+    private static final String PUBLIC_PREFIX = "/api/v1/public/";
+    private static final Rule PUBLIC_RULE = new Rule(60, Duration.ofMinutes(1));
 
     private final RateLimiter rateLimiter;
     private final ObjectMapper objectMapper;
@@ -48,9 +56,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        Rule rule = RULES.get(request.getRequestURI());
+        String uri = request.getRequestURI();
+        boolean isPublic = uri.startsWith(PUBLIC_PREFIX);
+        Rule rule = isPublic ? PUBLIC_RULE : RULES.get(uri);
         if (rule != null) {
-            String key = "ratelimit:" + request.getRequestURI() + ":" + request.getRemoteAddr();
+            String key = "ratelimit:" + (isPublic ? PUBLIC_PREFIX : uri) + ":" + request.getRemoteAddr();
             if (!rateLimiter.allow(key, rule.limit(), rule.window())) {
                 response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
                 response.setContentType(MediaType.APPLICATION_JSON_VALUE);

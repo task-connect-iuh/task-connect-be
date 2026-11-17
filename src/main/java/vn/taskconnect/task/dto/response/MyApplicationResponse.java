@@ -68,6 +68,11 @@ import vn.taskconnect.user.api.LocationType;
  * hasBooking=false. FE dung de tinh dung ty le chia hoan tien 92/8 (FULL_ESCROW) hay Tasker tra
  * lai toan bo (FEE_ONLY_ESCROW) o man khieu nai - truoc khi co field nay FE luon mac dinh coi
  * nhu FULL_ESCROW du booking la FEE_ONLY_ESCROW (nguoi dung bao loi 2026-11-09).
+ * pendingRescheduleProposedTime them (2026-10-27, yeu cau nguoi dung) - gio lam viec moi ma POSTER
+ * de xuat (RESCHEDULE_PROPOSAL dang PROPOSED, Tasker chua tra loi), doc qua
+ * ChatFacade.findPendingRescheduleProposals(). null khi khong co de xuat nao, HOAC de xuat do chinh
+ * Tasker tao (luc do la Poster phai tra loi, khong phai viec cua Tasker). Dung de the "Viec cua
+ * toi" ghi ro "Nguoi dang de xuat doi gio sang ..." va dua viec vao tab "Can ban xu ly".
  */
 public record MyApplicationResponse(
         UUID applicationId,
@@ -94,6 +99,7 @@ public record MyApplicationResponse(
         UUID categoryId,
         String categoryName,
         String posterName,
+        UUID posterId,
         List<String> taskImageUrls,
         Long agreedPriceAmount,
         boolean hasBooking,
@@ -105,6 +111,19 @@ public record MyApplicationResponse(
         Instant pendingProposalAt,
         String taskCancelReason,
         Double distanceKm,
+        Instant pendingRescheduleProposedTime,
+        // Moc NGAY tien (2026-10-28, khoi "Thong ke" o Tong quan) - cung nghia voi
+        // TaskResponse.escrowHeldAt/escrowReleasedAt; null khi chua co booking / chua giai ngan.
+        Instant escrowHeldAt,
+        Instant escrowReleasedAt,
+        // Ly do don dang TIME_CHANGED_NEEDS_RECONFIRM (2026-11-06, gop xac nhan gio va gia thanh 1 nut "Van nhan
+        // viec"): timeChangePending = Poster da doi gio ma Tasker chua xac nhan; priceRejectionPending = Poster da
+        // tu choi de xuat gia ma chua co gia moi duoc hai ben dong y / chua xac nhan. Ca hai false khi don khong
+        // o trang thai nay. previousScheduledAt/timeChangedAt chi co gia tri khi timeChangePending.
+        boolean timeChangePending,
+        boolean priceRejectionPending,
+        // Viec gap (2026-11-15, V115) - xem TaskResponse.urgent; de the viec cua Tasker hien nhan "Viec gap".
+        boolean taskUrgent,
         Instant bookingCompletedAt,
         PaymentMethod paymentMethod,
         // Them 2026-11-09 (rework "lam lai, khong hoan tien") - cung nguon du lieu voi

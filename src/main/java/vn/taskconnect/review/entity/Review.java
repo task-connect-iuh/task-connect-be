@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+import vn.taskconnect.review.api.ReputationRole;
 import vn.taskconnect.review.api.ReviewVisibilityStatus;
 
 /**
@@ -38,6 +39,11 @@ public class Review {
     @JdbcTypeCode(SqlTypes.BINARY)
     @Column(name = "reviewee_id", columnDefinition = "BINARY(16)", nullable = false, updatable = false)
     private UUID revieweeId;
+
+    // Vai tro cua nguoi DUOC danh gia trong cong viec nay (V108) - dung tach diem uy tin theo vai, ghi luc gui, khong doi.
+    @Enumerated(EnumType.STRING)
+    @Column(name = "reviewee_role", nullable = false, length = 10, updatable = false)
+    private ReputationRole revieweeRole;
 
     @JdbcTypeCode(SqlTypes.TINYINT)
     @Column(name = "score", nullable = false)
@@ -68,13 +74,14 @@ public class Review {
     }
 
     /** Tao 1 danh gia moi, luon bat dau HIDDEN - diem (score) PHAI tu 1-5, kiem tra o ReviewFacadeImpl truoc khi goi. */
-    public static Review submit(UUID id, UUID applicationId, UUID reviewerId, UUID revieweeId, int score,
-            String comment, String tagsJson, Instant now) {
+    public static Review submit(UUID id, UUID applicationId, UUID reviewerId, UUID revieweeId,
+            ReputationRole revieweeRole, int score, String comment, String tagsJson, Instant now) {
         Review review = new Review();
         review.id = id;
         review.applicationId = applicationId;
         review.reviewerId = reviewerId;
         review.revieweeId = revieweeId;
+        review.revieweeRole = revieweeRole;
         review.score = score;
         review.comment = comment;
         review.tagsJson = tagsJson;
@@ -108,6 +115,11 @@ public class Review {
     /** Id tai khoan duoc danh gia. */
     public UUID getRevieweeId() {
         return revieweeId;
+    }
+
+    /** Vai tro cua nguoi duoc danh gia trong cong viec nay (POSTER hoac TASKER), xem V108. */
+    public ReputationRole getRevieweeRole() {
+        return revieweeRole;
     }
 
     /** Diem 1-5 sao. */

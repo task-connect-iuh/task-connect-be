@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
 import vn.taskconnect.task.entity.TaskApplication;
 
@@ -100,4 +101,25 @@ public interface TaskApplicationRepository extends JpaRepository<TaskApplication
 
     /** Toan bo don dang dung 1 trang thai va da qua han - dung boi InviteExpirySweeperJob de quet loi moi INVITED qua expires_at. */
     List<TaskApplication> findByStatusAndExpiresAtBefore(TaskApplicationStatus status, Instant instant);
+
+    /**
+     * So don Tasker TU UNG TUYEN (initiatedBy = TASKER, khong tinh vo chua cua loi moi ngoai he thong) o cac trang thai
+     * cho truoc - dung tinh "ty le nhan viec thanh cong" (2026-11-11): tu so = ACCEPTED, mau so = ACCEPTED + REJECTED +
+     * REJECTED_AUTO. Hoi tham (INQUIRING) va loi moi cua Poster khong phai don ung tuyen nen khong nam trong statuses.
+     */
+    @Query("select count(a) from TaskApplication a where a.taskerId = :taskerId and a.initiatedBy = :initiatedBy "
+            + "and a.externalInviteRef is null and a.status in :statuses")
+    long countTaskerApplicationsByStatuses(@Param("taskerId") UUID taskerId,
+            @Param("initiatedBy") TaskApplicationInitiator initiatedBy,
+            @Param("statuses") Collection<TaskApplicationStatus> statuses);
+
+    /**
+     * Tong so don ung tuyen (Tasker tu ung tuyen, o cac trang thai cho truoc) ma cac viec cua 1 Poster nhan duoc - dung
+     * tinh "ung tuyen trung binh moi viec" (2026-11-11). JOIN noi bo trong cung module Task.
+     */
+    @Query("select count(a) from TaskApplication a join Task t on t.id = a.taskId where t.posterId = :posterId "
+            + "and a.initiatedBy = :initiatedBy and a.externalInviteRef is null and a.status in :statuses")
+    long countApplicationsReceivedByPoster(@Param("posterId") UUID posterId,
+            @Param("initiatedBy") TaskApplicationInitiator initiatedBy,
+            @Param("statuses") Collection<TaskApplicationStatus> statuses);
 }

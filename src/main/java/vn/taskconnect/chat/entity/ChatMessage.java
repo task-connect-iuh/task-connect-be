@@ -34,6 +34,11 @@ public class ChatMessage {
     @Column(name = "sender_account_id", columnDefinition = "BINARY(16)", updatable = false)
     private UUID senderAccountId;
 
+    /** Khac null = chi tai khoan nay thay tin (SYSTEM dinh huong 1 ben); null = ca hai ben (them 2026-11-11). */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "visible_to_account_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID visibleToAccountId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "message_type", nullable = false, length = 20, updatable = false)
     private ChatMessageType messageType;
@@ -127,12 +132,22 @@ public class ChatMessage {
     }
 
     /**
+     * Nhu system() nhung CHI visibleToAccountId thay (null = ca hai ben, giong system()) - cho
+     * tin chi co nghia voi 1 ben, xem ChatAudience.
+     */
+    public static ChatMessage system(UUID id, UUID channelId, String body, UUID visibleToAccountId, Instant now) {
+        ChatMessage message = system(id, channelId, body, now);
+        message.visibleToAccountId = visibleToAccountId;
+        return message;
+    }
+
+    /**
      * Nhu system() nhung mang kem id cua 1 su kien Poster sua cong viec (UC07) - de FE hien nut
      * "Xem chi tiet thay doi" tren dung tin nay. messageType van la SYSTEM, khong them loai moi.
      */
     public static ChatMessage taskEditSystem(UUID id, UUID channelId, String body, UUID refTaskEditId,
-            Instant now) {
-        ChatMessage message = system(id, channelId, body, now);
+            UUID visibleToAccountId, Instant now) {
+        ChatMessage message = system(id, channelId, body, visibleToAccountId, now);
         message.refTaskEditId = refTaskEditId;
         return message;
     }
@@ -217,6 +232,11 @@ public class ChatMessage {
         this.proposalStatus = ProposalStatus.WITHDRAWN;
     }
 
+    /** Danh dau de xuat doi lich da het han (he thong tu dong dong, khong ai Tu choi/Thu hoi) - xem ChatService.sweepExpiredRescheduleProposals(). */
+    public void markProposalExpired() {
+        this.proposalStatus = ProposalStatus.EXPIRED;
+    }
+
     /**
      * Danh dau tin nhan nay da bi chinh nguoi gui thu hoi (them 2026-09-26) - chi goi sau khi
      * ChatService da kiem tra dieu kien (dung nguoi gui, dung loai, con trong han 15 phut).
@@ -245,6 +265,16 @@ public class ChatMessage {
     /** Id tai khoan gui - null neu messageType = SYSTEM. */
     public UUID getSenderAccountId() {
         return senderAccountId;
+    }
+
+    /** Tai khoan duy nhat duoc thay tin nay - null neu ca hai ben deu thay. */
+    public UUID getVisibleToAccountId() {
+        return visibleToAccountId;
+    }
+
+    /** accountId nay co duoc thay tin nay khong (tin chung cho ca hai ben luon duoc thay). */
+    public boolean isVisibleTo(UUID accountId) {
+        return visibleToAccountId == null || visibleToAccountId.equals(accountId);
     }
 
     /** Loai tin nhan/de xuat. */

@@ -28,7 +28,9 @@ import vn.taskconnect.booking.infrastructure.BookingRealtimePublisher;
 import vn.taskconnect.booking.repository.BookingRepository;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.PaymentFacade;
+import vn.taskconnect.payment.api.PlatformFeeObligationStatus;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
+import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.support.PaperDataCsv;
 import vn.taskconnect.task.api.TaskFacade;
 
@@ -80,6 +82,9 @@ class BookingMoneyAllocationMeasurementTest {
     {
         when(adminFacade.getPlatformFeeRate()).thenReturn(FEE_RATE);
         when(adminFacade.getBookingCancellationWindowHours()).thenReturn(24L);
+        when(paymentFacade.createFeeObligation(any(), any(), anyLong())).thenAnswer(invocation -> new PlatformFeeObligationSummary(
+                UUID.randomUUID(), invocation.getArgument(0), invocation.getArgument(2),
+                PlatformFeeObligationStatus.PENDING, FIXED_NOW, null));
     }
 
     @Test

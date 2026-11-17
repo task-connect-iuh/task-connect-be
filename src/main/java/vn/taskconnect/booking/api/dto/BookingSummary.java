@@ -13,7 +13,10 @@ import vn.taskconnect.payment.api.EscrowHoldStatus;
  * FULL_ESCROW, xem Javadoc PaymentMethod). platformFee/taskerNetAmount them 2026-10-07 - CHI
  * khac null tren ket qua tra ve cua confirmCompletion() (giai ngan vua thanh cong ngay luc do),
  * moi method khac (startMoving/reportCompleted/...) luon tra null cho 2 truong nay vi khong co
- * gi de tinh. escrowExpiresAt them (bao cao nguoi dung - dem nguoc FE dang uoc luong sai tu
+ * gi de tinh. heldAt/releasedAt them 2026-10-28 (khoi "Thong ke" o Tong quan can NGAY CU THE): heldAt =
+ * luc tam giu tien (booking tao cung transaction voi PaymentFacade.holdInitial), releasedAt = luc
+ * giai ngan that (Booking.completedAt, null khi chua COMPLETED).
+ * escrowExpiresAt them (bao cao nguoi dung - dem nguoc FE dang uoc luong sai tu
  * application.respondedAt, UC11 "Chon nguoi nay" khong doi respondedAt nen dem nguoc khong bao
  * gio hien) - han chot that cua escrow hold PENDING lien quan, null neu booking khong con
  * PENDING_ESCROW (da HELD/CANCELLED/...) hoac la FEE_ONLY_ESCROW (khong co hold).
@@ -29,6 +32,10 @@ import vn.taskconnect.payment.api.EscrowHoldStatus;
  * duoc hoan ve (hold REFUNDED). FE truoc day coi moi CANCELLED la loai (a) va hien "Ban chua bi
  * tru tien" cho ca loai (b) - noi sai ve tien that. Chi tra cuu khi booking PENDING_ESCROW hoac
  * CANCELLED (2 trang thai FE can phan biet), con lai de null de khong them truy van vo ich.
+ *
+ * <p>reviewWindowEndsAt them 2026-11-09 (cua so danh gia, quyet dinh nguoi dung) - han chot gui danh gia =
+ * completedAt + admin review_window_days, null khi booking chua COMPLETED. Booking tinh san de module Review
+ * khong phai phu thuoc them module Admin.
  */
 public record BookingSummary(
         UUID id,
@@ -42,6 +49,8 @@ public record BookingSummary(
         Instant scheduledAt,
         Long platformFee,
         Long taskerNetAmount,
+        Instant heldAt,
+        Instant releasedAt,
         String checkoutUrl,
         Instant escrowExpiresAt,
         EscrowHoldStatus escrowStatus,
@@ -51,6 +60,7 @@ public record BookingSummary(
         Instant reworkDueAt,
         Instant reworkSubmittedAt,
         Instant reworkReviewDueAt,
-        int reworkCount
+        int reworkCount,
+        Instant reviewWindowEndsAt
 ) {
 }

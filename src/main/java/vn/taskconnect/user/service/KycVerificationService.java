@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -19,6 +20,8 @@ import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.common.storage.S3PresignedUploadService;
 import vn.taskconnect.user.api.KycStatus;
+import vn.taskconnect.user.api.event.KycApprovedEvent;
+import vn.taskconnect.user.api.event.KycRejectedEvent;
 import vn.taskconnect.user.dto.request.RejectKycRequest;
 import vn.taskconnect.user.dto.request.SubmitKycRequest;
 import vn.taskconnect.user.dto.response.KycReviewDetailResponse;
@@ -46,16 +49,19 @@ public class KycVerificationService {
     private final UserProfileRepository profileRepository;
     private final AesEncryptionService encryptionService;
     private final S3PresignedUploadService s3Service;
+    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public KycVerificationService(KycVerificationRepository kycRepository,
             KycIdNumberLockRepository idNumberLockRepository, UserProfileRepository profileRepository,
-            AesEncryptionService encryptionService, S3PresignedUploadService s3Service, Clock clock) {
+            AesEncryptionService encryptionService, S3PresignedUploadService s3Service,
+            ApplicationEventPublisher eventPublisher, Clock clock) {
         this.kycRepository = kycRepository;
         this.idNumberLockRepository = idNumberLockRepository;
         this.profileRepository = profileRepository;
         this.encryptionService = encryptionService;
         this.s3Service = s3Service;
+        this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
 
@@ -209,6 +215,8 @@ public class KycVerificationService {
         Instant now = clock.instant();
         verification.approve(adminAccountId, now);
         syncProfileKycStatus(verification.getAccountId(), KycStatus.VERIFIED, now);
+        // Bao Tasker biet ket qua qua chuong thong bao (2026-10-28) - truoc day chi thay khi tu mo man hinh KYC.
+        eventPublisher.publishEvent(new KycApprovedEvent(verification.getAccountId()));
         return verification;
     }
 
@@ -220,6 +228,8 @@ public class KycVerificationService {
         verification.reject(adminAccountId, request.rejectionReason(), now);
         releaseIdNumber(verification);
         syncProfileKycStatus(verification.getAccountId(), KycStatus.REJECTED, now);
+        // Bao Tasker biet ket qua kem ly do qua chuong thong bao (2026-10-28).
+        eventPublisher.publishEvent(new KycRejectedEvent(verification.getAccountId(), request.rejectionReason()));
         return verification;
     }
 

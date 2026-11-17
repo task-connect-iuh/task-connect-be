@@ -23,9 +23,11 @@ import vn.taskconnect.booking.api.BookingFacade;
 import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.booking.api.dto.BookingSummary;
+import vn.taskconnect.chat.api.ChatAudience;
 import vn.taskconnect.chat.api.ChatFacade;
 import vn.taskconnect.chat.api.ChatMessageType;
 import vn.taskconnect.chat.api.ChatSystemMessages;
+import vn.taskconnect.chat.api.PendingRescheduleProposal;
 import vn.taskconnect.chat.api.ProposalStatus;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
@@ -59,6 +61,7 @@ import vn.taskconnect.task.dto.response.EarningLedgerEntryResponse;
 import vn.taskconnect.task.dto.response.MyApplicationResponse;
 import vn.taskconnect.task.dto.response.BookingPayoutStatusResponse;
 import vn.taskconnect.task.dto.response.MyPlatformFeeObligationResponse;
+import vn.taskconnect.task.dto.response.ScheduleConflictResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationEventResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationResponse;
 import vn.taskconnect.task.dto.response.TaskFeedItemResponse;
@@ -112,6 +115,8 @@ public class TaskApplicationService {
     private final PaymentFacade paymentFacade;
     private final TaskExtraCostService extraCostService;
     private final ComplaintFacade complaintFacade;
+    private final ApplicationReconfirmReasonResolver reconfirmReasonResolver;
+    private final TaskScheduleGuard scheduleGuard;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
@@ -122,7 +127,10 @@ public class TaskApplicationService {
             TaskEditChangeRepository editChangeRepository,
             UserFacade userFacade, ChatFacade chatFacade, BookingFacade bookingFacade, AdminFacade adminFacade,
             PaymentFacade paymentFacade, TaskExtraCostService extraCostService, ComplaintFacade complaintFacade,
+            ApplicationReconfirmReasonResolver reconfirmReasonResolver, TaskScheduleGuard scheduleGuard,
             ApplicationEventPublisher eventPublisher, Clock clock) {
+        this.reconfirmReasonResolver = reconfirmReasonResolver;
+        this.scheduleGuard = scheduleGuard;
         this.taskRepository = taskRepository;
         this.imageRepository = imageRepository;
         this.applicationRepository = applicationRepository;
@@ -160,8 +168,11 @@ public class TaskApplicationService {
         Set<UUID> blockedTaskIds = applicationRepository
                 .findByTaskerIdAndStatusIn(taskerId, BLOCKING_APPLICATION_STATUSES).stream()
                 .map(TaskApplication::getTaskId).collect(Collectors.toSet());
+        // Viec da qua gio hen khong con hien trong feed (2026-11-13) - cho het an han roi tu EXPIRED.
+        Instant now = clock.instant();
         tasks = tasks.stream()
-                .filter(task -> !task.getPosterId().equals(taskerId) && !blockedTaskIds.contains(task.getId()))
+                .filter(task -> !task.getPosterId().equals(taskerId) && !blockedTaskIds.contains(task.getId())
+                        && (task.getScheduledAt() == null || task.getScheduledAt().isAfter(now)))
                 .toList();
         if (keyword != null && !keyword.isBlank()) {
             String needle = keyword.trim().toLowerCase(Locale.ROOT);
@@ -170,6 +181,8 @@ public class TaskApplicationService {
         if (tasks.isEmpty()) {
             return List.of();
         }
+        // Viec gap len dau feed (2026-11-15) - sort on dinh nen trong tung nhom van giu thu tu moi nhat truoc.
+        tasks = tasks.stream().sorted(java.util.Comparator.comparing((Task t) -> !t.isUrgent())).toList();
         Map<UUID, String> categoryNameById = activeCategoryNameById();
         Map<UUID, List<String>> imageUrlsByTaskId = imageUrlsByTaskId(tasks.stream().map(Task::getId).toList());
         // Doc toa do ho so 1 lan cho ca danh sach (khong phai moi task), cung mau voi
@@ -190,6 +203,8 @@ public class TaskApplicationService {
     public TaskFeedItemResponse getOpenTaskForBrowse(UUID taskerId, UUID taskId) {
         Task task = taskRepository.findByIdAndStatus(taskId, TaskStatus.OPEN)
                 .filter(candidate -> !candidate.getPosterId().equals(taskerId))
+                // Dong bo voi feed: viec qua gio hen coi nhu khong con de xem/ung tuyen (2026-11-13).
+                .filter(candidate -> candidate.getScheduledAt() == null || candidate.getScheduledAt().isAfter(clock.instant()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
         if (!applicationRepository.findByTaskIdAndTaskerIdAndStatusIn(taskId, taskerId, BLOCKING_APPLICATION_STATUSES)
                 .isEmpty()) {
@@ -261,6 +276,48 @@ public class TaskApplicationService {
     }
 
     /**
+     * Liet ke cac viec Tasker da duoc chon co gio hen trung voi viec {@code taskId} - FE goi truoc khi
+     * ung tuyen (ca ung tuyen thang lan ung tuyen sau khi hoi them) de hien dialog canh bao mem
+     * (2026-11-05). Chi doc, khong chan gi; chan hang nam o confirm(). Tra rong neu viec chua co gio
+     * hen hoac khong co viec trung. Nem TASK_NOT_FOUND neu viec khong ton tai.
+     */
+    @Transactional(readOnly = true)
+    public List<ScheduleConflictResponse> listScheduleConflicts(UUID taskerId, UUID taskId) {
+        Task task = taskRepository.findById(taskId).orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
+        List<BookingSummary> conflicts = bookingFacade.findScheduleConflicts(taskerId, task.getScheduledAt(), taskId);
+        if (conflicts.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, String> titles = taskRepository
+                .findAllById(conflicts.stream().map(BookingSummary::taskId).toList()).stream()
+                .collect(Collectors.toMap(Task::getId, Task::getTitle));
+        return conflicts.stream()
+                .map(b -> new ScheduleConflictResponse(b.taskId(), titles.getOrDefault(b.taskId(), ""), b.scheduledAt()))
+                .toList();
+    }
+
+    /**
+     * Poster bam "Chon nguoi nay" - kiem tra NHANH ung vien nay co trung gio voi viec khac da nhan khong, de FE
+     * bao loi ngay (toast) thay vi mo dialog chon phuong thuc thanh toan roi moi bi chan o confirm() (2026-11-08).
+     * Cung dieu kien chan voi confirm(): nem TASKER_SCHEDULE_CONFLICT neu trung gio. Chi doc, khong doi trang thai;
+     * viec chua co gio hen thi bo qua (MISSING_SCHEDULED_AT do FE/confirm() bao rieng).
+     */
+    @Transactional(readOnly = true)
+    public void assertCandidateSelectable(UUID posterId, UUID taskId, UUID applicationId) {
+        Task task = requireOwnedTask(posterId, taskId);
+        TaskApplication target = applicationRepository.findByIdAndTaskId(applicationId, taskId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_NOT_FOUND));
+        // Cung rang buoc gio hen nhu confirm() (2026-11-13) - bao som de Poster doi gio truoc khi mo dialog thanh toan.
+        if (task.getStatus() == TaskStatus.OPEN) {
+            scheduleGuard.requireLeadTime(task.getScheduledAt(), clock.instant());
+        }
+        if (task.getScheduledAt() != null
+                && !bookingFacade.findScheduleConflicts(target.getTaskerId(), task.getScheduledAt(), taskId).isEmpty()) {
+            throw new BusinessException(ErrorCode.TASKER_SCHEDULE_CONFLICT);
+        }
+    }
+
+    /**
      * Tasker bam "Nhan tin hoi them" (UC16 muc 2) - tao don INQUIRING roi TU DONG mo kenh chat
      * kem SYSTEM message va chinh cau hoi cua Tasker lam tin nhan dau tien, CUNG 1 transaction
      * (khac apply()/luong ung tuyen thang: kenh o do chi lazy-create khi thuc su bam Gui trong
@@ -303,7 +360,9 @@ public class TaskApplicationService {
         // refTaskEditEventId chi khac null khi rut tu TIME_CHANGED_NEEDS_RECONFIRM - cho FE hien
         // ly do goi y "giờ mới không phù hợp" tren banner thong bao (yeu cau nguoi dung
         // 2026-10-06), khong bia them 1 tinh nang ly do tu do nhap.
+        // Chi gan khi con ly do GIO cho xac nhan: don cho vi tu choi gia thi "gio moi khong phu hop" khong dung.
         UUID refTaskEditEventId = previousStatus == TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM
+                && reconfirmReasonResolver.resolve(application).timeChangePending()
                 ? latestScheduledAtEditEventId(taskId) : null;
         applicationEventRepository.save(
                 TaskApplicationEvent.withdrawn(UUID.randomUUID(), application.getId(), refTaskEditEventId, now));
@@ -405,9 +464,17 @@ public class TaskApplicationService {
      * da thanh PENDING that su (giong het apply()) nen cung publish TaskApplicationCreatedEvent
      * de bao Poster "co ung vien moi" (UC17/ADR-005) - sua 2026-10-16, truoc do luong nay chi gui
      * SYSTEM message trong chat nen Poster khong nhan duoc notification nhu luong ung tuyen thang.
+     *
+     * <p>Addendum (2026-11-01, quyet dinh nguoi dung) - cung gate tai khoan ngan hang VERIFIED voi
+     * apply(): hoi them (createInquiry) van KHONG bi chan, nhung buoc chuyen INQUIRING -> PENDING la
+     * luc thuc su ung tuyen nen phai chan o day, neu khong Tasker chua lien ket ngan hang co the di
+     * vong qua gate cua apply() bang cach hoi them truoc roi ung tuyen tu don hoi them.
      */
     @Transactional
     public TaskApplicationResponse applyFromInquiry(UUID taskerId, UUID taskId, UUID applicationId) {
+        if (!paymentFacade.hasVerifiedBankAccount(taskerId)) {
+            throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED_FOR_APPLY);
+        }
         TaskApplication application = applicationRepository
                 .findByIdAndTaskIdAndTaskerId(applicationId, taskId, taskerId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_NOT_FOUND));
@@ -418,6 +485,8 @@ public class TaskApplicationService {
         if (task.getStatus() != TaskStatus.OPEN) {
             throw new BusinessException(ErrorCode.TASK_NOT_OPEN);
         }
+        // Viec da qua gio hen thi khong chuyen tu "hoi them" sang ung tuyen chinh thuc (2026-11-13).
+        scheduleGuard.requireNotOverdue(task.getScheduledAt(), clock.instant());
         application.upgradeToPendingFromInquiring();
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.taskerAppliedFromInquiry(resolveDisplayName(taskerId)));
@@ -445,6 +514,8 @@ public class TaskApplicationService {
         if (task.getStatus() != TaskStatus.OPEN) {
             throw new BusinessException(ErrorCode.TASK_NOT_OPEN);
         }
+        // Viec da qua gio hen thi khong moi them Tasker (2026-11-13).
+        scheduleGuard.requireNotOverdue(task.getScheduledAt(), clock.instant());
         UUID taskerId = request.taskerId();
         if (taskerId.equals(posterId)) {
             throw new BusinessException(ErrorCode.CANNOT_APPLY_OWN_TASK);
@@ -627,6 +698,8 @@ public class TaskApplicationService {
         if (task.getPosterId().equals(taskerId)) {
             throw new BusinessException(ErrorCode.CANNOT_APPLY_OWN_TASK);
         }
+        // Viec qua gio hen khong nhan them ung tuyen/hoi viec (2026-11-13).
+        scheduleGuard.requireNotOverdue(task.getScheduledAt(), clock.instant());
         requireNoBlockingApplication(taskId, taskerId);
         return task;
     }
@@ -670,6 +743,14 @@ public class TaskApplicationService {
         // chua khai bao toa do, luc do distanceKm tra ve null cho moi dong (xem Javadoc
         // MyApplicationResponse.distanceKm).
         Optional<TaskerLocationSummary> ownLocation = userFacade.findOwnLocation(taskerId);
+        // De xuat doi lich dang cho (2026-10-27) - 1 lan cho ca danh sach, chi don cua task ASSIGNED
+        // (chi luc do moi doi lich duoc, xem Javadoc MyApplicationResponse.pendingRescheduleProposedTime).
+        Map<UUID, PendingRescheduleProposal> pendingRescheduleByApplicationId = chatFacade.findPendingRescheduleProposals(
+                applications.stream()
+                        .filter(app -> taskById.containsKey(app.getTaskId())
+                                && taskById.get(app.getTaskId()).getStatus() == TaskStatus.ASSIGNED)
+                        .map(TaskApplication::getId)
+                        .collect(Collectors.toSet()));
         return applications.stream()
                 .filter(app -> taskById.containsKey(app.getTaskId()))
                 .map(app -> {
@@ -679,12 +760,20 @@ public class TaskApplicationService {
                     Optional<BookingSummary> booking = bookingFacade.findByApplicationId(app.getId());
                     // Chi can truy van TaskEditChange khi Tasker THAT SU dang can xac nhan lai -
                     // tranh query thua cho moi don khac (phan lon khong o trang thai nay).
-                    TimeChangeSnapshot timeChange = app.getStatus() == TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM
+                    ApplicationReconfirmReasonResolver.Reasons reasons = app.getStatus()
+                            == TaskApplicationStatus.TIME_CHANGED_NEEDS_RECONFIRM
+                            ? reconfirmReasonResolver.resolve(app)
+                            : new ApplicationReconfirmReasonResolver.Reasons(false, false);
+                    TimeChangeSnapshot timeChange = reasons.timeChangePending()
                             ? resolveTimeChangeSnapshot(task.getId())
                             : TimeChangeSnapshot.EMPTY;
                     Double distanceKm = ownLocation
                             .map(loc -> GeoUtils.distanceKm(loc.lat(), loc.lng(), task.getLat(), task.getLng()))
                             .orElse(null);
+                    PendingRescheduleProposal reschedule = booking.isPresent()
+                            ? pendingRescheduleByApplicationId.get(app.getId()) : null;
+                    Instant rescheduleFromPoster = reschedule != null && !taskerId.equals(reschedule.proposerAccountId())
+                            ? reschedule.proposedTime() : null;
                     return new MyApplicationResponse(app.getId(), app.getStatus(), app.getInitiatedBy(),
                             app.getExpiresAt(), app.getProposedArrivalText(),
                             app.getMessage(), app.getCreatedAt(), app.getRespondedAt(), task.getId(), task.getTitle(),
@@ -692,12 +781,15 @@ public class TaskApplicationService {
                             task.getArrivalNotes(), task.getSuppliesStatus(), task.getSuppliesNote(),
                             task.getLat(), task.getLng(), task.getBudgetAmount(), task.getScheduledAt(),
                             task.getStatus(), task.getCategoryId(),
-                            categoryNameById.get(task.getCategoryId()), posterName,
+                            categoryNameById.get(task.getCategoryId()), posterName, task.getPosterId(),
                             imageUrlsByTaskId.getOrDefault(task.getId(), List.of()), price.agreedAmount(),
                             isActiveBooking(booking), booking.map(BookingSummary::status).orElse(null),
                             timeChange.previousScheduledAt(), price.pendingAmount(), price.pendingProposalProposedBy(),
                             timeChange.occurredAt(), price.pendingAt(),
-                            task.getCancelReason(), distanceKm,
+                            task.getCancelReason(), distanceKm, rescheduleFromPoster,
+                            booking.map(BookingSummary::heldAt).orElse(null),
+                            booking.map(BookingSummary::releasedAt).orElse(null),
+                            reasons.timeChangePending(), reasons.priceRejectionPending(), task.isUrgent(),
                             booking.map(BookingSummary::completedAt).orElse(null),
                             booking.map(BookingSummary::paymentMethod).orElse(null),
                             booking.map(BookingSummary::reworkDueAt).orElse(null),
@@ -839,6 +931,15 @@ public class TaskApplicationService {
         if (task.getScheduledAt() == null) {
             throw new BusinessException(ErrorCode.MISSING_SCHEDULED_AT);
         }
+        // Quyet dinh nguoi dung 2026-11-13: chon Tasker (viec con OPEN) chi duoc khi gio hen con cach it nhat
+        // task_min_lead_minutes - gio da qua/qua sat thi Poster phai doi gio truoc (Tasker xac nhan lai roi moi chon).
+        scheduleGuard.requireLeadTime(task.getScheduledAt(), clock.instant());
+        // Quyet dinh nguoi dung 2026-11-05: chan HANG o buoc nay (khong chan luc Tasker ung tuyen, o do
+        // chi canh bao mem) - Tasker da duoc chon cho viec khac cach gio hen < cua so
+        // "booking_conflict_window_minutes" thi Poster phai chon ung vien khac hoac doi gio.
+        if (!bookingFacade.findScheduleConflicts(target.getTaskerId(), task.getScheduledAt(), taskId).isEmpty()) {
+            throw new BusinessException(ErrorCode.TASKER_SCHEDULE_CONFLICT);
+        }
 
         BookingSummary booking = bookingFacade.createFromApplication(applicationId, taskId, posterId,
                 target.getTaskerId(), feeBase, paymentMethod, task.getScheduledAt());
@@ -940,8 +1041,9 @@ public class TaskApplicationService {
         // Bao Tasker thang biet vua duoc chon (UC17, xem ADR-005).
         eventPublisher.publishEvent(
                 new TaskAssignedEvent(booking.applicationId(), booking.taskId(), target.getTaskerId()));
+        // Chi Tasker thang thay (xung "ban"); Poster vua bam "Chon nguoi nay" nen khong can dong nay.
         chatFacade.notifyApplicationConfirmed(booking.applicationId(),
-                ChatSystemMessages.taskerConfirmed(resolveDisplayName(booking.posterId())), now);
+                ChatSystemMessages.taskerConfirmed(resolveDisplayName(booking.posterId())), now, ChatAudience.TASKER);
         chatFacade.attachBooking(booking.applicationId(), booking.id());
         for (TaskApplication other : applicationRepository.findByTaskId(booking.taskId())) {
             if (!other.getId().equals(target.getId()) && isStillActiveForCascade(other.getStatus())) {
@@ -1027,6 +1129,7 @@ public class TaskApplicationService {
      */
     @Transactional
     public BookingSummary startBookingMoving(UUID applicationId, UUID actingTaskerId) {
+        requireNoPendingReschedule(applicationId);
         BookingSummary summary = bookingFacade.startMoving(applicationId, actingTaskerId);
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.taskerStartedMoving(resolveDisplayName(actingTaskerId)));
@@ -1036,19 +1139,34 @@ public class TaskApplicationService {
     /** Tasker bam "Toi da den noi" (2026-10-07) - cung nguyen tac voi startBookingMoving(). */
     @Transactional
     public BookingSummary markBookingArrived(UUID applicationId, UUID actingTaskerId) {
+        requireNoPendingReschedule(applicationId);
         BookingSummary summary = bookingFacade.markArrived(applicationId, actingTaskerId);
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.taskerArrived(resolveDisplayName(actingTaskerId)));
         return summary;
     }
 
-    /** Tasker bam "Bat dau lam" (2026-10-07) - cung nguyen tac voi startBookingMoving(). */
+    /**
+     * Chuyen booking ARRIVED -> WORKING (2026-10-07). Client tu goi ngay sau "Toi da den noi" vi khong con nut
+     * "Bat dau lam" rieng, nen KHONG gui SYSTEM message: "da den noi" tren chat da mang nghia bat dau lam
+     * (yeu cau nguoi dung 2026-10-31, tranh 2 dong lien tiep cho cung 1 lan bam).
+     */
     @Transactional
     public BookingSummary startBookingWorking(UUID applicationId, UUID actingTaskerId) {
-        BookingSummary summary = bookingFacade.startWorking(applicationId, actingTaskerId);
-        chatFacade.postSystemMessageIfOpen(applicationId,
-                ChatSystemMessages.taskerStartedWorking(resolveDisplayName(actingTaskerId)));
-        return summary;
+        requireNoPendingReschedule(applicationId);
+        return bookingFacade.startWorking(applicationId, actingTaskerId);
+    }
+
+    /**
+     * Chan cung (2026-11-16) cac buoc di chuyen/lam khi con 1 RESCHEDULE_PROPOSAL dang PROPOSED: gio hen
+     * chua chot thi Tasker khong duoc xuat phat/bat dau. Muon tiep tuc phai Thu hoi hoac cho ben kia
+     * Dong y/Tu choi. Dat o day (khong phai BookingFacadeImpl) vi Booking khong inject ChatFacade, xem
+     * Javadoc BookingFacadeImpl.
+     */
+    private void requireNoPendingReschedule(UUID applicationId) {
+        if (chatFacade.hasPendingProposal(applicationId, ChatMessageType.RESCHEDULE_PROPOSAL)) {
+            throw new BusinessException(ErrorCode.RESCHEDULE_PENDING);
+        }
     }
 
     /**
@@ -1106,10 +1224,11 @@ public class TaskApplicationService {
                     .orElseThrow(() -> new IllegalStateException(
                             "Application " + applicationId + " vua confirmCompletion() xong nhung khong tao duoc nghia vu phi nen tang."));
             chatFacade.postSystemMessageIfOpen(applicationId,
-                    ChatSystemMessages.platformFeeObligationCreated(obligation.amount(), obligation.dueAt()));
+                    ChatSystemMessages.platformFeeObligationCreated(obligation.amount(), obligation.dueAt()),
+                    ChatAudience.TASKER);
         } else {
             chatFacade.postSystemMessageIfOpen(applicationId,
-                    ChatSystemMessages.paymentReleased(summary.taskerNetAmount()));
+                    ChatSystemMessages.paymentReleased(summary.taskerNetAmount()), ChatAudience.TASKER);
         }
         return summary;
     }
@@ -1255,7 +1374,7 @@ public class TaskApplicationService {
                 task.getDescription(), task.getAddressText(), task.getLat(), task.getLng(), task.getLocationType(),
                 task.getArrivalNotes(), task.getSuppliesStatus(), task.getSuppliesNote(), task.getBudgetAmount(),
                 task.getScheduledAt(), imageUrls, task.getPosterId(), poster != null ? poster.fullName() : null,
-                poster != null ? poster.avatarUrl() : null, task.getCreatedAt(), distanceKm);
+                poster != null ? poster.avatarUrl() : null, task.getCreatedAt(), distanceKm, task.isUrgent());
     }
 
     /**
@@ -1317,7 +1436,10 @@ public class TaskApplicationService {
         }
         Instant lastReadAt = applicantReadStateRepository.findByTaskId(application.getTaskId())
                 .map(TaskApplicantReadState::getLastReadAt).orElse(null);
-        return events.stream().map(event -> {
+        // PRICE_PROPOSAL_REJECTED chi la moc noi bo de suy ra ly do cho xac nhan (ApplicationReconfirmReasonResolver),
+        // khong tra ra banner cho FE (Poster tu thao tac nen khong can banner, 2026-11-06).
+        return events.stream().filter(event -> event.getEventType() != TaskApplicationEventType.PRICE_PROPOSAL_REJECTED)
+                .map(event -> {
             boolean ephemeral = event.getEventType() == TaskApplicationEventType.CREATED
                     || event.getEventType() == TaskApplicationEventType.WITHDRAWN;
             boolean isNew = ephemeral && (lastReadAt == null || event.getCreatedAt().isAfter(lastReadAt));

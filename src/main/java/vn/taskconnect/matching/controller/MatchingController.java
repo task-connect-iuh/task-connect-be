@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.taskconnect.common.response.ApiResponse;
 import vn.taskconnect.matching.dto.response.SuggestedTaskerResponse;
+import vn.taskconnect.matching.dto.response.TaskerFitResponse;
 import vn.taskconnect.matching.service.AiSuggestionService;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
 
@@ -48,5 +49,17 @@ public class MatchingController {
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID taskId,
             @RequestParam(defaultValue = "false") boolean expand) {
         return ApiResponse.ok(aiSuggestionService.getSuggestions(taskId, principal.accountId(), expand));
+    }
+
+    /**
+     * Do khop cua MOT SO Tasker voi cong viec cua Poster (thanh "N% khop ky nang" tren the ung vien, 2026-11-11) - mot lan goi cho
+     * ca danh sach ung vien (toi da 100 id), tinh theo luat, khong dung AI, xem AiSuggestionService.getTaskerFits().
+     */
+    @GetMapping("/{taskId}/taskers/fit")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<List<TaskerFitResponse>> getTaskerFits(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID taskId, @RequestParam List<UUID> taskerIds) {
+        return ApiResponse.ok(aiSuggestionService.getTaskerFits(taskId, principal.accountId(),
+                taskerIds.stream().distinct().limit(100).toList()));
     }
 }

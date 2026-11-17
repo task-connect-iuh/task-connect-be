@@ -9,6 +9,8 @@ import java.util.UUID;
 import vn.taskconnect.booking.api.dto.BookingEscrowSummary;
 import vn.taskconnect.booking.api.dto.BookingRevenuePoint;
 import vn.taskconnect.booking.api.dto.BookingSummary;
+import vn.taskconnect.booking.api.dto.PosterPerformance;
+import vn.taskconnect.booking.api.dto.TaskerPerformance;
 
 /**
  * Be mat cong khai duy nhat cua module Booking. Module khac chi duoc goi qua day, cam import
@@ -49,6 +51,18 @@ public interface BookingFacade {
      * WithdrawRequestSummary.bookingId phia Payment).
      */
     Optional<BookingSummary> findById(UUID bookingId);
+
+    /**
+     * Cac booking cua {@code taskerId} dang chiem lich va co gio hen cach {@code scheduledAt} it hon
+     * cua so "booking_conflict_window_minutes" (ca truoc lan sau), bo qua booking cua
+     * {@code excludedTaskId} (chinh viec dang xet). Tinh booking chua xong: PENDING_ESCROW (giu lich
+     * ngay luc Poster chon, chua can thanh toan), CONFIRMED, MOVING, ARRIVED, WORKING,
+     * AWAITING_CONFIRMATION. Poster bo ngang khong thanh toan thi lich bi giu den khi hold het han
+     * (escrow_payment_timeout_minutes, PaymentEscrowExpiryJob -> cancelEscrowFailed()); COMPLETED/
+     * CANCELLED giai phong lich. Rong neu {@code scheduledAt} la null. Dung cho kiem tra trung gio luc ung tuyen (canh
+     * bao mem) va luc Poster chon Tasker (chan hang).
+     */
+    List<BookingSummary> findScheduleConflicts(UUID taskerId, Instant scheduledAt, UUID excludedTaskId);
 
     /**
      * Tao 1 booking-lite ngay sau khi Poster chon xong 1 ung vien o UC11 VA giu tien thanh cong
@@ -113,17 +127,31 @@ public interface BookingFacade {
      * ASSIGNED (dac ta muc 9, Round B6). Khong ghi gi vao DB (gate thuan tuy doc) - gia tri de
      * xuat that su chi ton tai trong chat_messages.proposed_time cho toi khi duoc Dong y, xem
      * ChatService.createRescheduleProposal(). Nem BOOKING_NOT_FOUND neu application chua tung
-     * duoc chon o UC11 (chua co booking), RESCHEDULE_NOT_ALLOWED neu task khong con ASSIGNED.
+     * duoc chon o UC11 (chua co booking), RESCHEDULE_NOT_ALLOWED neu task khong con ASSIGNED,
+     * RESCHEDULE_TASKER_SCHEDULE_CONFLICT neu {@code proposedTime} trung gio voi 1 viec khac cua
+     * Tasker (2026-11-05 - bao som cho nguoi gui thay vi de ben kia bi chan luc Dong y).
      */
-    void proposeReschedule(UUID applicationId);
+    void proposeReschedule(UUID applicationId, Instant proposedTime);
 
     /**
      * Ghi nhan 1 de xuat doi lich duoc Dong y - cap nhat booking_bookings.scheduled_at VA dong
      * bo sang task_tasks.scheduled_at qua TaskFacade.syncScheduledAt() (moi noi FE hien "gio dang
      * hen" deu doc tu Task), KHONG dung den escrow/phi (dac ta muc 9). Tra ve booking da cap nhat
-     * de Chat dung trong SYSTEM message.
+     * de Chat dung trong SYSTEM message. Nem RESCHEDULE_TASKER_SCHEDULE_CONFLICT (chan cung, khong ghi
+     * gi) neu gio moi trung voi 1 viec khac cua Tasker - kiem tra lai luc nay vi Tasker co the da nhan
+     * them viec ke tu luc de xuat duoc tao (2026-11-05).
      */
     BookingSummary acceptReschedule(UUID applicationId, Instant proposedTime);
+
+    /**
+     * Chi so hieu suat cong khai cua 1 Tasker (2026-11-10): so viec da hoan tat, % hoan tat, % dung gio - dinh nghia
+     * tung chi so xem Javadoc TaskerPerformance. Chi doc, khong nem exception: Tasker chua co booking nao tra ve
+     * completedCount = 0 va hai phan tram null.
+     */
+    TaskerPerformance getTaskerPerformance(UUID taskerId);
+
+    /** Chi so cong khai cua 1 Poster (2026-11-10): so viec da hoan tat khi lam Poster - xem Javadoc PosterPerformance. */
+    PosterPerformance getPosterPerformance(UUID posterId);
 
     /**
      * Tasker bam "Bat dau di chuyen" (2026-10-07, quyet dinh nguoi dung) - CONFIRMED -> MOVING.
@@ -220,6 +248,11 @@ public interface BookingFacade {
      * cung tinh than voi confirmCompletion() goi taskFacade.completeTask(). Khong tu kiem tra
      * "da du 2 danh gia chua" o day - Review da tu dam bao dieu kien do truoc khi goi toi day.
      * Nem BOOKING_NOT_FOUND neu application chua tung co booking.
+     *
+     * <p>Addendum (2026-11-09, cua so danh gia, quyet dinh nguoi dung) - con duoc goi tu
+     * ReviewWindowExpiryJob khi HET cua so danh gia (booking COMPLETED + review_window_days) du chua du
+     * hai danh gia. Method nay gio la IDEMPOTENT: lan goi dau chot cua so danh gia cua booking
+     * (booking_bookings.review_window_closed_at), dong Task va gui TaskClosedEvent; cac lan sau la no-op.
      */
     void closeTaskAfterReviews(UUID applicationId);
 
@@ -319,4 +352,11 @@ public interface BookingFacade {
      * BookingRevenuePoint).
      */
     List<BookingRevenuePoint> listCompletedBookingRevenuePoints(Instant from, Instant to);
+
+    /**
+     * Toi da {@code limit} booking da COMPLETED, chua chot cua so danh gia va da qua han (completedAt +
+     * review_window_days truoc bay gio), cu nhat truoc - ReviewWindowExpiryJob dung de tim viec can dong
+     * (2026-11-09). Rong neu khong co booking nao het han.
+     */
+    List<BookingSummary> findReviewWindowExpired(int limit);
 }

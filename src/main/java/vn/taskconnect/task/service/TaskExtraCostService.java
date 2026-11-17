@@ -21,6 +21,8 @@ import vn.taskconnect.task.api.ExtraCostBatchStatus;
 import vn.taskconnect.task.api.ExtraCostWithdrawReason;
 import vn.taskconnect.task.api.TaskStatus;
 import vn.taskconnect.task.api.event.ExtraCostApprovedEvent;
+import vn.taskconnect.task.api.event.ExtraCostRejectedEvent;
+import vn.taskconnect.task.api.event.ExtraCostSubmittedEvent;
 import vn.taskconnect.task.dto.request.ConfirmExtraCostPriceRequest;
 import vn.taskconnect.task.dto.request.ConfirmExtraCostPriceRequest.ConfirmedItemPrice;
 import vn.taskconnect.task.dto.request.ExtraCostItemInput;
@@ -125,6 +127,10 @@ public class TaskExtraCostService {
         itemRepository.saveAll(toItemEntities(batch.getId(), items, now));
 
         chatFacade.postExtraCostBatchMessageIfOpen(applicationId, taskerId, batch.getId());
+        // Bao Poster co batch moi can duyet qua chuong thong bao (2026-10-28).
+        eventPublisher.publishEvent(
+                new ExtraCostSubmittedEvent(applicationId, task.getId(), task.getPosterId(), taskerId,
+                        totalMaxAmount));
         return publishAndReturn(applicationId);
     }
 
@@ -175,11 +181,14 @@ public class TaskExtraCostService {
     /** Poster tu choi batch dang PENDING. */
     @Transactional
     public ExtraCostMoneySummaryResponse reject(UUID posterId, UUID applicationId, UUID batchId) {
-        requireOwnPosterApplication(posterId, applicationId);
+        TaskApplication application = requireOwnPosterApplication(posterId, applicationId);
         TaskExtraCostBatch batch = requirePendingBatch(applicationId, batchId);
         batch.reject(posterId, clock.instant());
         chatFacade.postSystemMessageIfOpen(applicationId,
                 ChatSystemMessages.extraCostRejected(resolveDisplayName(posterId)));
+        // Bao Tasker da gui batch biet bi tu choi qua chuong thong bao (2026-10-28).
+        eventPublisher.publishEvent(new ExtraCostRejectedEvent(applicationId, application.getTaskId(), posterId,
+                application.getTaskerId(), batch.getTotalMaxAmount()));
         return publishAndReturn(applicationId);
     }
 

@@ -101,6 +101,16 @@ public class TaskApplicationEvent {
         return of(id, applicationId, TaskApplicationEventType.PRICE_PROPOSAL_ACCEPTED, accepter, amount, null, now);
     }
 
+    /**
+     * Poster vua tu choi 1 de xuat gia cua Tasker khi don dang PENDING (TaskPriceNegotiationService.
+     * markPriceProposalRejected()) - amount la muc de xuat bi tu choi, actor luon POSTER.
+     */
+    public static TaskApplicationEvent priceProposalRejected(UUID id, UUID applicationId, long rejectedAmount,
+            Instant now) {
+        return of(id, applicationId, TaskApplicationEventType.PRICE_PROPOSAL_REJECTED, TaskApplicationInitiator.POSTER,
+                rejectedAmount, null, now);
+    }
+
     /** Id noi bo cua event nay. */
     public UUID getId() {
         return id;

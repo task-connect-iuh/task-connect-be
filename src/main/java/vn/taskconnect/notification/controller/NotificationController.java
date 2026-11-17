@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.taskconnect.common.response.ApiResponse;
 import vn.taskconnect.common.response.PageResponse;
+import vn.taskconnect.notification.api.NotificationRecipientRole;
 import vn.taskconnect.notification.dto.response.NotificationItemResponse;
 import vn.taskconnect.notification.service.NotificationQueryService;
 import vn.taskconnect.security.jwt.AuthenticatedPrincipal;
@@ -30,15 +31,19 @@ public class NotificationController {
         this.queryService = queryService;
     }
 
-    /** Danh sach thong bao cua chinh minh, phan trang, moi nhat truoc - unreadOnly=true cho tab "Chua doc". */
+    /**
+     * Danh sach thong bao cua chinh minh, phan trang, moi nhat truoc - unreadOnly=true cho tab "Chua doc",
+     * role=POSTER/TASKER cho chip "Dang viec"/"Nhan viec" (bo trong = moi vai tro).
+     */
     @GetMapping
     public ApiResponse<PageResponse<NotificationItemResponse>> list(
             @AuthenticationPrincipal AuthenticatedPrincipal principal,
             @RequestParam(defaultValue = "false") boolean unreadOnly,
+            @RequestParam(required = false) NotificationRecipientRole role,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(PageResponse.from(
-                queryService.list(principal.accountId(), unreadOnly, PageRequest.of(page, Math.min(size, 100)))));
+        return ApiResponse.ok(PageResponse.from(queryService.list(principal.accountId(), unreadOnly, role,
+                PageRequest.of(page, Math.min(size, 100)))));
     }
 
     /** So badge chuong hien tai cua chinh minh - goi lai thuong xuyen tu FE, tach rieng khoi list() cho nhe. */

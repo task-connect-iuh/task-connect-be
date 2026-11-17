@@ -41,9 +41,12 @@ import vn.taskconnect.task.dto.response.ExtraCostMoneySummaryResponse;
 import vn.taskconnect.task.dto.response.MyApplicationResponse;
 import vn.taskconnect.task.dto.response.BookingPayoutStatusResponse;
 import vn.taskconnect.task.dto.response.MyPlatformFeeObligationResponse;
+import vn.taskconnect.task.dto.response.ScheduleConflictResponse;
 import vn.taskconnect.task.dto.response.TaskApplicationResponse;
 import vn.taskconnect.task.dto.response.TaskFeedItemResponse;
 import vn.taskconnect.task.dto.response.TaskPriceHistoryEntryResponse;
+import vn.taskconnect.task.dto.response.ApplicationActivityStatsResponse;
+import vn.taskconnect.task.service.TaskActivityStatsService;
 import vn.taskconnect.task.service.TaskApplicationService;
 import vn.taskconnect.task.service.TaskExtraCostImageUploadService;
 import vn.taskconnect.task.service.TaskExtraCostService;
@@ -66,14 +69,16 @@ public class TaskApplicationController {
     private final TaskExtraCostService extraCostService;
     private final TaskExtraCostImageUploadService extraCostImageUploadService;
     private final BookingFacade bookingFacade;
+    private final TaskActivityStatsService activityStatsService;
 
     public TaskApplicationController(TaskApplicationService applicationService,
             TaskExtraCostService extraCostService, TaskExtraCostImageUploadService extraCostImageUploadService,
-            BookingFacade bookingFacade) {
+            BookingFacade bookingFacade, TaskActivityStatsService activityStatsService) {
         this.applicationService = applicationService;
         this.extraCostService = extraCostService;
         this.extraCostImageUploadService = extraCostImageUploadService;
         this.bookingFacade = bookingFacade;
+        this.activityStatsService = activityStatsService;
     }
 
     /** Feed cong viec dang mo cho Tasker duyet, loc tuy chon theo danh muc va tu khoa. Khong hien viec do chinh tai khoan nay dang (vai tro Poster). */
@@ -91,6 +96,17 @@ public class TaskApplicationController {
     public ApiResponse<TaskFeedItemResponse> getOpenTaskForBrowse(
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID taskId) {
         return ApiResponse.ok(applicationService.getOpenTaskForBrowse(principal.accountId(), taskId));
+    }
+
+    /**
+     * Cac viec Tasker da nhan co gio hen trung voi viec nay - FE goi truoc khi ung tuyen de hien
+     * dialog canh bao mem (rong = khong trung). Chi tham khao, khong chan ung tuyen.
+     */
+    @GetMapping("/{taskId}/schedule-conflicts")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<List<ScheduleConflictResponse>> getScheduleConflicts(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID taskId) {
+        return ApiResponse.ok(applicationService.listScheduleConflicts(principal.accountId(), taskId));
     }
 
     /** Tasker gui don ung tuyen mot cong viec. */
@@ -154,6 +170,17 @@ public class TaskApplicationController {
         return ApiResponse.ok(applicationService.listMyApplications(principal.accountId()));
     }
 
+    /**
+     * Chi so hoat dong ung tuyen cua chinh tai khoan dang goi (man "Hieu qua ho so", 2026-11-11): ty le nhan viec thanh
+     * cong (vai Tasker) va ung tuyen trung binh moi viec (vai Poster). Tai khoan nao cung co - khong gate theo role.
+     */
+    @GetMapping("/applications/my-activity-stats")
+    @PreAuthorize("isAuthenticated()")
+    public ApiResponse<ApplicationActivityStatsResponse> getMyActivityStats(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal) {
+        return ApiResponse.ok(activityStatsService.getStats(principal.accountId()));
+    }
+
     /** So thu nhap (danh sach yeu cau chi tra kem ten viec) cua chinh Tasker dang goi - man "Thu nhap của tôi". */
     @GetMapping("/applications/my-earnings")
     @PreAuthorize("hasRole('TASKER')")
@@ -204,6 +231,18 @@ public class TaskApplicationController {
     public ApiResponse<Void> markApplicantsViewed(@AuthenticationPrincipal AuthenticatedPrincipal principal,
             @PathVariable UUID taskId) {
         applicationService.markApplicantsViewed(principal.accountId(), taskId);
+        return ApiResponse.ok(null);
+    }
+
+    /**
+     * Kiem tra nhanh truoc khi mo dialog chon phuong thuc thanh toan: tra 200 neu ung vien chon duoc, 409
+     * TASKER_SCHEDULE_CONFLICT neu Tasker da nhan viec khac trung gio (cung dieu kien chan voi confirm()).
+     */
+    @GetMapping("/{taskId}/applications/{applicationId}/selectable")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<Void> checkCandidateSelectable(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID taskId, @PathVariable UUID applicationId) {
+        applicationService.assertCandidateSelectable(principal.accountId(), taskId, applicationId);
         return ApiResponse.ok(null);
     }
 
@@ -400,7 +439,7 @@ public class TaskApplicationController {
     @PreAuthorize("hasRole('TASK_POSTER')")
     public ApiResponse<ExtraCostMoneySummaryResponse> topUpExtraCost(
             @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
-        return ApiResponse.ok(extraCostService.topUp(principal.accountId(), applicationId), "Đã nạp thêm.");
+        return ApiResponse.ok(extraCostService.topUp(principal.accountId(), applicationId), "Đã thanh toán.");
     }
 
     /**

@@ -40,6 +40,12 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
     @Query("select t.createdAt from Task t where t.createdAt >= :from and t.createdAt < :to")
     List<Instant> findCreatedAtByCreatedAtBetween(@Param("from") Instant from, @Param("to") Instant to);
 
+    /** Viec dung trang thai va co gio hen truoc moc cho truoc - dung boi TaskExpiryService de quet viec OPEN qua gio hen. */
+    List<Task> findByStatusAndScheduledAtBefore(TaskStatus status, java.time.Instant before);
+
+    /** So viec cua 1 Poster khong nam trong cac trang thai cho truoc - dung dem "viec da dang len" (bo PENDING_REVIEW/REJECTED). */
+    long countByPosterIdAndStatusNotIn(UUID posterId, java.util.Collection<TaskStatus> statuses);
+
     /** Projection cho countByStatusGrouped() - interface-based projection cua Spring Data JPA. */
     interface TaskStatusCount {
         TaskStatus getStatus();

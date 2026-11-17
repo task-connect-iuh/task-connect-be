@@ -32,7 +32,10 @@ public record ProfileResponse(
         KycStatus kycStatus,
         String email,
         String phone,
-        AvailabilityMode availabilityMode
+        AvailabilityMode availabilityMode,
+        // Them 2026-11-15 (V115) - trang thai nhan viec cua Tasker: "Dang nhan viec moi" va "Nhan viec gap".
+        boolean acceptingNewJobs,
+        boolean acceptsUrgentJobs
 ) {
 
     /** Chuyen entity sang DTO tra ve qua API, tranh entity JPA lo ra ngoai lop controller. */
@@ -53,6 +56,8 @@ public record ProfileResponse(
                 profile.getKycStatus(),
                 account != null ? account.email() : null,
                 account != null ? account.phone() : null,
-                profile.getAvailabilityMode());
+                profile.getAvailabilityMode(),
+                profile.isAcceptingNewJobs(),
+                profile.isAcceptsUrgentJobs());
     }
 }
