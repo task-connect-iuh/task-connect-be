@@ -115,11 +115,14 @@ public interface TaskApplicationRepository extends JpaRepository<TaskApplication
 
     /**
      * Tong so don ung tuyen (Tasker tu ung tuyen, o cac trang thai cho truoc) ma cac viec cua 1 Poster nhan duoc - dung
-     * tinh "ung tuyen trung binh moi viec" (2026-11-11). JOIN noi bo trong cung module Task.
+     * tinh "ung tuyen trung binh moi viec" (2026-11-11). JOIN noi bo trong cung module Task. Chi tinh don cua cac viec co
+     * trang thai trong {@code taskStatuses} (2026-11-18: bo viec con OPEN/da huy khoi so lieu).
      */
     @Query("select count(a) from TaskApplication a join Task t on t.id = a.taskId where t.posterId = :posterId "
+            + "and t.status in :taskStatuses "
             + "and a.initiatedBy = :initiatedBy and a.externalInviteRef is null and a.status in :statuses")
     long countApplicationsReceivedByPoster(@Param("posterId") UUID posterId,
+            @Param("taskStatuses") Collection<vn.taskconnect.task.api.TaskStatus> taskStatuses,
             @Param("initiatedBy") TaskApplicationInitiator initiatedBy,
             @Param("statuses") Collection<TaskApplicationStatus> statuses);
 }
