@@ -59,8 +59,15 @@ class PaymentEscrowExpiryJob {
         this.clock = clock;
     }
 
-    /** Chay moi phut - danh sach id doc o transaction readonly ngan, moi id xu ly rieng (xem processOne()). */
-    @Scheduled(fixedDelay = 60_000)
+    /**
+     * Chay moi 15 giay - danh sach id doc o transaction readonly ngan, moi id xu ly rieng (xem
+     * processOne()). TRUOC day 60 giay: tu luc dong ho FE ve 00:00 den luc job ket luan, Poster
+     * nhin thay 1 trang "da het han" ma he thong chua quyet dinh gi, keo dai toi 1 phut. 15 giay
+     * la danh doi giua do tre do va so lan goi PayOS khi doi soat (chi goi cho hold DA qua han,
+     * so luong rat nho). Khong lay ngan hon nua vi moi hold qua han deu keo 1 lan goi
+     * getPaymentLinkByOrderCode() dong bo.
+     */
+    @Scheduled(fixedDelay = 15_000)
     public void sweepExpiredHolds() {
         Instant now = clock.instant();
         List<PaymentEscrowHold> expired = escrowHoldRepository.findByStatusAndExpiresAtBefore(

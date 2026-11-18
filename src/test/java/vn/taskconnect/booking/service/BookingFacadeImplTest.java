@@ -66,6 +66,16 @@ class BookingFacadeImplTest {
     private final BookingFacadeImpl facade = new BookingFacadeImpl(
             bookingRepository, taskFacade, paymentFacade, adminFacade, realtimePublisher, eventPublisher, clock);
 
+    {
+        // createFromApplication() doc 2 tham so nay 1 LAN de chot (snapshot) vao booking moi
+        // (quyet dinh nguoi dung 2026-11-13, xem Javadoc Booking.getPlatformFeeRate()/
+        // getBookingCancellationWindowHours()) - stub mac dinh o day de moi test goi
+        // facade.createFromApplication() khong bi NPE/gia tri sai lech, tru test nao can gia tri
+        // khac se tu stub lai (Mockito lay stub gan nhat).
+        when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
+        when(adminFacade.getBookingCancellationWindowHours()).thenReturn(24L);
+    }
+
     private void stubHoldInitial() {
         // Checkpoint 8: gate "phai co tai khoan ngan hang VERIFIED truoc khi tao booking" chay
         // TRUOC holdInitial() - stub true o day de cac test hanh vi thanh cong khong bi chan nham.
@@ -166,7 +176,7 @@ class BookingFacadeImplTest {
     @Test
     void should_confirmBooking_when_escrowHeldWebhookArrives() {
         Booking booking = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW, FIXED_NOW);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L, FIXED_NOW, FIXED_NOW);
         when(bookingRepository.findById(booking.getId())).thenReturn(Optional.of(booking));
 
         BookingSummary summary = facade.confirmEscrowHeld(booking.getId());
@@ -177,7 +187,7 @@ class BookingFacadeImplTest {
     @Test
     void should_cancelBooking_when_escrowFailedEventArrives() {
         Booking booking = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW, FIXED_NOW);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L, FIXED_NOW, FIXED_NOW);
         when(bookingRepository.findById(booking.getId())).thenReturn(Optional.of(booking));
 
         BookingSummary summary = facade.cancelEscrowFailed(booking.getId());
@@ -185,10 +195,57 @@ class BookingFacadeImplTest {
         assertThat(summary.status()).isEqualTo(BookingStatus.CANCELLED);
     }
 
+    @Test
+    void should_pickAliveBooking_when_applicationHasCancelledAttemptListedFirst() {
+        // Lõi cua phuong an B (quyet dinh nguoi dung 2026-11-14): 1 application co NHIEU dong
+        // booking - moi lan Poster chon roi khong chuyen khoan kip de lai 1 dong CANCELLED. Danh
+        // sach sap xep createdAt GIAM DAN nen dong dau tien co the la dong da huy; findEffective()
+        // phai lay dong CON SONG chu khong phai dong dau danh sach.
+        Booking cancelledAttempt = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L, FIXED_NOW, FIXED_NOW);
+        cancelledAttempt.cancelFromPendingEscrow(FIXED_NOW);
+        Booking alive = confirmedBooking();
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID))
+                .thenReturn(List.of(cancelledAttempt, alive));
+
+        Optional<BookingSummary> summary = facade.findByApplicationId(APPLICATION_ID);
+
+        assertThat(summary).isPresent();
+        assertThat(summary.get().id()).isEqualTo(alive.getId());
+        assertThat(summary.get().status()).isEqualTo(BookingStatus.CONFIRMED);
+    }
+
+    @Test
+    void should_pickMostRecentAttempt_when_allBookingsOfApplicationCancelled() {
+        // Khong con dong nao song thi PHAI tra dong gan nhat, KHONG tra rong: FE can thay duoc
+        // "lan truoc qua han thanh toan" de giai thich cho Poster, tra rong se lam man hinh quay
+        // ve trang thai "chua tung chon ai" - dung loi nguoi dung da bao cao.
+        Booking newest = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L, FIXED_NOW, FIXED_NOW);
+        newest.cancelFromPendingEscrow(FIXED_NOW);
+        Booking older = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L, FIXED_NOW, FIXED_NOW);
+        older.cancelFromPendingEscrow(FIXED_NOW);
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID))
+                .thenReturn(List.of(newest, older));
+
+        Optional<BookingSummary> summary = facade.findByApplicationId(APPLICATION_ID);
+
+        assertThat(summary).isPresent();
+        assertThat(summary.get().id()).isEqualTo(newest.getId());
+    }
+
+    @Test
+    void should_returnEmpty_when_applicationHasNoBookingAttemptYet() {
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of());
+
+        assertThat(facade.findByApplicationId(APPLICATION_ID)).isEmpty();
+    }
+
     /** Booking moi tao da CONFIRMED (gia lap webhook da xac nhan) - dung lam fixture cho cac test vong doi di chuyen/lam/hoan tat duoi day. */
     private Booking confirmedBooking() {
         Booking booking = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW, FIXED_NOW);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L, FIXED_NOW, FIXED_NOW);
         booking.confirmFromPendingEscrow(FIXED_NOW);
         return booking;
     }
@@ -205,7 +262,7 @@ class BookingFacadeImplTest {
     @Test
     void should_moveToMoving_when_taskerStartsMoving_onConfirmedBooking() {
         Booking booking = confirmedBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         BookingSummary summary = facade.startMoving(APPLICATION_ID, TASKER_ID);
 
@@ -217,7 +274,8 @@ class BookingFacadeImplTest {
     /** Booking CONFIRMED co gio hen sau FIXED_NOW them `hoursAhead` gio - dung cho test moc mo khoa "Bat dau di chuyen". */
     private Booking confirmedBookingScheduledAhead(long hoursAhead) {
         Booking booking = Booking.createFromApplication(UUID.randomUUID(), APPLICATION_ID, TASK_ID, POSTER_ID,
-                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, FIXED_NOW.plusSeconds(hoursAhead * 3600), FIXED_NOW);
+                TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, new BigDecimal("0.08"), 24L,
+                FIXED_NOW.plusSeconds(hoursAhead * 3600), FIXED_NOW);
         booking.confirmFromPendingEscrow(FIXED_NOW);
         return booking;
     }
@@ -226,7 +284,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwTooEarlyToStart_when_startMoving_beforeStartWindow() {
         Booking booking = confirmedBookingScheduledAhead(24);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         when(adminFacade.getBookingStartMovingLeadMinutes()).thenReturn(180L);
 
         assertThatThrownBy(() -> facade.startMoving(APPLICATION_ID, TASKER_ID))
@@ -239,7 +297,7 @@ class BookingFacadeImplTest {
     @Test
     void should_moveToMoving_when_startMoving_insideStartWindow() {
         Booking booking = confirmedBookingScheduledAhead(2);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         when(adminFacade.getBookingStartMovingLeadMinutes()).thenReturn(180L);
 
         assertThat(facade.startMoving(APPLICATION_ID, TASKER_ID).status()).isEqualTo(BookingStatus.MOVING);
@@ -248,7 +306,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwForbidden_when_startMoving_calledByWrongTasker() {
         Booking booking = confirmedBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.startMoving(APPLICATION_ID, UUID.randomUUID()))
                 .isInstanceOf(BusinessException.class)
@@ -259,7 +317,7 @@ class BookingFacadeImplTest {
     void should_throwInvalidTravelStage_when_startMoving_calledTwice() {
         Booking booking = confirmedBooking();
         booking.startMoving(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.startMoving(APPLICATION_ID, TASKER_ID))
                 .isInstanceOf(BusinessException.class)
@@ -270,7 +328,7 @@ class BookingFacadeImplTest {
     void should_moveToArrived_when_taskerMarksArrived_onMovingBooking() {
         Booking booking = confirmedBooking();
         booking.startMoving(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         BookingSummary summary = facade.markArrived(APPLICATION_ID, TASKER_ID);
 
@@ -280,7 +338,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwInvalidTravelStage_when_markArrived_calledOnConfirmedBooking() {
         Booking booking = confirmedBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.markArrived(APPLICATION_ID, TASKER_ID))
                 .isInstanceOf(BusinessException.class)
@@ -292,7 +350,7 @@ class BookingFacadeImplTest {
         Booking booking = confirmedBooking();
         booking.startMoving(FIXED_NOW);
         booking.markArrived(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         BookingSummary summary = facade.startWorking(APPLICATION_ID, TASKER_ID);
 
@@ -303,7 +361,7 @@ class BookingFacadeImplTest {
     void should_saveLocationAndPublish_when_taskerUpdatesLocation() {
         Booking booking = confirmedBooking();
         booking.startMoving(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         BigDecimal lat = new BigDecimal("10.7769000");
         BigDecimal lng = new BigDecimal("106.7009000");
 
@@ -317,7 +375,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwForbidden_when_updateTaskerLocation_calledByWrongTasker() {
         Booking booking = confirmedBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.updateTaskerLocation(APPLICATION_ID, UUID.randomUUID(),
                 BigDecimal.ONE, BigDecimal.ONE))
@@ -328,7 +386,7 @@ class BookingFacadeImplTest {
     @Test
     void should_moveToAwaitingConfirmation_when_taskerReportsCompleted_onWorkingBooking() {
         Booking booking = workingBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         BookingSummary summary = facade.reportCompleted(APPLICATION_ID, TASKER_ID);
 
@@ -338,7 +396,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwForbidden_when_reportCompleted_calledByWrongTasker() {
         Booking booking = workingBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.reportCompleted(APPLICATION_ID, UUID.randomUUID()))
                 .isInstanceOf(BusinessException.class)
@@ -348,7 +406,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwBookingNotConfirmed_when_reportCompleted_calledOnConfirmedBooking() {
         Booking booking = confirmedBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.reportCompleted(APPLICATION_ID, TASKER_ID))
                 .isInstanceOf(BusinessException.class)
@@ -359,7 +417,7 @@ class BookingFacadeImplTest {
     void should_throwBookingNotConfirmed_when_reportCompleted_calledTwice() {
         Booking booking = workingBooking();
         booking.reportCompleted(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.reportCompleted(APPLICATION_ID, TASKER_ID))
                 .isInstanceOf(BusinessException.class)
@@ -370,10 +428,9 @@ class BookingFacadeImplTest {
     void should_completeBookingAndTask_when_posterConfirmsCompletion_onAwaitingConfirmationBooking() {
         Booking booking = workingBooking();
         booking.reportCompleted(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
                 new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null)));
-        when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
 
         BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L);
 
@@ -385,10 +442,9 @@ class BookingFacadeImplTest {
     void should_releaseEscrowWithFeeDeducted_when_posterConfirmsCompletion() {
         Booking booking = workingBooking();
         booking.reportCompleted(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
                 new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null)));
-        when(adminFacade.getPlatformFeeRate()).thenReturn(new BigDecimal("0.08"));
 
         BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L);
 
@@ -402,7 +458,7 @@ class BookingFacadeImplTest {
     void should_throwForbidden_when_confirmCompletion_calledByWrongPoster() {
         Booking booking = workingBooking();
         booking.reportCompleted(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.confirmCompletion(APPLICATION_ID, UUID.randomUUID(), 0L))
                 .isInstanceOf(BusinessException.class)
@@ -413,7 +469,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwBookingNotAwaitingConfirmation_when_confirmCompletion_calledBeforeTaskerReports() {
         Booking booking = workingBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L))
                 .isInstanceOf(BusinessException.class)
@@ -468,7 +524,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwRescheduleConflict_when_proposeReschedule_newTimeOverlapsOtherJob() {
         Instant newTime = Instant.parse("2026-11-06T03:00:00Z");
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(confirmedBooking()));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(confirmedBooking()));
         stubAssignedTaskWithOtherJobNear(newTime, true);
 
         assertThatThrownBy(() -> facade.proposeReschedule(APPLICATION_ID, newTime))
@@ -480,7 +536,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwRescheduleNotAllowed_when_proposeReschedule_tooCloseToCurrentSchedule() {
         Booking booking = confirmedBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         stubAssignedTaskWithOtherJobNear(Instant.parse("2026-11-06T03:00:00Z"), false);
         // FIXED_NOW la gio hen va cung la "bay gio": lead 60 phut thi bay gio da nam sau moc (gio hen - 60 phut).
         when(adminFacade.getRescheduleProposalExpiryLeadMinutes()).thenReturn(60L);
@@ -495,7 +551,7 @@ class BookingFacadeImplTest {
     void should_throwRescheduleNotAllowed_when_proposeReschedule_bookingAlreadyMoving() {
         Booking booking = confirmedBooking();
         booking.startMoving(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         stubAssignedTaskWithOtherJobNear(Instant.parse("2026-11-06T03:00:00Z"), false);
 
         assertThatThrownBy(() -> facade.proposeReschedule(APPLICATION_ID, Instant.parse("2026-11-06T03:00:00Z")))
@@ -507,7 +563,7 @@ class BookingFacadeImplTest {
     @Test
     void should_throwRescheduleNotAllowedAndKeepSchedule_when_acceptReschedule_bookingAlreadyWorking() {
         Booking booking = workingBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         assertThatThrownBy(() -> facade.acceptReschedule(APPLICATION_ID, Instant.parse("2026-11-06T03:00:00Z")))
                 .isInstanceOf(BusinessException.class)
@@ -521,7 +577,7 @@ class BookingFacadeImplTest {
     void should_throwRescheduleConflictAndKeepSchedule_when_acceptReschedule_newTimeOverlapsOtherJob() {
         Instant newTime = Instant.parse("2026-11-06T03:00:00Z");
         Booking booking = confirmedBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         stubAssignedTaskWithOtherJobNear(newTime, true);
 
         assertThatThrownBy(() -> facade.acceptReschedule(APPLICATION_ID, newTime))
@@ -536,7 +592,7 @@ class BookingFacadeImplTest {
     void should_updateScheduleAndSyncTask_when_acceptReschedule_noConflict() {
         Instant newTime = Instant.parse("2026-11-06T03:00:00Z");
         Booking booking = confirmedBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         stubAssignedTaskWithOtherJobNear(newTime, false);
 
         BookingSummary summary = facade.acceptReschedule(APPLICATION_ID, newTime);
@@ -549,7 +605,7 @@ class BookingFacadeImplTest {
     private Booking completedBooking() {
         Booking booking = workingBooking();
         booking.reportCompleted(FIXED_NOW);
-        booking.confirmCompletion(FIXED_NOW);
+        booking.confirmCompletion(FIXED_NOW, FIXED_NOW.plusSeconds(72L * 3600));
         return booking;
     }
 
@@ -557,7 +613,7 @@ class BookingFacadeImplTest {
     @Test
     void should_returnReviewWindowEndsAt_when_bookingCompleted() {
         when(adminFacade.getReviewWindowDays()).thenReturn(14L);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(completedBooking()));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(completedBooking()));
 
         BookingSummary summary = facade.findByApplicationId(APPLICATION_ID).orElseThrow();
 
@@ -567,7 +623,7 @@ class BookingFacadeImplTest {
     /** Booking chua COMPLETED chua co han chot danh gia. */
     @Test
     void should_returnNullReviewWindowEndsAt_when_bookingNotCompleted() {
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(workingBooking()));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(workingBooking()));
 
         assertThat(facade.findByApplicationId(APPLICATION_ID).orElseThrow().reviewWindowEndsAt()).isNull();
     }
@@ -576,7 +632,7 @@ class BookingFacadeImplTest {
     @Test
     void should_closeTaskOnlyOnce_when_closeTaskAfterReviews_calledTwice() {
         Booking booking = completedBooking();
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         facade.closeTaskAfterReviews(APPLICATION_ID);
         facade.closeTaskAfterReviews(APPLICATION_ID);
@@ -591,7 +647,7 @@ class BookingFacadeImplTest {
     void should_recordArrivedAt_when_taskerMarksArrived() {
         Booking booking = confirmedBooking();
         booking.startMoving(FIXED_NOW);
-        when(bookingRepository.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
 
         facade.markArrived(APPLICATION_ID, TASKER_ID);
 

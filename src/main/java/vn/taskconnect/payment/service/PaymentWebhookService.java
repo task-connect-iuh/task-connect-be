@@ -10,6 +10,8 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -17,9 +19,13 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.common.crypto.AesEncryptionService;
 import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.complaint.api.ComplaintFacade;
+import vn.taskconnect.complaint.api.RefundObligationStatus;
+import vn.taskconnect.complaint.api.dto.RefundObligationSummary;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.EscrowTopupStatus;
 import vn.taskconnect.payment.api.PlatformFeeObligationStatus;
+import vn.taskconnect.payment.entity.LatePaymentRefund;
 import vn.taskconnect.payment.entity.PaymentEscrowHold;
 import vn.taskconnect.payment.entity.PaymentEscrowTopup;
 import vn.taskconnect.payment.entity.PaymentWebhookEvent;
@@ -27,6 +33,7 @@ import vn.taskconnect.payment.entity.PlatformFeeObligation;
 import vn.taskconnect.payment.infrastructure.OutboxPublisher;
 import vn.taskconnect.payment.infrastructure.PayOsClient;
 import vn.taskconnect.payment.infrastructure.PaymentHeldEventPayload;
+import vn.taskconnect.payment.repository.LatePaymentRefundRepository;
 import vn.taskconnect.payment.repository.PaymentEscrowHoldRepository;
 import vn.taskconnect.payment.repository.PaymentEscrowTopupRepository;
 import vn.taskconnect.payment.repository.PaymentWebhookEventRepository;
@@ -42,9 +49,12 @@ import vn.taskconnect.payment.repository.PlatformFeeObligationRepository;
 @Service
 public class PaymentWebhookService {
 
+    private static final Logger log = LoggerFactory.getLogger(PaymentWebhookService.class);
+
     private static final String PROVIDER = "PAYOS";
 
     private final PaymentEscrowHoldRepository escrowHoldRepository;
+    private final LatePaymentRefundRepository latePaymentRefundRepository;
     private final PaymentEscrowTopupRepository escrowTopupRepository;
     private final PlatformFeeObligationRepository feeObligationRepository;
     private final PaymentWebhookEventRepository webhookEventRepository;
@@ -52,15 +62,18 @@ public class PaymentWebhookService {
     private final AesEncryptionService encryptionService;
     private final OutboxPublisher outboxPublisher;
     private final ObjectMapper objectMapper;
+    private final ComplaintFacade complaintFacade;
     private final Clock clock;
 
     public PaymentWebhookService(PaymentEscrowHoldRepository escrowHoldRepository,
+            LatePaymentRefundRepository latePaymentRefundRepository,
             PaymentEscrowTopupRepository escrowTopupRepository,
             PlatformFeeObligationRepository feeObligationRepository,
             PaymentWebhookEventRepository webhookEventRepository, PayOsClient payOsClient,
             AesEncryptionService encryptionService, OutboxPublisher outboxPublisher, ObjectMapper objectMapper,
-            Clock clock) {
+            ComplaintFacade complaintFacade, Clock clock) {
         this.escrowHoldRepository = escrowHoldRepository;
+        this.latePaymentRefundRepository = latePaymentRefundRepository;
         this.escrowTopupRepository = escrowTopupRepository;
         this.feeObligationRepository = feeObligationRepository;
         this.webhookEventRepository = webhookEventRepository;
@@ -68,6 +81,7 @@ public class PaymentWebhookService {
         this.encryptionService = encryptionService;
         this.outboxPublisher = outboxPublisher;
         this.objectMapper = objectMapper;
+        this.complaintFacade = complaintFacade;
         this.clock = clock;
     }
 
@@ -131,13 +145,32 @@ public class PaymentWebhookService {
         Optional<PlatformFeeObligation> maybeObligation = feeObligationRepository.findByPayosOrderCode(orderCode);
         if (maybeObligation.isPresent()) {
             handleFeeObligationPayment(maybeObligation.get(), webhookAmount);
+            return;
+        }
+        Optional<RefundObligationSummary> maybeRefundObligation = complaintFacade
+                .findRefundObligationByPayosOrderCode(orderCode);
+        if (maybeRefundObligation.isPresent()) {
+            handleRefundObligationPayment(maybeRefundObligation.get(), webhookAmount);
         }
         // Khong khop ban ghi nao (vd webhook test luc PayOS xac nhan URL dang ky) - bo qua im lang.
     }
 
-    /** Webhook khop 1 escrow hold (giu tien lan dau) - PENDING -> HELD, xem Javadoc class. */
+    /**
+     * Webhook khop 1 escrow hold (giu tien lan dau) - PENDING -> HELD, xem Javadoc class.
+     *
+     * <p>Addendum 2026-11-14 (bao cao nguoi dung - duong MAT TIEN): nhanh "hold khong con PENDING"
+     * truoc day chi {@code return} im lang. Voi hold da FAILED (Poster chuyen khoan MUON, sau khi
+     * PaymentEscrowExpiryJob da huy) do la mat tien that: tien da ra khoi tai khoan Poster, nam
+     * trong tai khoan thu ho cua TaskConnect, khong ban ghi nao noi no ton tai. Nay tach rieng
+     * {@link #handleLatePayment} de ghi nhan va hoan 100% ve tai khoan nguon. Thong tin tai khoan
+     * nguon doc len TRUOC ca nhanh re - ca 2 nhanh deu can.
+     */
     private void handleHoldPayment(PaymentEscrowHold hold, Map<String, Object> data, long webhookAmount) {
+        String payerBankBin = stringOrNull(data.get("counterAccountBankId"));
+        String payerAccountNumber = stringOrNull(data.get("counterAccountNumber"));
+        String payerAccountName = stringOrNull(data.get("counterAccountName"));
         if (hold.getStatus() != EscrowHoldStatus.PENDING) {
+            handleLatePayment(hold, webhookAmount, payerBankBin, payerAccountNumber, payerAccountName);
             return;
         }
         if (webhookAmount != hold.getHeldAmount()) {
@@ -149,9 +182,6 @@ public class PaymentWebhookService {
             throw new BusinessException(ErrorCode.WEBHOOK_AMOUNT_MISMATCH);
         }
 
-        String payerBankBin = stringOrNull(data.get("counterAccountBankId"));
-        String payerAccountNumber = stringOrNull(data.get("counterAccountNumber"));
-        String payerAccountName = stringOrNull(data.get("counterAccountName"));
         byte[] payerAccountNumberEnc = payerAccountNumber != null ? encryptionService.encrypt(payerAccountNumber)
                 : null;
 
@@ -171,6 +201,56 @@ public class PaymentWebhookService {
         }
         outboxPublisher.publish("ESCROW_HOLD", hold.getId(), "PaymentHeld",
                 new PaymentHeldEventPayload(hold.getBookingId(), now));
+    }
+
+    /**
+     * Tien ve cho 1 escrow hold KHONG con PENDING - xem Javadoc {@link #handleHoldPayment}.
+     *
+     * <p>Chi FAILED moi la tien MOI thuc su: hold da bi huy vi het han, link PayOS da dong ve mat
+     * nghiep vu, nhung Poster van chuyen khoan (vd quet QR o tab cu, hoac ngan hang xu ly cham).
+     * Ghi 1 dong payment_late_payment_refunds de hoan 100% (khong tru phi nen tang - Poster khong
+     * nhan duoc dich vu gi). CHI GHI DB o day, KHONG goi PayOS: method cha dang trong
+     * {@code @Transactional} (.claude/rules/14-payment-escrow.md cam goi API ben ngoai trong
+     * transaction dang mo) - LatePaymentRefundJob chi ho that ngay sau, ngoai transaction.
+     *
+     * <p>CO Y khong kiem tra {@code webhookAmount != hold.getHeldAmount()} nhu nhanh PENDING: o day
+     * khong co gi phai "khop" nua, nem WEBHOOK_AMOUNT_MISMATCH chi lam PayOS retry mai ma van khong
+     * ai hoan tien. Hoan dung so tien THAT da nhan.
+     *
+     * <p>HELD/RELEASED/REFUNDED: khong co tien moi (webhook duoc PayOS gui lai cho 1 giao dich da
+     * xu ly xong, payload khac di chut nen vuot qua dedupe payloadHash) - khong ghi gi, nhung
+     * log.warn de con dau vet neu sau nay phat sinh that.
+     */
+    private void handleLatePayment(PaymentEscrowHold hold, long webhookAmount, String payerBankBin,
+            String payerAccountNumber, String payerAccountName) {
+        if (hold.getStatus() != EscrowHoldStatus.FAILED) {
+            log.warn("Webhook PayOS ve cho escrow hold da o trang thai {} - khong ghi gi: holdId={}, "
+                    + "bookingId={}, orderCode={}, amount={}", hold.getStatus(), hold.getId(), hold.getBookingId(),
+                    hold.getPayosOrderCode(), webhookAmount);
+            return;
+        }
+        // Lop idempotency thu 2 (sau UNIQUE(payos_order_code) cua chinh bang do): PayOS co the gui
+        // lai webhook voi payload khac di chut (vuot qua dedupe payloadHash) - khong duoc tao 2
+        // dong hoan tien cho cung 1 khoan.
+        if (latePaymentRefundRepository.findByPayosOrderCode(hold.getPayosOrderCode()).isPresent()) {
+            return;
+        }
+        if (payerBankBin == null || payerAccountNumber == null) {
+            // Khong co tai khoan nguon thi khong the hoan tu dong. Day la tien THAT dang nam o tai
+            // khoan thu ho - PHAI log muc ERROR de Admin doi soat tay voi PayOS, tuyet doi khong
+            // return im lang.
+            log.error("TIEN VE MUON khong hoan duoc tu dong (PayOS khong gui thong tin tai khoan nguon) - "
+                    + "CAN DOI SOAT TAY: holdId={}, bookingId={}, posterId={}, orderCode={}, amount={}",
+                    hold.getId(), hold.getBookingId(), hold.getPosterId(), hold.getPayosOrderCode(), webhookAmount);
+            return;
+        }
+        latePaymentRefundRepository.save(LatePaymentRefund.record(UUID.randomUUID(), hold.getId(),
+                hold.getBookingId(), hold.getPosterId(), hold.getPayosOrderCode(), webhookAmount, payerBankBin,
+                encryptionService.encrypt(payerAccountNumber), payerAccountName, UUID.randomUUID().toString(),
+                clock.instant()));
+        log.warn("Tien ve MUON sau khi escrow hold da FAILED - da ghi nhan de hoan 100% ve tai khoan nguon: "
+                + "holdId={}, bookingId={}, orderCode={}, amount={}", hold.getId(), hold.getBookingId(),
+                hold.getPayosOrderCode(), webhookAmount);
     }
 
     /**
@@ -241,6 +321,23 @@ public class PaymentWebhookService {
         } catch (OptimisticLockingFailureException e) {
             throw e;
         }
+    }
+
+    /**
+     * Webhook khop 1 nghia vu hoan tien khieu nai (module Complaint) - PENDING_PAYMENT/OVERDUE ->
+     * PAID. Goi qua ComplaintFacade (khong duoc truy van/doi entity cua module Complaint truc
+     * tiep, xem Javadoc ComplaintFacade.markRefundObligationPaid()). KHONG publish outbox -
+     * RefundPayoutJob tu quet status=PAID dinh ky, khong co module khac can bao bat dong bo.
+     */
+    private void handleRefundObligationPayment(RefundObligationSummary obligation, long webhookAmount) {
+        if (obligation.status() == RefundObligationStatus.PAID
+                || obligation.status() == RefundObligationStatus.REFUNDED_TO_POSTER) {
+            return;
+        }
+        if (webhookAmount != obligation.taskerPaymentAmount()) {
+            throw new BusinessException(ErrorCode.WEBHOOK_AMOUNT_MISMATCH);
+        }
+        complaintFacade.markRefundObligationPaid(obligation.id(), webhookAmount);
     }
 
     private String stringOrNull(Object value) {

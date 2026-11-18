@@ -182,6 +182,34 @@ public class PaymentWithdrawRequest {
         this.payosAttemptKey = UUID.randomUUID().toString();
     }
 
+    /**
+     * Giam amount do bi tru vao no hoan tien khieu nai qua han (ComplaintFacadeImpl.
+     * applyPayoutTowardRefundDebt(), goi tu PaymentFacadeImpl.payoutReleasedEarnings()) - CHI goi
+     * 1 LAN DUY NHAT ngay truoc lan goi PayOS dau tien (retryCount == 0, con PENDING), KHONG goi
+     * lai cho cac lan retry sau (PayOS idempotency dua tren amount cung payosAttemptKey - doi
+     * amount giua cac lan retry se pha vo tinh idempotent that). Nem IllegalStateException neu
+     * khong con dung dieu kien do.
+     */
+    public void reduceForRefundDebt(long newAmount) {
+        if (status != WithdrawRequestStatus.PENDING || retryCount > 0) {
+            throw new IllegalStateException("Yeu cau rut tien " + id + " khong the giam amount luc nay.");
+        }
+        this.amount = newAmount;
+    }
+
+    /**
+     * Toan bo amount da bi tru het vao no hoan tien (con lai 0) - PENDING -> COMPLETED truc tiep,
+     * KHONG qua PROCESSING vi khong co lan goi PayOS nao (khong co gi chi cho Tasker ky nay). Nem
+     * IllegalStateException neu khong dang PENDING.
+     */
+    public void markCompletedWithoutPayout(Instant now) {
+        if (status != WithdrawRequestStatus.PENDING) {
+            throw new IllegalStateException("Yeu cau rut tien " + id + " khong o trang thai PENDING.");
+        }
+        this.status = WithdrawRequestStatus.COMPLETED;
+        this.completedAt = now;
+    }
+
     /** Id noi bo cua yeu cau nay. */
     public UUID getId() {
         return id;

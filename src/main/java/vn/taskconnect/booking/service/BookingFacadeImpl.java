@@ -6,7 +6,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
@@ -19,9 +21,11 @@ import vn.taskconnect.booking.api.BookingFacade;
 import vn.taskconnect.booking.api.BookingStatus;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.booking.api.dto.BookingEscrowSummary;
+import vn.taskconnect.booking.api.dto.BookingRevenuePoint;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.booking.api.dto.PosterPerformance;
 import vn.taskconnect.booking.api.dto.TaskerPerformance;
+import vn.taskconnect.booking.api.event.BookingCancelledByPosterEvent;
 import vn.taskconnect.booking.api.event.BookingCompletedEvent;
 import vn.taskconnect.booking.api.event.BookingReportedCompletedEvent;
 import vn.taskconnect.booking.api.event.BookingTaskerArrivedEvent;
@@ -34,6 +38,8 @@ import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.payment.api.PaymentFacade;
+import vn.taskconnect.payment.api.PlatformFeeObligationStatus;
+import vn.taskconnect.payment.api.WithdrawRequestStatus;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
 import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
@@ -84,13 +90,45 @@ class BookingFacadeImpl implements BookingFacade {
     /** Doc booking theo applicationId va anh xa sang BookingSummary de tra cho module khac. */
     @Override
     public Optional<BookingSummary> findByApplicationId(UUID applicationId) {
-        return bookingRepository.findByApplicationId(applicationId).map(this::toSummary);
+        return findEffectiveByApplicationId(applicationId).map(this::toSummary);
     }
 
     /** Doc booking theo taskId va anh xa sang BookingSummary - dung de Task tra winningApplicationId cho FE. */
     @Override
     public Optional<BookingSummary> findByTaskId(UUID taskId) {
-        return bookingRepository.findByTaskId(taskId).map(this::toSummary);
+        return findEffective(bookingRepository.findByTaskIdOrderByCreatedAtDesc(taskId)).map(this::toSummary);
+    }
+
+    /** Booking hien hanh cua 1 application - xem Javadoc findEffective(). */
+    private Optional<Booking> findEffectiveByApplicationId(UUID applicationId) {
+        return findEffective(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(applicationId));
+    }
+
+    /**
+     * Chon ra DUNG 1 booking "hien hanh" trong danh sach moi lan dat lich (V138 cho phep 1
+     * application/1 task co nhieu dong, moi lan Poster chon roi khong tra tien kip de lai 1 dong
+     * CANCELLED). Thu tu uu tien:
+     *
+     * <ol>
+     * <li>Dong CON SONG (status != CANCELLED) - toi da 1 dong cho moi application, bao dam o tang
+     * DB boi UNIQUE(alive_application_guard) o V138. Day la nguon su that cho moi cau hoi "booking
+     * cua don nay dang the nao".</li>
+     * <li>Khong con dong nao song thi lay dong GAN NHAT (danh sach da sap xep createdAt giam dan).
+     * KHONG tra rong: FE/Poster can thay duoc "lan truoc qua han thanh toan" de hieu tai sao, va
+     * ChatService/Review van can doc lai booking cu. Tra rong o day se lam man hinh quay ve trang
+     * thai "chua tung chon ai", dung loi bao cao nguoi dung da gap truoc do.</li>
+     * </ol>
+     *
+     * <p>KHONG dung .stream().findFirst() tho tren danh sach: dong moi nhat co the la dong
+     * CANCELLED (Poster chon lai Tasker khac tren task nay thi dong moi thuoc application khac,
+     * nhung voi findByTaskIdOrderByCreatedAtDesc thi ca 2 cung nam trong 1 danh sach), luc do
+     * "moi nhat" khong phai "hien hanh".
+     */
+    private Optional<Booking> findEffective(List<Booking> attempts) {
+        return attempts.stream()
+                .filter(booking -> booking.getStatus() != BookingStatus.CANCELLED)
+                .findFirst()
+                .or(() -> attempts.stream().findFirst());
     }
 
     /**
@@ -158,10 +196,17 @@ class BookingFacadeImpl implements BookingFacade {
     }
 
     /**
-     * Tao booking-lite moi - UNIQUE(application_id) o V31 tu chan tao trung neu bi goi lai
-     * nham cho cung 1 application. Khong goi nguoc lai Task/Chat o day (tranh circular bean
-     * dependency da gap va sua o Round B3, xem docs/PROGRESS-CHAT-MODULE.md) - moi thong tin
-     * can thiet do TaskApplicationService truyen vao san.
+     * Tao booking-lite moi - UNIQUE(alive_application_guard) o V138 tu chan tao trung neu bi goi
+     * lai nham cho 1 application DANG co booking con song. Khong goi nguoc lai Task/Chat o day
+     * (tranh circular bean dependency da gap va sua o Round B3, xem docs/PROGRESS-CHAT-MODULE.md) -
+     * moi thong tin can thiet do TaskApplicationService truyen vao san.
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-11-14, phuong an B) - MOI LAN dat lich tao 1 dong
+     * booking RIENG, UNIQUE cu tren application_id da duoc thay bang UNIQUE tren cot sinh
+     * alive_application_guard (xem V138). Nho vay Poster chon lai DUNG Tasker da de qua han thanh
+     * toan lan truoc van tao duoc booking moi (truoc day bi chan vinh vien va bao sai thanh
+     * ESCROW_PAYMENT_IN_PROGRESS), dong thoi lich su tung lan tra that bai duoc giu nguyen - moi
+     * dong giu payos_order_code rieng nen webhook ve muon luon tra cuu duoc ve dung lan tra cua no.
      *
      * <p>Addendum (quyet dinh nguoi dung 2026-10-15) - FEE_ONLY_ESCROW tach han khoi FULL_ESCROW
      * tu day, khong con "giu truoc 8% qua PayOS" nhu cu: day la luong "tra tien mat" THAT SU,
@@ -173,6 +218,13 @@ class BookingFacadeImpl implements BookingFacade {
      * khoan ngan hang khong lien quan. FULL_ESCROW giu nguyen hanh vi cu: giu truoc toan bo
      * feeBaseAmount qua PayOS, booking bat dau PENDING_ESCROW cho den khi webhook xac nhan
      * (GUARDRAIL 2 thoa man binh thuong).
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-11-13) - platform_fee_rate VA
+     * booking_cancellation_window_hours deu duoc doc 1 LAN NGAY LUC TAO va chot (snapshot) vao
+     * booking (xem Javadoc Booking.getPlatformFeeRate()/getBookingCancellationWindowHours()),
+     * thay vi doc lai tham so song luc giai ngan/huy nhu truoc. Doi tham so sau khi booking da tao
+     * se KHONG con anh huong booking nay nua - tranh gay boi roi neu phi hoac cua so huy tang/giam
+     * giua luc dat lich va luc hoan tat/huy (xem confirmCompletion()/cancelByPoster() ben duoi).
      */
     @Override
     @Transactional
@@ -186,11 +238,25 @@ class BookingFacadeImpl implements BookingFacade {
         if (bookingRepository.existsByTaskIdAndStatus(taskId, BookingStatus.PENDING_ESCROW)) {
             throw new BusinessException(ErrorCode.ESCROW_PAYMENT_IN_PROGRESS);
         }
+        // Don nay DA co 1 booking con song (vd Poster bam "Chon nguoi nay" 2 lan cho cung 1 ung
+        // vien) - UNIQUE(alive_application_guard) o V138 cung se chan, nhung chan som o day de tra
+        // dung thong diep BOOKING_ALREADY_ACTIVE thay vi roi vao catch ben duoi va bao sai thanh
+        // "dang cho mot ung vien KHAC thanh toan". Van la TOCTOU nhu guard tren - hang chan that
+        // su la UNIQUE o tang DB.
+        if (findEffectiveByApplicationId(applicationId)
+                .filter(existing -> existing.getStatus() != BookingStatus.CANCELLED).isPresent()) {
+            throw new BusinessException(ErrorCode.BOOKING_ALREADY_ACTIVE);
+        }
         Instant now = clock.instant();
         UUID bookingId = UUID.randomUUID();
+        // Chot (snapshot) 1 LAN NGAY LUC TAO - quyet dinh nguoi dung 2026-11-13, xem Javadoc
+        // Booking.getPlatformFeeRate()/getBookingCancellationWindowHours(). Doi tham so sau
+        // request nay khong con anh huong booking nay.
+        BigDecimal platformFeeRate = adminFacade.getPlatformFeeRate();
+        long bookingCancellationWindowHours = adminFacade.getBookingCancellationWindowHours();
         if (paymentMethod == PaymentMethod.FEE_ONLY_ESCROW) {
             Booking cashBooking = Booking.createConfirmedForCashPayment(bookingId, applicationId, taskId, posterId,
-                    taskerId, feeBaseAmount, initialScheduledAt, now);
+                    taskerId, feeBaseAmount, platformFeeRate, bookingCancellationWindowHours, initialScheduledAt, now);
             try {
                 bookingRepository.saveAndFlush(cashBooking);
             } catch (DataIntegrityViolationException e) {
@@ -208,7 +274,8 @@ class BookingFacadeImpl implements BookingFacade {
             throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED_FOR_BOOKING);
         }
         Booking booking = Booking.createFromApplication(bookingId, applicationId, taskId, posterId, taskerId,
-                feeBaseAmount, paymentMethod, initialScheduledAt, now);
+                feeBaseAmount, paymentMethod, platformFeeRate, bookingCancellationWindowHours, initialScheduledAt,
+                now);
         try {
             // saveAndFlush (khong phai save()) - BAT BUOC de INSERT xay ra NGAY, cho UNIQUE
             // constraint tang DB co co hoi nem loi that su trong request nay (khong doi den luc
@@ -282,7 +349,7 @@ class BookingFacadeImpl implements BookingFacade {
     @Override
     @Transactional(readOnly = true)
     public Optional<BookingEscrowSummary> getEscrowBreakdown(UUID applicationId) {
-        return bookingRepository.findByApplicationId(applicationId).map(booking -> {
+        return findEffectiveByApplicationId(applicationId).map(booking -> {
             if (booking.getPaymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
                 return new BookingEscrowSummary(booking.getId(), booking.getFeeBaseAmount(),
                         booking.getPaymentMethod(), 0L, EscrowHoldStatus.PENDING, null, false, null);
@@ -526,6 +593,11 @@ class BookingFacadeImpl implements BookingFacade {
      * EXTRA_COST_NOT_FULLY_PAID neu heldAmount < requiredTotal, THUC HIEN TRUOC khi doi trang thai
      * (booking.confirmCompletion()/taskFacade.completeTask()) de khong hoan tat nua voi mot booking
      * con no tien.
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-11-13) - KHONG con doc AdminFacade.getPlatformFeeRate()
+     * song o day nua, dung booking.getPlatformFeeRate() (chot san luc tao, xem createFromApplication()
+     * o tren) de tinh obligationAmount/platformFee - dam bao 1 booking da dat luc phi X% thi van
+     * tra dung X% du luc nay tham so da doi sang Y%.
      */
     @Override
     @Transactional
@@ -550,13 +622,14 @@ class BookingFacadeImpl implements BookingFacade {
         }
 
         Instant now = clock.instant();
-        booking.confirmCompletion(now);
+        Instant complaintDeadlineAt = now.plus(java.time.Duration.ofHours(adminFacade.getComplaintWindowHours()));
+        booking.confirmCompletion(now, complaintDeadlineAt);
         taskFacade.completeTask(booking.getTaskId());
 
         if (booking.getPaymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
             long cashTotal = booking.getFeeBaseAmount() + approvedExtraTotal;
             long obligationAmount = BigDecimal.valueOf(cashTotal)
-                    .multiply(adminFacade.getPlatformFeeRate()).setScale(0, RoundingMode.DOWN).longValueExact();
+                    .multiply(booking.getPlatformFeeRate()).setScale(0, RoundingMode.DOWN).longValueExact();
             PlatformFeeObligationSummary obligation = paymentFacade.createFeeObligation(booking.getId(),
                     booking.getTaskerId(), obligationAmount);
             realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
@@ -566,7 +639,7 @@ class BookingFacadeImpl implements BookingFacade {
             return toSummary(booking, obligationAmount, null);
         }
 
-        long platformFee = BigDecimal.valueOf(heldAmount).multiply(adminFacade.getPlatformFeeRate())
+        long platformFee = BigDecimal.valueOf(heldAmount).multiply(booking.getPlatformFeeRate())
                 .setScale(0, RoundingMode.DOWN).longValueExact();
         long taskerNetAmount = heldAmount - platformFee;
         paymentFacade.release(booking.getId(), taskerNetAmount);
@@ -595,6 +668,21 @@ class BookingFacadeImpl implements BookingFacade {
             return;
         }
         paymentFacade.payoutReleasedEarnings(booking.getId());
+    }
+
+    /** Thanh toan THAT da hoan tat chua - xem Javadoc BookingFacade.isSettlementComplete(). */
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isSettlementComplete(UUID applicationId) {
+        Booking booking = requireBooking(applicationId);
+        if (booking.getPaymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
+            return paymentFacade.findFeeObligation(booking.getId())
+                    .map(obligation -> obligation.status() == PlatformFeeObligationStatus.PAID)
+                    .orElse(false);
+        }
+        return paymentFacade.findPayoutStatus(booking.getId())
+                .map(withdraw -> withdraw.status() == WithdrawRequestStatus.COMPLETED)
+                .orElse(false);
     }
 
     /**
@@ -630,9 +718,174 @@ class BookingFacadeImpl implements BookingFacade {
                 booking.getTaskerId()));
     }
 
-    /** Booking phai ton tai cho application nay - BOOKING_NOT_FOUND neu UC11 chua tung chon ung vien nay. */
+    /**
+     * COMPLETED -> IN_REWORK (them 2026-11-09) - goi tu ComplaintFacadeImpl, chi biet bookingId
+     * (khong phai applicationId) nen tra cuu truc tiep qua bookingRepository.findById(). KHONG
+     * goi nguoc lai ComplaintFacade o day (xem Javadoc BookingFacade.startRework()).
+     */
+    @Override
+    @Transactional
+    public BookingSummary startRework(UUID bookingId, int reworkDeadlineDays) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        if (booking.getStatus() != BookingStatus.COMPLETED || booking.getReworkCount() != 0) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_IN_REWORK);
+        }
+        Instant now = clock.instant();
+        booking.startRework(now.plus(java.time.Duration.ofDays(reworkDeadlineDays)), now);
+        realtimePublisher.publishStatusChange(booking.getApplicationId(), booking.getStatus(), now);
+        return toSummary(booking);
+    }
+
+    /** Tasker nop ket qua lam lai (2026-11-09) - xem Javadoc BookingFacade.submitRework(). */
+    @Override
+    @Transactional
+    public BookingSummary submitRework(UUID applicationId, UUID actingTaskerId) {
+        Booking booking = requireBooking(applicationId);
+        if (!booking.getTaskerId().equals(actingTaskerId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (booking.getStatus() != BookingStatus.IN_REWORK || booking.getReworkSubmittedAt() != null) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_IN_REWORK);
+        }
+        Instant now = clock.instant();
+        booking.submitRework(now.plus(java.time.Duration.ofHours(48)), now);
+        realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        return toSummary(booking);
+    }
+
+    /** Poster xac nhan lam lai dat yeu cau (2026-11-09) - xem Javadoc BookingFacade.confirmRework(). */
+    @Override
+    @Transactional
+    public BookingSummary confirmRework(UUID applicationId, UUID actingPosterId) {
+        Booking booking = requireBooking(applicationId);
+        if (!booking.getPosterId().equals(actingPosterId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (booking.getStatus() != BookingStatus.IN_REWORK || booking.getReworkSubmittedAt() == null) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_IN_REWORK);
+        }
+        Instant now = clock.instant();
+        booking.confirmRework(now);
+        realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        return toSummary(booking);
+    }
+
+    /** Dong booking sau vong phan xu thu 2 (2026-11-09) - xem Javadoc BookingFacade.closeReworkAfterArbitration(). */
+    @Override
+    @Transactional
+    public void closeReworkAfterArbitration(UUID bookingId) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        Instant now = clock.instant();
+        booking.closeReworkAfterArbitration(now);
+        realtimePublisher.publishStatusChange(booking.getApplicationId(), booking.getStatus(), now);
+    }
+
+    /** Tasker bo lo han lam lai, co hoan tien tu dong (2026-11-09) - xem Javadoc BookingFacade.failRework(). */
+    @Override
+    @Transactional
+    public void failRework(UUID bookingId) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        Instant now = clock.instant();
+        booking.failRework(now);
+        realtimePublisher.publishStatusChange(booking.getApplicationId(), booking.getStatus(), now);
+    }
+
+    /**
+     * Poster huy lich hen - xem Javadoc BookingFacade.cancelByPoster(). Kiem tra quyen TRUOC,
+     * roi trang thai, roi cua so gio - cung thu tu voi startMoving()/reportCompleted(). Goi
+     * taskFacade.cancelAfterBookingCancelled() CUNG transaction (khong de Booking CANCELLED ma
+     * Task con ASSIGNED - cung tinh than GUARDRAIL 2 CLAUDE.md voi confirmCompletion()) - Task
+     * huy han thang (ASSIGNED -> CANCELLED), KHONG quay lai OPEN tim Tasker khac (SUA LAI
+     * 2026-11-11, yeu cau nguoi dung). Luong co giu escrow thuc (khac FEE_ONLY_ESCROW) goi
+     * paymentFacade.refund() CUNG transaction - method do chi doi trang thai escrow, KHONG goi
+     * PayOS (xem Javadoc PaymentFacadeImpl.refund()).
+     *
+     * <p>Addendum (quyet dinh nguoi dung 2026-11-13) - cua so gio toi thieu so sanh voi
+     * booking.getBookingCancellationWindowHours() (chot san luc tao, xem createFromApplication())
+     * thay vi doc AdminFacade.getBookingCancellationWindowHours() song - doi tham so sau khi
+     * booking da tao khong con anh huong booking nay nua, cung ly do voi platform_fee_rate.
+     */
+    @Override
+    @Transactional
+    public BookingSummary cancelByPoster(UUID applicationId, UUID actingPosterId) {
+        Booking booking = requireBooking(applicationId);
+        if (!booking.getPosterId().equals(actingPosterId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_CONFIRMED);
+        }
+        Instant now = clock.instant();
+        long remainingHours = java.time.Duration.between(now, booking.getScheduledAt()).toHours();
+        if (remainingHours < booking.getBookingCancellationWindowHours()) {
+            throw new BusinessException(ErrorCode.BOOKING_CANCELLATION_WINDOW_EXPIRED);
+        }
+        booking.cancelByPoster(now);
+        if (booking.getPaymentMethod() != PaymentMethod.FEE_ONLY_ESCROW) {
+            paymentFacade.refund(booking.getId());
+        }
+        taskFacade.cancelAfterBookingCancelled(booking.getTaskId());
+        realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        // Bao Tasker biet Poster vua huy lich hen (UC17, xem ADR-005).
+        eventPublisher.publishEvent(
+                new BookingCancelledByPosterEvent(applicationId, booking.getTaskId(), booking.getTaskerId()));
+        return toSummary(booking);
+    }
+
+    /**
+     * Buoc 2 cua huy lich hen - xem Javadoc BookingFacade.payoutCancellationRefund(). KHONG
+     * @Transactional - goi PayOS. Khong lam gi (return som) neu booking la FEE_ONLY_ESCROW, cung
+     * convention voi payoutReleasedEarnings() (luong tien mat chua tung giu tien thuc).
+     */
+    @Override
+    public void payoutCancellationRefund(UUID applicationId) {
+        Booking booking = requireBooking(applicationId);
+        if (booking.getPaymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
+            return;
+        }
+        paymentFacade.payoutEscrowRefund(booking.getId());
+    }
+
+    /** Dem so booking theo tung trang thai, tra du moi gia tri enum ke ca 0 - xem Javadoc BookingFacade.countBookingsByStatus(). */
+    @Override
+    public Map<BookingStatus, Long> countBookingsByStatus() {
+        Map<BookingStatus, Long> result = new EnumMap<>(BookingStatus.class);
+        for (BookingStatus status : BookingStatus.values()) {
+            result.put(status, 0L);
+        }
+        for (BookingRepository.BookingStatusCount row : bookingRepository.countByStatusGrouped()) {
+            result.put(row.getStatus(), row.getCnt());
+        }
+        return result;
+    }
+
+    /** Thoi diem tao cua moi booking trong [from, to) - xem Javadoc BookingFacade.listBookingCreatedTimestamps(). */
+    @Override
+    public List<Instant> listBookingCreatedTimestamps(Instant from, Instant to) {
+        return bookingRepository.findCreatedAtByCreatedAtBetween(from, to);
+    }
+
+    /** Booking COMPLETED trong [from, to) - xem Javadoc BookingFacade.listCompletedBookingRevenuePoints(). */
+    @Override
+    public List<BookingRevenuePoint> listCompletedBookingRevenuePoints(Instant from, Instant to) {
+        return bookingRepository.findCompletedRevenueRows(from, to).stream()
+                .map(row -> new BookingRevenuePoint(row.getCompletedAt(), row.getFeeBaseAmount(),
+                        row.getPlatformFeeRate()))
+                .toList();
+    }
+
+    /**
+     * Booking phai ton tai cho application nay - BOOKING_NOT_FOUND neu UC11 chua tung chon ung
+     * vien nay. Tra ve booking HIEN HANH (xem findEffective()), nen khi lan dat lich truoc da
+     * CANCELLED vi het han thanh toan thi tra chinh dong CANCELLED do - cac method goi tiep theo
+     * tu chan bang state machine cua Booking (vd cancelByPoster() tren 1 booking CANCELLED nem loi
+     * dung nghia), KHONG duoc tu loc ra o day roi bao "khong tim thay".
+     */
     private Booking requireBooking(UUID applicationId) {
-        return bookingRepository.findByApplicationId(applicationId)
+        return findEffectiveByApplicationId(applicationId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
     }
 
@@ -648,13 +901,23 @@ class BookingFacadeImpl implements BookingFacade {
 
     /**
      * Day du nhat - CHI requestEscrowCheckoutLink() dung checkoutUrl khac null. escrowExpiresAt
-     * (bao cao nguoi dung - dem nguoc FE khong hien) chi tra cuu them khi booking con
-     * PENDING_ESCROW (cua so ngan, 1 lan tra cuu re khong dang lo cho cac trang thai khac).
+     * (bao cao nguoi dung - dem nguoc FE khong hien) va escrowStatus (bao cao nguoi dung
+     * 2026-11-14 - FE phai phan biet CANCELLED do het han voi CANCELLED do Poster huy lich hen,
+     * xem Javadoc BookingSummary.escrowStatus) tra cuu CHUNG 1 LAN, chi khi booking dang
+     * PENDING_ESCROW hoac CANCELLED - 2 trang thai duy nhat FE can 2 truong nay. escrowExpiresAt
+     * van chi co nghia khi con PENDING_ESCROW (han chot da qua thi khong con gi de dem), de null
+     * cho CANCELLED nhu cu.
      */
     private BookingSummary toSummary(Booking booking, Long platformFee, Long taskerNetAmount, String checkoutUrl) {
+        boolean needsEscrowLookup = booking.getStatus() == BookingStatus.PENDING_ESCROW
+                || booking.getStatus() == BookingStatus.CANCELLED;
+        Optional<EscrowHoldSummary> hold = needsEscrowLookup
+                ? paymentFacade.findEscrowSummary(booking.getId())
+                : Optional.empty();
         Instant escrowExpiresAt = booking.getStatus() == BookingStatus.PENDING_ESCROW
-                ? paymentFacade.findEscrowSummary(booking.getId()).map(EscrowHoldSummary::expiresAt).orElse(null)
+                ? hold.map(EscrowHoldSummary::expiresAt).orElse(null)
                 : null;
+        EscrowHoldStatus escrowStatus = hold.map(EscrowHoldSummary::status).orElse(null);
         // Han chot danh gia chi co nghia khi booking da COMPLETED (completedAt khac null) - doc tham so moi lan, re.
         Instant reviewWindowEndsAt = booking.getCompletedAt() != null
                 ? booking.getCompletedAt().plus(Duration.ofDays(adminFacade.getReviewWindowDays()))
@@ -663,6 +926,8 @@ class BookingFacadeImpl implements BookingFacade {
                 booking.getPosterId(), booking.getTaskerId(), booking.getFeeBaseAmount(),
                 booking.getPaymentMethod(), booking.getStatus(), booking.getScheduledAt(), platformFee,
                 taskerNetAmount, booking.getCreatedAt(), booking.getCompletedAt(), checkoutUrl, escrowExpiresAt,
+                escrowStatus, booking.getCompletedAt(), booking.getComplaintDeadlineAt(), booking.getReworkDueAt(),
+                booking.getReworkSubmittedAt(), booking.getReworkReviewDueAt(), booking.getReworkCount(),
                 reviewWindowEndsAt);
     }
 }

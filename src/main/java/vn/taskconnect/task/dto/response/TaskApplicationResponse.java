@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import vn.taskconnect.booking.api.BookingStatus;
+import vn.taskconnect.booking.api.PaymentMethod;
+import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
 import vn.taskconnect.task.api.TaskApplicationStatus;
 
@@ -33,6 +35,23 @@ import vn.taskconnect.task.api.TaskApplicationStatus;
  * them (bao cao nguoi dung - FE tung tu uoc luong han chot tu respondedAt, nhung UC11 "Chon
  * nguoi nay" khong doi respondedAt nen dem nguoc khong bao gio hien) - han chot that cua escrow
  * hold khi bookingStatus = PENDING_ESCROW, null moi truong hop khac (xem BookingSummary.escrowExpiresAt).
+ * bookingId them (module Khieu nai, Poster can bookingId de goi ComplaintFacade.fileComplaint() -
+ * truoc gio chi co hasBooking/bookingStatus, khong co id that) - cung lay tu Optional<BookingSummary>
+ * da duoc resolve san trong toApplicationResponse(), null khi hasBooking=false. bookingCompletedAt
+ * them cung luc - moc Poster "Xac nhan hoan tat" (BookingSummary.completedAt), de FE tinh dem
+ * nguoc 72h cua so mo khieu nai (TaskDetailPage.tsx) ma khong phai doan tu task.updatedAt (truong
+ * do bi ghi de boi cac thay doi khac sau COMPLETED). paymentMethod them (module Khieu nai,
+ * 2026-11-09) - lay thang tu BookingSummary.paymentMethod (da co san tu 2026-10-02, chi chua
+ * tung duoc expose qua DTO nay), null khi hasBooking=false. FE dung de tinh dung ty le chia hoan
+ * tien 92/8 (FULL_ESCROW) hay Tasker tra lai toan bo (FEE_ONLY_ESCROW) o man khieu nai - truoc
+ * khi co field nay FE luon doc undefined/null va mac dinh coi nhu FULL_ESCROW, sai voi booking
+ * FEE_ONLY_ESCROW (nguoi dung bao loi 2026-11-09). escrowStatus them (bao cao nguoi dung
+ * 2026-11-14) - trang thai THAT cua escrow hold, lay thang tu BookingSummary.escrowStatus. CAN
+ * THIET vi bookingStatus = CANCELLED mot minh KHONG phan biet duoc "escrow het han, Poster chua bi
+ * tru dong nao" (escrowStatus = FAILED) voi "Poster huy lich hen mot booking da tra tien, tien dang
+ * hoan ve" (escrowStatus = REFUNDED) - FE truoc day hien "Ban chua bi tru tien" cho ca 2, noi sai
+ * ve tien that. Chi khac null khi bookingStatus la PENDING_ESCROW hoac CANCELLED (xem Javadoc
+ * BookingSummary.escrowStatus), va luon null voi FEE_ONLY_ESCROW (luong tien mat khong co hold).
  */
 public record TaskApplicationResponse(
         UUID id,
@@ -52,6 +71,17 @@ public record TaskApplicationResponse(
         boolean hasBooking,
         BookingStatus bookingStatus,
         Instant escrowExpiresAt,
-        List<TaskApplicationEventResponse> events
+        EscrowHoldStatus escrowStatus,
+        List<TaskApplicationEventResponse> events,
+        UUID bookingId,
+        Instant bookingCompletedAt,
+        PaymentMethod paymentMethod,
+        // Them 2026-11-09 (rework "lam lai, khong hoan tien") - cung nguon du lieu voi
+        // BookingSummary.reworkDueAt/reworkSubmittedAt/reworkReviewDueAt/reworkCount, null/0 khi
+        // hasBooking=false hoac booking chua tung vao IN_REWORK.
+        Instant reworkDueAt,
+        Instant reworkSubmittedAt,
+        Instant reworkReviewDueAt,
+        int reworkCount
 ) {
 }

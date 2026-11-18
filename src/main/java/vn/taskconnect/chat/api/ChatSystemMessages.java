@@ -18,14 +18,6 @@ public final class ChatSystemMessages {
     public static final String TASK_ASSIGNED_TO_ANOTHER = "Công việc đã được giao cho Tasker khác.";
 
     /**
-     * SYSTEM message khi Admin tu choi mot cong viec dang hau kiem (TaskService.rejectFlaggedTask,
-     * chuyen Task.status sang REJECTED) - gui vao TAT CA kenh con OPEN cua cac don ung tuyen
-     * thuoc task nay kem dong kenh (xem TaskService.rejectFlaggedTask), MO RONG ngoai dac ta Chat
-     * goc (tinh nang hau kiem thuoc module Task, theo yeu cau nguoi dung).
-     */
-    public static final String TASK_REJECTED_BY_ADMIN = "Quản trị viên đã huỷ bỏ công việc này.";
-
-    /**
      * SYSTEM message vao kenh cua ung vien THANG khi Poster bam "Chon nguoi nay" (UC11) - dac ta
      * khong cho san chuoi chinh xac cho truong hop nay (chi co san TASK_ASSIGNED_TO_ANOTHER cho
      * cac ung vien thua), suy luan theo van phong cac message khac. Them 2026-09-21 theo bao cao
@@ -44,7 +36,7 @@ public final class ChatSystemMessages {
     /**
      * SYSTEM message khi Poster tu huy cong viec luc con OPEN/PENDING_REVIEW (UC07) - gui vao
      * TAT CA kenh con OPEN cua cac don ung tuyen thuoc task nay kem dong kenh (xem
-     * TaskService.cancelTask), MO RONG ngoai dac ta Chat goc giong TASK_REJECTED_BY_ADMIN.
+     * TaskService.cancelTask), MO RONG ngoai dac ta Chat goc.
      */
     public static final String TASK_CANCELLED_BY_POSTER = "Công việc đã bị huỷ.";
 
@@ -162,6 +154,11 @@ public final class ChatSystemMessages {
         return taskerName + " đã từ chối lời mời này.";
     }
 
+    /** SYSTEM message khi Poster tu thu hoi loi moi Tasker chua phan hoi (INVITE_REVOKED, 2026-11-16). */
+    public static String posterRevokedInvite(String posterName) {
+        return posterName + " đã thu hồi lời mời này.";
+    }
+
     /**
      * SYSTEM message khi 1 de xuat gia duoc Dong y (dac ta muc 3 khong cho san chuoi chinh
      * xac - suy luan theo van phong cac message khac, xem docs/PROGRESS-CHAT-MODULE.md).
@@ -219,9 +216,13 @@ public final class ChatSystemMessages {
         return "Cuộc gọi đã kết thúc, thời lượng " + (minutes > 0 ? minutes + " phút " : "") + seconds + " giây.";
     }
 
-    /** SYSTEM message khi Poster dong y 1 batch chi phi phat sinh dang PENDING. */
-    public static String extraCostApproved(String posterName, long totalAmount) {
-        return posterName + " đã đồng ý khoản chi phí phát sinh " + formatVnd(totalAmount) + ".";
+    /**
+     * SYSTEM message khi Poster dong y khoang gia 1 batch chi phi phat sinh dang PENDING (doi 2026-10-29
+     * - duyet KHOANG GIA min/max, chua phai so tien chinh xac, xem TaskExtraCostBatch.approve()).
+     */
+    public static String extraCostApproved(String posterName, long minAmount, long maxAmount) {
+        return posterName + " đã đồng ý khoảng giá " + formatVnd(minAmount) + " - " + formatVnd(maxAmount)
+                + " cho khoản chi phí phát sinh. Hãy đi mua và xác nhận giá thực tế trong vòng 6 giờ.";
     }
 
     /** SYSTEM message khi Poster tu choi 1 batch chi phi phat sinh dang PENDING. */
@@ -232,6 +233,23 @@ public final class ChatSystemMessages {
     /** SYSTEM message khi Tasker tu thu hoi 1 batch chi phi phat sinh do chinh minh dang, dang PENDING. */
     public static String extraCostWithdrawn(String taskerName) {
         return taskerName + " đã thu hồi khoản chi phí phát sinh.";
+    }
+
+    /**
+     * SYSTEM message khi Tasker xac nhan gia thuc te cho 1 batch dang APPROVED, chuyen CONFIRMED
+     * (doi 2026-10-29) - tu luc nay Poster moi thuc su thanh toan.
+     */
+    public static String extraCostConfirmed(String taskerName, long totalAmount) {
+        return taskerName + " đã xác nhận giá thực tế " + formatVnd(totalAmount)
+                + " kèm hoá đơn cho khoản chi phí phát sinh.";
+    }
+
+    /**
+     * SYSTEM message khi Tasker thu hoi 1 batch dang APPROVED (sau khi da duoc duyet khoang gia,
+     * khac voi extraCostWithdrawn() dung cho batch dang PENDING) - kem ly do bat buoc (doi 2026-10-29).
+     */
+    public static String extraCostWithdrawnAfterApproval(String taskerName, String reasonLabel) {
+        return taskerName + " đã thu hồi khoản chi phí phát sinh đã được duyệt. Lý do: " + reasonLabel + ".";
     }
 
     /**
@@ -254,6 +272,21 @@ public final class ChatSystemMessages {
      */
     public static String taskerReportedDone(String taskerName) {
         return taskerName + " đã báo công việc hoàn tất, đang chờ người đăng kiểm tra và xác nhận.";
+    }
+
+    /** SYSTEM message khi Tasker nop ket qua lam lai (2026-11-09) - xem Javadoc TaskApplicationService.submitRework(). */
+    public static String taskerSubmittedRework(String taskerName) {
+        return taskerName + " đã nộp kết quả làm lại, đang chờ bạn kiểm tra trong vòng 48 giờ.";
+    }
+
+    /** SYSTEM message khi Poster xac nhan ket qua lam lai dat yeu cau (2026-11-09). */
+    public static String posterConfirmedRework() {
+        return "Người đăng đã xác nhận kết quả làm lại đạt yêu cầu.";
+    }
+
+    /** SYSTEM message khi Poster tu choi ket qua lam lai, mo lai khieu nai (2026-11-09). */
+    public static String posterRejectedRework(String reason) {
+        return "Người đăng chưa đồng ý kết quả làm lại: " + reason + " Khiếu nại được mở lại để Admin phân xử.";
     }
 
     /**
@@ -300,6 +333,15 @@ public final class ChatSystemMessages {
      */
     public static final String REVIEW_WINDOW_EXPIRED =
             "Đã hết thời hạn đánh giá. Công việc đã hoàn tất, cuộc trò chuyện này đã đóng.";
+
+    /**
+     * SYSTEM message khi Poster huy 1 lich hen dang CONFIRMED truoc gio hen >= nguong
+     * AdminFacade.getBookingCancellationWindowHours() (tinh nang moi 2026-11-11, quyet dinh
+     * nguoi dung) - xem Javadoc BookingFacade.cancelByPoster().
+     */
+    public static String bookingCancelledByPoster(String posterName) {
+        return posterName + " đã huỷ lịch hẹn này.";
+    }
 
     /** Dinh dang tien theo .claude/rules/22-vietnamese-copy.md: dau cham ngan nghin, ky hieu ₫ sau co khoang trang. */
     private static String formatVnd(long amount) {

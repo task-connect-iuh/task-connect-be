@@ -84,6 +84,7 @@ class TaskActivityStatsServiceTest {
 
     private static BookingSummary booking(TaskApplication application, BookingStatus status) {
         return new BookingSummary(UUID.randomUUID(), application.getId(), application.getTaskId(), UUID.randomUUID(),
-                ACCOUNT_ID, 100_000L, null, status, null, null, null, null, null, null, null, null);
+                ACCOUNT_ID, 100_000L, null, status, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, 0, null);
     }
 }

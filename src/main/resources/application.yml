@@ -108,13 +108,6 @@ app:
   # khi thanh toan xong/huy. Doi sang domain that khi len production.
   frontend-base-url: ${APP_FRONTEND_BASE_URL:http://localhost:5173}
 
-  admin:
-    # Email tai khoan super-admin duy nhat - AuthService so khop email nay o tang service de
-    # nhan dien super-admin (khong dung role rieng trong schema), xem
-    # docs/PROGRESS-ADMIN-MODULE.md "Cac quyet dinh da chot". Cung bien dung de seed
-    # V10__seed_admin_account.sql qua flyway.placeholders o tren - phai khop nhau.
-    super-admin-email: ${ADMIN_SEED_EMAIL}
-
   google:
     # Client ID cua OAuth 2.0 Client (loai Web application) tao trong Google Cloud Console.
     # BAT BUOC set qua bien moi truong, khong dat default - GoogleIdTokenVerifier dung gia

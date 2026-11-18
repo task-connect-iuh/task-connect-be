@@ -36,10 +36,35 @@ public class PayOsClient {
     /**
      * Tao 1 payment-request (POST /v2/payment-requests) - dung kenh THU HO. orderCode phai la so
      * nguyen duong nam trong gioi han "safe number" cua PayOS (an toan voi long cua Java, khong
-     * can validate them o day). Chu ky gui KEM trong body (khac payout - xem forPayout).
+     * can validate them o day). Chu ky gui KEM trong body (khac payout - xem forPayout). Ban
+     * KHONG co expiredAt - link song vo thoi han ve phia PayOS, CHI dung cho cac loai thu tien
+     * ma tien ve muon VAN duoc chao don (vd nop phi nen tang - nghia vu con do, tra luc nao cung
+     * ghi nhan duoc). Loai co han cung ngan (giu tien escrow, nap chi phi phat sinh) PHAI dung
+     * ban 6 tham so ben duoi.
      */
     public PaymentLink createPaymentLink(long orderCode, long amount, String description, String cancelUrl,
             String returnUrl) {
+        return createPaymentLink(orderCode, amount, description, cancelUrl, returnUrl, null);
+    }
+
+    /**
+     * Nhu tren nhung gui kem {@code expiredAt} (unix epoch GIAY, khong phai milli) - PayOS tu
+     * dong dong link khi qua thoi diem nay, Poster khong con chuyen khoan duoc nua. BAT BUOC cho
+     * moi loai thu tien co han cung ngan phia TaskConnect: neu khong gui, link PayOS song mai va
+     * tien co the ve SAU khi job doi soat da ket luan het han, sinh ra khoan tien that khong con
+     * cho nao de ghi nhan (xem PaymentWebhookService.handleHoldPayment() nhanh FAILED). Dat DUNG
+     * BANG han cua minh, KHONG dat tre hon - tre hon bao nhieu la chua dung cua so mat tien bay
+     * nhieu. Chu ky KHONG doi: PayOsSignature.forPaymentRequest() chi ky 5 field co dinh
+     * (amount/cancelUrl/description/orderCode/returnUrl), expiredAt khong nam trong do.
+     *
+     * <p>CHUA XAC MINH TREN SANDBOX: gioi han min/max cua expiredAt phia PayOS (vd "phai cach
+     * hien tai it nhat N phut"). Neu PayOS tu choi, PayOsApiException bay len va PaymentFacadeImpl
+     * boc thanh PAY-503-PAYOS_UNAVAILABLE - ban ghi PENDING giu nguyen, job het han van ket luan
+     * dung, KHONG mat tien. Can test tay tren sandbox roi ghi lai ket qua vao
+     * docs/PROGRESS-PAYMENT-MODULE.md.
+     */
+    public PaymentLink createPaymentLink(long orderCode, long amount, String description, String cancelUrl,
+            String returnUrl, Long expiredAt) {
         String signature = PayOsSignature.forPaymentRequest(amount, cancelUrl, description, orderCode, returnUrl,
                 properties.collection().checksumKey());
         Map<String, Object> body = new LinkedHashMap<>();
@@ -48,6 +73,9 @@ public class PayOsClient {
         body.put("description", description);
         body.put("cancelUrl", cancelUrl);
         body.put("returnUrl", returnUrl);
+        if (expiredAt != null) {
+            body.put("expiredAt", expiredAt);
+        }
         body.put("signature", signature);
 
         PayOsEnvelope<PaymentLink> envelope = restClient.post()

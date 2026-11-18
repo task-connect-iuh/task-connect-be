@@ -1,16 +1,32 @@
 package vn.taskconnect.admin.service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.admin.api.AdminFacade;
+import vn.taskconnect.admin.api.dto.SystemParameterChangeSummary;
+import vn.taskconnect.admin.api.dto.SystemParameterSummary;
 import vn.taskconnect.admin.entity.AdminSystemParameter;
+import vn.taskconnect.admin.entity.SystemParameter;
+import vn.taskconnect.admin.entity.SystemParameterChange;
 import vn.taskconnect.admin.repository.AdminSystemParameterRepository;
+import vn.taskconnect.admin.repository.SystemParameterChangeRepository;
+import vn.taskconnect.admin.repository.SystemParameterRepository;
+import vn.taskconnect.auth.api.AuthFacade;
+import vn.taskconnect.auth.api.dto.AccountSummary;
+import vn.taskconnect.common.exception.BusinessException;
+import vn.taskconnect.common.exception.ErrorCode;
+import vn.taskconnect.common.response.PageResponse;
 
 /** Trien khai duy nhat cua AdminFacade - khong module nao khac trong admin duoc implements interface nay. */
 @Service
 class AdminFacadeImpl implements AdminFacade {
 
-    private static final String KEY_PLATFORM_FEE_RATE = "platform_fee_rate";
     private static final String KEY_MAX_CONCURRENT_INVITES_PER_TASK = "max_concurrent_invites_per_task";
     private static final String KEY_INVITE_EXPIRY_HOURS = "invite_expiry_hours";
     private static final String KEY_CHAT_MESSAGE_RECALL_WINDOW_MINUTES = "chat_message_recall_window_minutes";
@@ -25,6 +41,7 @@ class AdminFacadeImpl implements AdminFacade {
     private static final String KEY_CHAT_VOICE_MAX_DURATION_SECONDS = "chat_voice_max_duration_seconds";
     private static final String KEY_CHAT_VOICE_MAX_SIZE_MB = "chat_voice_max_size_mb";
     private static final String KEY_ESCROW_PAYMENT_TIMEOUT_MINUTES = "escrow_payment_timeout_minutes";
+    private static final String KEY_COMPLAINT_ARBITRATION_SLA_HOURS = "complaint_arbitration_sla_hours";
     private static final String KEY_BOOKING_REMINDER_HOUR_OF_DAY = "booking_reminder_hour_of_day";
     private static final String KEY_BOOKING_CONFLICT_WINDOW_MINUTES = "booking_conflict_window_minutes";
     private static final String KEY_REVIEW_WINDOW_DAYS = "review_window_days";
@@ -38,15 +55,22 @@ class AdminFacadeImpl implements AdminFacade {
     private static final String KEY_TASK_URGENT_MAX_RECIPIENTS = "task_urgent_max_recipients";
 
     private final AdminSystemParameterRepository repository;
+    private final SystemParameterRepository systemParameterRepository;
+    private final SystemParameterChangeRepository systemParameterChangeRepository;
+    private final AuthFacade authFacade;
 
-    AdminFacadeImpl(AdminSystemParameterRepository repository) {
+    AdminFacadeImpl(AdminSystemParameterRepository repository, SystemParameterRepository systemParameterRepository,
+            SystemParameterChangeRepository systemParameterChangeRepository, AuthFacade authFacade) {
         this.repository = repository;
+        this.systemParameterRepository = systemParameterRepository;
+        this.systemParameterChangeRepository = systemParameterChangeRepository;
+        this.authFacade = authFacade;
     }
 
-    /** Doc va parse "platform_fee_rate" thanh BigDecimal - nem loi ky thuat neu seed bi thieu/hong. */
+    /** Doc "platform_fee_rate" tu system_parameters (man Admin chinh duoc, xem muc 2.2 cua handoff). */
     @Override
     public BigDecimal getPlatformFeeRate() {
-        return new BigDecimal(requireParam(KEY_PLATFORM_FEE_RATE));
+        return requireSystemParameter(SystemParameterKey.PLATFORM_FEE_RATE.key()).getValue();
     }
 
     /** Doc va parse "max_concurrent_invites_per_task" thanh so nguyen. */
@@ -131,6 +155,122 @@ class AdminFacadeImpl implements AdminFacade {
     @Override
     public long getEscrowPaymentTimeoutMinutes() {
         return Long.parseLong(requireParam(KEY_ESCROW_PAYMENT_TIMEOUT_MINUTES));
+    }
+
+    /** Doc "complaint_window_hours" tu system_parameters. */
+    @Override
+    public long getComplaintWindowHours() {
+        return requireSystemParameter(SystemParameterKey.COMPLAINT_WINDOW_HOURS.key()).getValue().longValueExact();
+    }
+
+    /** Doc "complaint_negotiation_hours" tu system_parameters. */
+    @Override
+    public long getComplaintNegotiationHours() {
+        return requireSystemParameter(SystemParameterKey.COMPLAINT_NEGOTIATION_HOURS.key()).getValue().longValueExact();
+    }
+
+    /** Doc va parse "complaint_arbitration_sla_hours" thanh so nguyen dai - CHUA chuyen qua system_parameters (chua co job enforce, xem handoff muc 1). */
+    @Override
+    public long getComplaintArbitrationSlaHours() {
+        return Long.parseLong(requireParam(KEY_COMPLAINT_ARBITRATION_SLA_HOURS));
+    }
+
+    /** Doc "refund_obligation_payment_deadline_days" tu system_parameters. */
+    @Override
+    public long getRefundObligationPaymentDeadlineDays() {
+        return requireSystemParameter(SystemParameterKey.REFUND_OBLIGATION_PAYMENT_DEADLINE_DAYS.key())
+                .getValue().longValueExact();
+    }
+
+    /** Doc "rework_deadline_default_days" tu system_parameters. */
+    @Override
+    public int getReworkDeadlineDefaultDays() {
+        return requireSystemParameter(SystemParameterKey.REWORK_DEADLINE_DEFAULT_DAYS.key())
+                .getValue().intValueExact();
+    }
+
+    /** Doc "booking_cancellation_window_hours" tu system_parameters. */
+    @Override
+    public long getBookingCancellationWindowHours() {
+        return requireSystemParameter(SystemParameterKey.BOOKING_CANCELLATION_WINDOW_HOURS.key())
+                .getValue().longValueExact();
+    }
+
+    @Override
+    public List<SystemParameterSummary> listSystemParameters() {
+        return systemParameterRepository.findAllByOrderByParamKeyAsc().stream().map(this::toSummary).toList();
+    }
+
+    @Override
+    public SystemParameterSummary getSystemParameter(String key) {
+        return toSummary(requireSystemParameter(key));
+    }
+
+    @Override
+    public PageResponse<SystemParameterChangeSummary> listSystemParameterChanges(String key, Pageable pageable) {
+        requireSystemParameter(key);
+        Page<SystemParameterChange> page = systemParameterChangeRepository.findByParamKeyOrderByChangedAtDesc(key, pageable);
+        return PageResponse.from(page, this::toChangeSummary);
+    }
+
+    @Override
+    @Transactional
+    public SystemParameterSummary updateSystemParameter(String key, BigDecimal newValue, String reason,
+            long expectedVersion, UUID updatedBy) {
+        SystemParameterKey definition = SystemParameterKey.fromKey(key)
+                .orElseThrow(() -> new BusinessException(ErrorCode.SYSPARAM_NOT_FOUND));
+        SystemParameter parameter = requireSystemParameter(key);
+
+        if (reason == null || reason.isBlank() || reason.length() > 500) {
+            throw new BusinessException(ErrorCode.SYSPARAM_REASON_REQUIRED);
+        }
+        if (parameter.getVersion() != expectedVersion) {
+            throw new BusinessException(ErrorCode.SYSPARAM_VERSION_CONFLICT);
+        }
+        if (newValue == null || newValue.compareTo(definition.minValue()) < 0
+                || newValue.compareTo(definition.maxValue()) > 0) {
+            throw new BusinessException(ErrorCode.SYSPARAM_OUT_OF_RANGE,
+                    "Giá trị phải trong khoảng " + definition.minValue() + " – " + definition.maxValue() + ".");
+        }
+        if (newValue.stripTrailingZeros().scale() > definition.maxScale()) {
+            throw new BusinessException(ErrorCode.SYSPARAM_INVALID_STEP);
+        }
+        BigDecimal oldValue = parameter.getValue();
+        if (newValue.compareTo(oldValue) == 0) {
+            throw new BusinessException(ErrorCode.SYSPARAM_UNCHANGED);
+        }
+
+        Instant now = Instant.now();
+        parameter.applyNewValue(newValue, updatedBy, now);
+        systemParameterRepository.save(parameter);
+        systemParameterChangeRepository.save(
+                SystemParameterChange.record(UUID.randomUUID(), key, oldValue, newValue, reason, updatedBy, now));
+
+        return toSummary(parameter);
+    }
+
+    private SystemParameterSummary toSummary(SystemParameter parameter) {
+        String updatedByEmail = resolveEmail(parameter.getUpdatedBy());
+        return new SystemParameterSummary(parameter.getParamKey(), parameter.getValueType(), parameter.getValue(),
+                parameter.getDefaultValue(), parameter.getMinValue(), parameter.getMaxValue(), parameter.getVersion(),
+                parameter.getUpdatedAt(), updatedByEmail);
+    }
+
+    private SystemParameterChangeSummary toChangeSummary(SystemParameterChange change) {
+        return new SystemParameterChangeSummary(change.getId(), change.getOldValue(), change.getNewValue(),
+                change.getReason(), resolveEmail(change.getChangedBy()), change.getChangedAt());
+    }
+
+    private String resolveEmail(UUID accountId) {
+        if (accountId == null) {
+            return null;
+        }
+        return authFacade.findAccount(accountId).map(AccountSummary::email).orElse(null);
+    }
+
+    private SystemParameter requireSystemParameter(String key) {
+        return systemParameterRepository.findByParamKey(key)
+                .orElseThrow(() -> new BusinessException(ErrorCode.SYSPARAM_NOT_FOUND));
     }
 
     /**

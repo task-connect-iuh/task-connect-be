@@ -28,8 +28,6 @@ class RecipientRoleResolver {
             NotificationType.TASK_OVERDUE,
             NotificationType.BOOKING_TASKER_MOVING,
             NotificationType.BOOKING_TASKER_ARRIVED,
-            NotificationType.TASKER_INVITE_ACCEPTED,
-            NotificationType.TASKER_INVITE_DECLINED,
             NotificationType.EXTRA_COST_SUBMITTED);
 
     /** Cac loai luon gui cho Tasker (gom ca KYC/chung chi - chi Tasker moi nop). */
@@ -49,7 +47,6 @@ class RecipientRoleResolver {
             NotificationType.KYC_REJECTED,
             NotificationType.CERTIFICATION_APPROVED,
             NotificationType.CERTIFICATION_REJECTED,
-            NotificationType.TASKER_INVITE_RECEIVED,
             NotificationType.EXTRA_COST_REJECTED);
 
     private final TaskFacade taskFacade;

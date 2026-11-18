@@ -13,9 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.taskconnect.ai.api.AiFacade;
@@ -37,26 +35,21 @@ import vn.taskconnect.common.exception.BusinessException;
 import vn.taskconnect.common.exception.ErrorCode;
 import vn.taskconnect.task.api.ExtraCostBatchStatus;
 import vn.taskconnect.task.api.TaskApplicationStatus;
-import vn.taskconnect.task.api.TaskAiFlagReason;
 import vn.taskconnect.task.api.TaskEditableField;
 import vn.taskconnect.task.api.TaskStatus;
-import vn.taskconnect.task.api.event.TaskApplicationRejectedByAdminEvent;
 import vn.taskconnect.task.api.event.TaskCancelledEvent;
-import vn.taskconnect.task.api.event.TaskRejectedByAdminEvent;
 import vn.taskconnect.task.api.event.TaskTimeChangedEvent;
 import vn.taskconnect.task.api.event.UrgentTaskPostedEvent;
 import vn.taskconnect.task.dto.request.AnalyzeTaskImageRequest;
 import vn.taskconnect.task.dto.request.CancelTaskRequest;
 import vn.taskconnect.task.dto.request.CreateTaskRequest;
 import vn.taskconnect.task.dto.request.RefineClarifyingAnswersRequest;
-import vn.taskconnect.task.dto.request.RejectTaskRequest;
 import vn.taskconnect.task.dto.request.UpdateTaskRequest;
 import vn.taskconnect.task.dto.response.ClarifyingQuestionResponse;
 import vn.taskconnect.task.dto.response.RefineClarifyingAnswersResponse;
 import vn.taskconnect.task.api.TaskApplicationEventType;
 import vn.taskconnect.task.dto.response.TaskImageSuggestionResponse;
 import vn.taskconnect.task.dto.response.TaskResponse;
-import vn.taskconnect.task.dto.response.TaskReviewSummaryResponse;
 import vn.taskconnect.task.dto.response.TimeChangeSummaryResponse;
 import vn.taskconnect.task.entity.Task;
 import vn.taskconnect.task.entity.TaskApplication;
@@ -99,27 +92,6 @@ public class TaskService {
      * he thong, xem Javadoc Task.estimatedWorkersNeeded.
      */
     private static final int DEFAULT_ESTIMATED_WORKERS_NEEDED = 1;
-
-    /**
-     * Cac tieu chi SUSPICIOUS da chot voi nguoi dung (bo nhom "ne escrow" - da chan cung o
-     * tang luong tien theo GUARDRAIL #2, khong can AI phat hien lai qua text). Ma (code) dung
-     * de khop nguoc ket qua Groq tra ve sang TaskAiFlagReason, xem classifyAndFlag().
-     */
-    private static final List<CategoryClassificationRequest.SuspiciousCriterion> SUSPICIOUS_CRITERIA = List.of(
-            new CategoryClassificationRequest.SuspiciousCriterion("UNSAFE",
-                    "Yeu cau viec nguy hiem/trai phep ngoai pham vi dien-nuoc dan dung, vi du cau dien "
-                            + "trom, dau noi luoi dien khong qua dang ky, pha khoa dong ho nuoc"),
-            new CategoryClassificationRequest.SuspiciousCriterion("SPAM",
-                    "Dau hieu spam/tai khoan rac: mo ta rong hoac lap tu khoa vo nghia, gia bat thuong "
-                            + "(qua cao hoac 0 dong)"),
-            new CategoryClassificationRequest.SuspiciousCriterion("HARASSMENT",
-                    "Ngon tu phan cam/quay roi/phan biet doi xu, vi du cong kich ca nhan, phan biet vung "
-                            + "mien hoac gioi tinh trong yeu cau"));
-
-    private static final Map<String, TaskAiFlagReason> SUSPICIOUS_REASON_BY_CODE = Map.of(
-            "UNSAFE", TaskAiFlagReason.SUSPICIOUS_UNSAFE,
-            "SPAM", TaskAiFlagReason.SUSPICIOUS_SPAM,
-            "HARASSMENT", TaskAiFlagReason.SUSPICIOUS_HARASSMENT);
 
     /**
      * Hai trang thai duy nhat Poster con tu sua/huy duoc (UC07). Tu ASSIGNED tro di: huy qua
@@ -278,9 +250,7 @@ public class TaskService {
      * qua UserFacade (khong duoc tu JOIN bang user_service_categories, xem
      * .claude/rules/00-architecture.md). lat/lng bat buoc kiem tra thu cong o day (khong
      * phai Bean Validation) de nem dung TSK-400-MISSING_LOCATION. Task tao xong chuyen thang
-     * OPEN ngay (xem Task.createOpen(), quyet dinh da chot voi nguoi dung cho dot nay) - AI
-     * phan loai category (classifyAndFlag()) chi gan co hau kiem, KHONG doi trang thai nay,
-     * dung theo co che hau kiem hoan toan da chot (xem .claude/rules/15-ai-module.md).
+     * OPEN ngay (xem Task.createOpen(), quyet dinh da chot voi nguoi dung cho dot nay).
      */
     @Transactional
     public TaskResponse createTask(UUID posterId, CreateTaskRequest request) {
@@ -306,7 +276,6 @@ public class TaskService {
                 request.description(), request.addressText(), request.lat(), request.lng(), request.locationType(),
                 request.arrivalNotes(), request.suppliesStatus(), request.suppliesNote(), request.budgetAmount(),
                 request.scheduledAt(), estimatedWorkersNeeded, now);
-        classifyAndFlag(task, request.description(), categories);
         // Viec gap tu suy ra tu gio hen (2026-11-15, xem TaskUrgencyPolicy) - gan nhan truoc khi luu.
         task.applyUrgency(urgencyPolicy.isUrgent(task.getScheduledAt(), now));
         taskRepository.save(task);
@@ -329,9 +298,7 @@ public class TaskService {
      * Goi y dien form dang viec (tieu de/mo ta/danh muc) tu MOT anh minh hoa da tai len S3
      * truoc do (function 1 - "tro ly dien form", xem .claude/rules/15-ai-module.md). KHONG goi
      * y gia/lich ranh - anh khong the hien thi hai thu nay (quyet dinh da chot voi nguoi dung).
-     * Day CHI la goi y, khong rang buoc gi trang thai cong viec; phan loai category CHINH THUC
-     * van chay lai luc submit tren mo ta CUOI CUNG (xem classifyAndFlag()), khong tai su dung
-     * ket qua o day. Nem INVALID_TASK_IMAGE_URL neu imageUrl khong thuoc dung prefix cua chinh
+     * Day CHI la goi y, khong rang buoc gi trang thai cong viec. Nem INVALID_TASK_IMAGE_URL neu imageUrl khong thuoc dung prefix cua chinh
      * Poster dang goi (chan xem/phan tich anh cua nguoi khac, chan SSRF - xem TaskImageFetcher).
      * Tra ve available=false (KHONG nem loi) neu AI het quota/loi mang - khong chan Poster tiep
      * tuc dien tay, dung tinh than "AI khong bao gio la quyet dinh cuoi, khong chan luong chinh".
@@ -515,8 +482,8 @@ public class TaskService {
      * Poster tu huy cong viec cua chinh minh (UC07) - tu do hoan toan khi con OPEN/PENDING_REVIEW,
      * khong phan biet co ung vien hay khong, khong phan biet PENDING/INQUIRING/INVITED. Tu
      * ASSIGNED tro di 409 CANNOT_CANCEL_ASSIGNED (huy phai qua UC14, dong thuan hai ben, ngoai
-     * pham vi nay). Cascade dung nguyen dang TaskService.rejectFlaggedTask(): duyet toan bo don
-     * cua task, don nao con "song" (ACTIVE_STATUSES_ON_TASK_CANCEL) chuyen CANCELLED, VA vo dieu
+     * pham vi nay). Duyet toan bo don cua task, don nao con "song" (ACTIVE_STATUSES_ON_TASK_CANCEL)
+     * chuyen CANCELLED, VA vo dieu
      * kien dong kenh chat neu co (closeChannelIfExists la no-op an toan cho don khong/da dong
      * kenh - khong can loc truoc theo status).
      */
@@ -804,18 +771,19 @@ public class TaskService {
     /**
      * "Chi phi da chot" hien o the/trang chi tiet cong viec cho Poster tu khi ASSIGNED (yeu cau
      * nguoi dung 2026-10-06, thay cho "Ngan sach ban dau"/"Thoa thuan") - feeBaseAmount (gia chot
-     * luc "Chon nguoi nay") cong don toan bo batch chi phi phat sinh da duyet, dung cong thuc
-     * requiredTotal cua ExtraCostMoneySummaryResponse (xem TaskExtraCostService.buildSummary) ma
-     * khong can goi lai escrow/heldAmount o day. null neu task chua co booking (chua ASSIGNED,
-     * xem resolveBooking).
+     * luc "Chon nguoi nay") cong don toan bo batch chi phi phat sinh da CONFIRMED (gia thuc te,
+     * doi tu APPROVED - yeu cau nguoi dung 2026-10-29, vi APPROVED gio chi la KHOANG GIA chua
+     * chot), dung cong thuc requiredTotal cua ExtraCostMoneySummaryResponse (xem
+     * TaskExtraCostService.buildSummary) ma khong can goi lai escrow/heldAmount o day. null neu
+     * task chua co booking (chua ASSIGNED, xem resolveBooking).
      */
     private Long resolveFinalAmount(Optional<BookingSummary> booking) {
         return booking.map(b -> {
-            long approvedExtraTotal = extraCostBatchRepository
-                    .findByApplicationIdAndStatus(b.applicationId(), ExtraCostBatchStatus.APPROVED).stream()
-                    .mapToLong(TaskExtraCostBatch::getTotalAmount)
+            long confirmedExtraTotal = extraCostBatchRepository
+                    .findByApplicationIdAndStatus(b.applicationId(), ExtraCostBatchStatus.CONFIRMED).stream()
+                    .mapToLong(batch -> batch.getTotalAmount() == null ? 0L : batch.getTotalAmount())
                     .sum();
-            return b.feeBaseAmount() + approvedExtraTotal;
+            return b.feeBaseAmount() + confirmedExtraTotal;
         }).orElse(null);
     }
 
@@ -880,102 +848,6 @@ public class TaskService {
 
     /** 1 field da doi gia tri, tinh truoc khi ghi de Task - gia tri THO, dung de quyet dinh khoa va luu TaskEditChange. */
     private record TaskEditChangeDraft(TaskEditableField field, String oldValue, String newValue) {
-    }
-
-    /**
-     * Chi Admin: hang doi cong viec dang can hau kiem (needs_admin_review = true, xem
-     * .claude/rules/15-ai-module.md), moi nhat truoc, loc duoc theo ly do gan co. reasonFilter
-     * null nghia la lay tat ca ly do.
-     */
-    @Transactional(readOnly = true)
-    public Page<TaskReviewSummaryResponse> listFlaggedTasks(TaskAiFlagReason reasonFilter, Pageable pageable) {
-        Page<Task> page = reasonFilter == null
-                ? taskRepository.findByNeedsAdminReviewTrueOrderByCreatedAtDesc(pageable)
-                : taskRepository.findByNeedsAdminReviewTrueAndAiFlagReasonOrderByCreatedAtDesc(reasonFilter, pageable);
-        Map<UUID, String> categoryNameById = activeCategoryNameById();
-        Map<UUID, List<String>> imageUrlsByTaskId = imageRepository
-                .findByTaskIdInOrderByDisplayOrderAsc(page.map(Task::getId).toList()).stream()
-                .collect(Collectors.groupingBy(TaskImage::getTaskId,
-                        Collectors.mapping(TaskImage::getImageUrl, Collectors.toList())));
-        return page.map(task -> TaskReviewSummaryResponse.from(task, categoryNameById.get(task.getCategoryId()),
-                imageUrlsByTaskId.getOrDefault(task.getId(), List.of())));
-    }
-
-    /**
-     * Chi Admin: xac nhan mot cong viec dang hau kiem la KHONG vi pham - go co, giu nguyen
-     * status hien tai (task van OPEN tu luc dang, khong doi gi ngoai co hau kiem).
-     */
-    @Transactional
-    public void resolveFlaggedTask(UUID taskId, UUID adminAccountId) {
-        Task task = requireFlaggedTask(taskId);
-        task.resolveReview(adminAccountId, clock.instant());
-    }
-
-    /**
-     * Chi Admin: tu choi mot cong viec dang hau kiem, bat buoc kem ly do - chuyen status sang
-     * REJECTED (nhanh thoat da co san trong state machine, xem .claude/rules/01-domain-glossary.md),
-     * an khoi feed Tasker ngay (feed chi loc status OPEN). Chi cho phep khi con OPEN - da
-     * ASSIGNED (co Tasker nhan) thi khong cho tu choi nua qua duong nay, tranh pha vo booking
-     * dang co (ngoai pham vi xu ly cua tinh nang hau kiem nay). Vi task con OPEN nen cac don
-     * ung tuyen (neu co) chi co the dang PENDING/INQUIRING/INVITED - dong TAT CA kenh chat con
-     * OPEN cua cac don nay kem 1 SYSTEM message bao ly do (theo yeu cau nguoi dung: Poster/Tasker
-     * khong duoc tiep tuc nhan tin cho 1 cong viec da bi Admin tu choi). closeChannelIfExists()
-     * la no-op an toan cho don nao chua tung co kenh hoac kenh da CLOSED tu truoc, nen khong can
-     * loc truoc theo status - duyet thang toan bo don cua task.
-     */
-    @Transactional
-    public void rejectFlaggedTask(UUID taskId, UUID adminAccountId, RejectTaskRequest request) {
-        Task task = requireFlaggedTask(taskId);
-        if (task.getStatus() != TaskStatus.OPEN) {
-            throw new BusinessException(ErrorCode.TASK_NOT_OPEN_FOR_REJECTION);
-        }
-        task.rejectByAdmin(adminAccountId, request.rejectionReason(), clock.instant());
-        // Bao Poster chu task biet (UC17, xem ADR-005).
-        eventPublisher.publishEvent(new TaskRejectedByAdminEvent(taskId, task.getPosterId()));
-        for (TaskApplication application : applicationRepository.findByTaskId(taskId)) {
-            chatFacade.closeChannelIfExists(application.getId(), ChatSystemMessages.TASK_REJECTED_BY_ADMIN);
-            // Don con "song" (ACTIVE_STATUSES_ON_TASK_CANCEL) moi thuc su bi anh huong - bao
-            // tung Tasker do biet (task luc nay con OPEN nen co the da co ung vien, xem Javadoc
-            // method nay).
-            if (ACTIVE_STATUSES_ON_TASK_CANCEL.contains(application.getStatus())) {
-                eventPublisher.publishEvent(new TaskApplicationRejectedByAdminEvent(application.getId(), taskId,
-                        application.getTaskerId()));
-            }
-        }
-    }
-
-    /** Tim cong viec dang can hau kiem theo id - nem TASK_NOT_FOUND neu khong ton tai, TASK_NOT_FLAGGED_FOR_REVIEW neu co da duoc xu ly truoc do. */
-    private Task requireFlaggedTask(UUID taskId) {
-        Task task = taskRepository.findById(taskId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.TASK_NOT_FOUND));
-        if (!task.isNeedsAdminReview()) {
-            throw new BusinessException(ErrorCode.TASK_NOT_FLAGGED_FOR_REVIEW);
-        }
-        return task;
-    }
-
-    /**
-     * Chuc nang kiem duyet luc submit (xem .claude/rules/15-ai-module.md): goi AI phan loai
-     * tren mo ta CUOI CUNG Poster da chot, roi gan co hau kiem vao task neu can. Poster tu
-     * chon danh muc hoan toan tu do - KHONG con so sanh voi danh muc AI de xuat (bo nhom
-     * POSTER_OVERRIDE), AI chi con phat hien OTHER (ngoai 5 nhom dich vu) va SUSPICIOUS.
-     */
-    private void classifyAndFlag(Task task, String description, List<ServiceCategorySummary> categories) {
-        Optional<CategoryClassificationResult> result = aiFacade.classifyTaskCategory(
-                new CategoryClassificationRequest(description, toCandidates(categories), SUSPICIOUS_CRITERIA));
-
-        if (result.isEmpty()) {
-            task.applyAiClassification(true, TaskAiFlagReason.CLASSIFICATION_FAILED);
-            return;
-        }
-        CategoryClassificationResult classification = result.get();
-        switch (classification.outcome()) {
-            case SUSPICIOUS -> task.applyAiClassification(true,
-                    SUSPICIOUS_REASON_BY_CODE.getOrDefault(classification.suspiciousReason(),
-                            TaskAiFlagReason.SUSPICIOUS_UNSAFE));
-            case OTHER -> task.applyAiClassification(true, TaskAiFlagReason.OTHER_CATEGORY);
-            case CATEGORY -> task.applyAiClassification(false, null);
-        }
     }
 
     /** Ghep danh sach danh muc active thanh ung vien cho AI - contextText la kho tri thuc RAG (description+keywords). */

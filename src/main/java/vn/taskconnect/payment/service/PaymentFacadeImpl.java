@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -35,6 +36,7 @@ import vn.taskconnect.payment.api.PlatformFeeObligationStatus;
 import vn.taskconnect.payment.api.dto.BankAccountSummary;
 import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
+import vn.taskconnect.payment.api.dto.PaymentCheckoutLinkResult;
 import vn.taskconnect.payment.api.dto.PendingEscrowEvent;
 import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.payment.api.dto.WalletSummary;
@@ -57,7 +59,9 @@ import vn.taskconnect.payment.repository.PaymentWalletRepository;
 import vn.taskconnect.payment.repository.PaymentWalletTransactionRepository;
 import vn.taskconnect.payment.repository.PaymentWithdrawRequestRepository;
 import vn.taskconnect.payment.repository.PlatformFeeObligationRepository;
+import vn.taskconnect.complaint.api.ComplaintFacade;
 import vn.taskconnect.user.api.UserFacade;
+import vn.taskconnect.user.api.dto.UserProfileSummary;
 import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
 
 /**
@@ -96,6 +100,7 @@ class PaymentFacadeImpl implements PaymentFacade {
     private final PayOsClient payOsClient;
     private final AdminFacade adminFacade;
     private final UserFacade userFacade;
+    private final ComplaintFacade complaintFacade;
     private final AesEncryptionService encryptionService;
     private final AppFrontendProperties frontendProperties;
     private final OutboxPublisher outboxPublisher;
@@ -111,7 +116,8 @@ class PaymentFacadeImpl implements PaymentFacade {
             PaymentBankAccountRepository bankAccountRepository,
             PaymentWithdrawRequestRepository withdrawRequestRepository,
             PlatformFeeObligationRepository feeObligationRepository, PayOsClient payOsClient,
-            AdminFacade adminFacade, UserFacade userFacade, AesEncryptionService encryptionService,
+            AdminFacade adminFacade, UserFacade userFacade, @Lazy ComplaintFacade complaintFacade,
+            AesEncryptionService encryptionService,
             AppFrontendProperties frontendProperties, OutboxPublisher outboxPublisher,
             PlatformTransactionManager transactionManager, Clock clock) {
         this.walletRepository = walletRepository;
@@ -124,6 +130,7 @@ class PaymentFacadeImpl implements PaymentFacade {
         this.payOsClient = payOsClient;
         this.adminFacade = adminFacade;
         this.userFacade = userFacade;
+        this.complaintFacade = complaintFacade;
         this.encryptionService = encryptionService;
         this.frontendProperties = frontendProperties;
         this.outboxPublisher = outboxPublisher;
@@ -176,8 +183,11 @@ class PaymentFacadeImpl implements PaymentFacade {
         String returnUrl = frontendProperties.frontendBaseUrl() + "/payment/return?bookingId=" + bookingId;
         PayOsClient.PaymentLink link;
         try {
+            // expiredAt = DUNG han cua hold nay (khong tre hon) - PayOS tu dong dong link cung
+            // luc PaymentEscrowExpiryJob ket luan het han, nen khong con cua so "Poster chuyen
+            // khoan sau khi he thong da huy" (xem Javadoc PayOsClient.createPaymentLink() 6 tham so).
             link = payOsClient.createPaymentLink(orderCode, hold.getHeldAmount(), "TC" + orderCode, cancelUrl,
-                    returnUrl);
+                    returnUrl, toPayOsExpiredAt(hold.getExpiresAt()));
         } catch (PayOsApiException e) {
             throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
         }
@@ -187,6 +197,16 @@ class PaymentFacadeImpl implements PaymentFacade {
             reloaded.attachCheckoutUrl(String.valueOf(orderCode), link.checkoutUrl(), clock.instant());
             return toSummary(reloaded);
         });
+    }
+
+    /**
+     * Doi han cua minh sang {@code expiredAt} PayOS cho (unix epoch GIAY). Tra null khi ban ghi
+     * khong co han - chi xay ra voi du lieu tao TRUOC V72 (hold) / V82 (topup), luc do cot
+     * expires_at con NULL; gui null thi link khong tu dong dong, dung hanh vi cu, khong NPE giua
+     * luong tien.
+     */
+    private Long toPayOsExpiredAt(Instant expiresAt) {
+        return expiresAt == null ? null : expiresAt.getEpochSecond();
     }
 
     /** Doc ban ghi tam giu theo bookingId, rong neu booking do chua tung duoc giu tien. */
@@ -287,8 +307,12 @@ class PaymentFacadeImpl implements PaymentFacade {
         String returnUrl = frontendProperties.frontendBaseUrl() + "/payment/topup-return?bookingId=" + bookingId;
         PayOsClient.PaymentLink link;
         try {
+            // expiredAt = dung han cua phien topup nay - cung ly do voi requestCheckoutLink() o
+            // tren. Tien ve muon o luong topup KHONG mat (handleTopupPayment() co nhanh FAILED
+            // cong thang vao held_amount), nhung dong link dung han van tot hon: Poster khong
+            // chuyen vao 1 phien da bi sieu roi phai doi soat lai bang mat.
             link = payOsClient.createPaymentLink(orderCode, topup.getDeltaAmount(), "TCX" + orderCode, cancelUrl,
-                    returnUrl);
+                    returnUrl, toPayOsExpiredAt(topup.getExpiresAt()));
         } catch (PayOsApiException e) {
             throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
         }
@@ -396,7 +420,35 @@ class PaymentFacadeImpl implements PaymentFacade {
         if (request.getStatus() != WithdrawRequestStatus.PENDING || request.getRetryCount() > 0) {
             return toWithdrawSummary(request);
         }
-        return attemptPayout(request, hold.getTaskerId(), 0);
+        long netAmount = deductRefundDebtOnce(request.getId(), hold.getTaskerId(), request.getAmount());
+        PaymentWithdrawRequest reloaded = withdrawRequestRepository.findById(request.getId())
+                .orElseThrow(() -> new IllegalStateException("Yeu cau rut tien " + request.getId() + " khong ton tai."));
+        if (netAmount <= 0) {
+            return toWithdrawSummary(reloaded);
+        }
+        return attemptPayout(reloaded, hold.getTaskerId(), 0);
+    }
+
+    /**
+     * Tru no hoan tien khieu nai qua han cua Tasker vao dung 1 withdrawRequest nay NGAY TRUOC lan
+     * goi PayOS dau tien (xem Javadoc payoutReleasedEarnings(), chi goi tu 1 cho duy nhat nen chi
+     * chay dung 1 lan/booking). Giam amount cua request neu con lai < amount ban dau, hoac danh
+     * dau COMPLETED truc tiep neu con lai 0 (het sach vao no, Tasker khong nhan gi ky nay). Tra ve
+     * so tien con lai THAT SU Tasker duoc nhan (>= 0).
+     */
+    private long deductRefundDebtOnce(UUID requestId, UUID taskerId, long originalAmount) {
+        return new TransactionTemplate(transactionManager).execute(status -> {
+            PaymentWithdrawRequest request = withdrawRequestRepository.findById(requestId)
+                    .orElseThrow(() -> new IllegalStateException("Yeu cau rut tien " + requestId + " khong ton tai."));
+            long remaining = complaintFacade.applyPayoutTowardRefundDebt(taskerId, originalAmount);
+            if (remaining != originalAmount) {
+                request.reduceForRefundDebt(remaining);
+            }
+            if (remaining <= 0) {
+                request.markCompletedWithoutPayout(clock.instant());
+            }
+            return remaining;
+        });
     }
 
     /**
@@ -473,21 +525,33 @@ class PaymentFacadeImpl implements PaymentFacade {
         return bankAccountRepository.existsByAccountIdAndStatus(accountId, BankAccountStatus.VERIFIED);
     }
 
+    /** Trang thai payout gan voi 1 booking - xem Javadoc PaymentFacade.findPayoutStatus(). */
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<WithdrawRequestSummary> findPayoutStatus(UUID bookingId) {
+        return escrowHoldRepository.findByBookingId(bookingId)
+                .flatMap(hold -> withdrawRequestRepository.findByAccountIdAndIdempotencyKey(hold.getTaskerId(),
+                        releaseIdempotencyKey(bookingId)))
+                .map(this::toWithdrawSummary);
+    }
+
     /** Khoa idempotency DETERMINISTIC cho yeu cau chi tra tu dong gan voi 1 bookingId - dung chung giua release()/payoutReleasedEarnings(). */
     private String releaseIdempotencyKey(UUID bookingId) {
         return "release:" + bookingId;
     }
 
     /**
-     * Hoan tien (moi) - xem Javadoc PaymentFacade.refund(). Cong lai TOAN BO heldAmount vao vi
-     * Poster roi ghi 1 dong ESCROW_REFUND, cuoi cung chuyen ban ghi tam giu sang REFUNDED - CUNG
-     * 1 transaction, dung thu tu voi release() (deposit truoc, doi trang thai sau).
+     * Hoan tien (xem Javadoc PaymentFacade.refund()) - dung khi Booking.cancelByPoster() huy 1
+     * booking con dang CONFIRMED. Chi doi trang thai ban ghi tam giu HELD -> REFUNDED trong
+     * transaction nay - KHONG goi PayOS o day (.claude/rules/14-payment-escrow.md "cam goi API
+     * ben ngoai trong transaction dang mo"). Tien that duoc chi tra ve dung tai khoan nguon
+     * (payer_bank_bin/payer_account_number_enc) ngay sau, qua buoc rieng non-transactional
+     * payoutEscrowRefund() - goi tu BookingFacadeImpl/controller SAU khi transaction nay da
+     * commit, co EscrowRefundPayoutJob tu dong retry neu PayOS loi tam thoi.
      *
-     * <p>Addendum - tich hop PayOS thuc: dot nay VAN cong vao PaymentWallet gia lap cua Poster
-     * (Poster thuc ra KHONG con vi trong mo hinh moi) - hoan tien TRA THANG ve tai khoan ngan
-     * hang nguon qua PayOS payout (payer_bank_bin/payer_account_number_enc da luu luc HELD) la
-     * viec CHUA lam dot nay, de lai co chu dich (can nguoi goi - Booking - cung voi quy tac huy
-     * booking, ngoai pham vi hom nay). Xem docs/PROGRESS-PAYMENT-MODULE.md.
+     * <p>Addendum 2026-11-11: TRUOC day method nay cong tien vao 1 PaymentWallet gia lap cua
+     * Poster (Poster thuc ra khong con vi trong mo hinh moi) - da bo hoan toan, thay bang payout
+     * PayOS thuc nhu tren (quyet dinh nguoi dung).
      */
     @Override
     @Transactional
@@ -498,13 +562,41 @@ class PaymentFacadeImpl implements PaymentFacade {
             throw new BusinessException(ErrorCode.ESCROW_NOT_HELD);
         }
         Instant now = clock.instant();
-        PaymentWallet posterWallet = findOrCreateWallet(hold.getPosterId());
-        posterWallet.deposit(hold.getHeldAmount(), now);
-        transactionRepository.save(
-                PaymentWalletTransaction.escrowRefund(UUID.randomUUID(), posterWallet.getId(), hold.getHeldAmount(),
-                        bookingId, now));
         hold.markRefunded(now);
         return toSummary(hold);
+    }
+
+    /**
+     * Chi ho PayOS thuc hoan tien ve dung tai khoan nguon Poster da dung de chuyen khoan - xem
+     * Javadoc PaymentFacade.payoutEscrowRefund(). KHONG @Transactional (goi PayOsClient ben trong)
+     * - mirror cau truc attemptPayout()/payoutToBankAccount(). Idempotent qua kiem tra
+     * refundPayosPayoutId: goi lai nhieu lan (vd EscrowRefundPayoutJob retry) chi thuc su payout
+     * 1 lan duy nhat.
+     */
+    @Override
+    public void payoutEscrowRefund(UUID bookingId) {
+        PaymentEscrowHold hold = escrowHoldRepository.findByBookingId(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+        if (hold.getStatus() != EscrowHoldStatus.REFUNDED || hold.getRefundPayosPayoutId() != null) {
+            return;
+        }
+        String accountNumber = encryptionService.decrypt(hold.getPayerAccountNumberEnc());
+        PayOsClient.Payout payout;
+        try {
+            payout = payOsClient.createPayout(hold.getBookingId().toString(), hold.getHeldAmount(),
+                    "TaskConnect hoan tien", hold.getPayerBankBin(), accountNumber, UUID.randomUUID().toString());
+        } catch (PayOsApiException e) {
+            log.warn("PayOS payoutEscrowRefund that bai cho bookingId={}: {}", bookingId, e.getMessage());
+            throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
+        }
+        UUID holdId = hold.getId();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            PaymentEscrowHold reloaded = escrowHoldRepository.findById(holdId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.ESCROW_NOT_FOUND));
+            if (reloaded.getRefundPayosPayoutId() == null) {
+                reloaded.attachRefundPayoutId(payout.id(), clock.instant());
+            }
+        });
     }
 
     /** So du vi hien tai - xem Javadoc PaymentFacade.findWallet(). KHONG tao vi moi chi vi 1 lenh doc. */
@@ -547,6 +639,35 @@ class PaymentFacadeImpl implements PaymentFacade {
         String hash = sha256Hex(bankBin + ":" + bankAccountNumber);
         byte[] enc = encryptionService.encrypt(bankAccountNumber);
         PaymentBankAccount account = PaymentBankAccount.pendingVerification(UUID.randomUUID(), accountId, bankBin,
+                enc, hash, accountHolderName, now);
+        account.verify(now);
+        try {
+            bankAccountRepository.saveAndFlush(account);
+        } catch (DataIntegrityViolationException e) {
+            throw new BusinessException(ErrorCode.BANK_ACCOUNT_ALREADY_LINKED);
+        }
+        return toBankAccountSummary(account, bankAccountNumber);
+    }
+
+    /**
+     * Lien ket tai khoan ngan hang nhan hoan tien cho Poster - xem Javadoc
+     * PaymentFacade.linkBankAccountForRefund(). KHAC linkBankAccount(): so ten voi
+     * UserFacade.findProfile().fullName() (ho so thuong, khong yeu cau KYC) vi Poster khong bat
+     * buoc phai KYC day du.
+     */
+    @Override
+    @Transactional
+    public BankAccountSummary linkBankAccountForRefund(UUID posterId, String bankBin, String bankAccountNumber,
+            String accountHolderName) {
+        UserProfileSummary profile = userFacade.findProfile(posterId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BANK_ACCOUNT_KYC_NOT_VERIFIED));
+        if (!normalizeName(profile.fullName()).equals(normalizeName(accountHolderName))) {
+            throw new BusinessException(ErrorCode.BANK_ACCOUNT_NAME_MISMATCH);
+        }
+        Instant now = clock.instant();
+        String hash = sha256Hex(bankBin + ":" + bankAccountNumber);
+        byte[] enc = encryptionService.encrypt(bankAccountNumber);
+        PaymentBankAccount account = PaymentBankAccount.pendingVerification(UUID.randomUUID(), posterId, bankBin,
                 enc, hash, accountHolderName, now);
         account.verify(now);
         try {
@@ -809,6 +930,13 @@ class PaymentFacadeImpl implements PaymentFacade {
         return feeObligationRepository.existsByTaskerIdAndStatus(taskerId, PlatformFeeObligationStatus.OVERDUE);
     }
 
+    /** Uy quyen ComplaintFacade - xem Javadoc PaymentFacade.hasOverdueRefundObligation(). */
+    @Override
+    @Transactional(readOnly = true)
+    public boolean hasOverdueRefundObligation(UUID taskerId) {
+        return complaintFacade.hasOverdueRefundObligation(taskerId);
+    }
+
     /** Danh sach nghia vu phi nen tang chua tra cua 1 Tasker - xem Javadoc PaymentFacade.findUnpaidFeeObligations(). */
     @Override
     @Transactional(readOnly = true)
@@ -882,5 +1010,58 @@ class PaymentFacadeImpl implements PaymentFacade {
     public long sumCompletedPayouts(UUID taskerId) {
         return withdrawRequestRepository.findByAccountIdAndStatus(taskerId, WithdrawRequestStatus.COMPLETED).stream()
                 .mapToLong(PaymentWithdrawRequest::getAmount).sum();
+    }
+
+    /** Tao payment-request PayOS generic, KHONG dong bo voi entity nao cua Payment - xem Javadoc PaymentFacade.createGenericCheckoutLink(). */
+    @Override
+    public PaymentCheckoutLinkResult createGenericCheckoutLink(long amount, String description, String cancelUrl,
+            String returnUrl) {
+        long orderCode = payOsClient.generateOrderCode();
+        PayOsClient.PaymentLink link;
+        try {
+            link = payOsClient.createPaymentLink(orderCode, amount, description, cancelUrl, returnUrl);
+        } catch (PayOsApiException e) {
+            throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
+        }
+        return new PaymentCheckoutLinkResult(String.valueOf(orderCode), link.checkoutUrl());
+    }
+
+    /**
+     * Chi tra 1 lan qua PayOS payout - xem Javadoc PaymentFacade.payoutToBankAccount(). Cung buoc
+     * giai ma so tai khoan voi attemptPayout(), nhung KHONG rang buoc theo PaymentWithdrawRequest -
+     * caller (ComplaintFacadeImpl/RefundPayoutJob) tu quan ly idempotency/retry cua rieng minh.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public String payoutToBankAccount(UUID bankAccountId, UUID ownerAccountId, long amount, String description,
+            String idempotencyKey) {
+        PaymentBankAccount bankAccount = bankAccountRepository.findByIdAndAccountId(bankAccountId, ownerAccountId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_FOUND));
+        if (bankAccount.getStatus() != BankAccountStatus.VERIFIED) {
+            throw new BusinessException(ErrorCode.BANK_ACCOUNT_NOT_VERIFIED);
+        }
+        String bankAccountNumber = encryptionService.decrypt(bankAccount.getBankAccountNumberEnc());
+        PayOsClient.Payout payout;
+        try {
+            payout = payOsClient.createPayout(idempotencyKey, amount, description, bankAccount.getBankBin(),
+                    bankAccountNumber, idempotencyKey);
+        } catch (PayOsApiException e) {
+            log.warn("PayOS payoutToBankAccount that bai cho bankAccountId={}, ownerAccountId={}, amount={}: {}",
+                    bankAccountId, ownerAccountId, amount, e.getMessage());
+            throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
+        }
+        return payout.id();
+    }
+
+    /** Doi soat 1 link generic - xem Javadoc PaymentFacade.isGenericCheckoutLinkPaid(). */
+    @Override
+    public Optional<Boolean> isGenericCheckoutLinkPaid(String payosOrderCode) {
+        try {
+            long orderCode = Long.parseLong(payosOrderCode);
+            PayOsClient.PaymentLink link = payOsClient.getPaymentLinkByOrderCode(orderCode);
+            return Optional.of("PAID".equalsIgnoreCase(link.status()));
+        } catch (PayOsApiException | NumberFormatException e) {
+            return Optional.empty();
+        }
     }
 }

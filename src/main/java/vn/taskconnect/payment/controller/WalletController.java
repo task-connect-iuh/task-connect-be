@@ -81,6 +81,31 @@ public class WalletController {
         return ApiResponse.ok(paymentFacade.listBankAccounts(principal.accountId()));
     }
 
+    /**
+     * Lien ket tai khoan ngan hang nhan hoan tien cho Poster (module Complaint) - xem Javadoc
+     * PaymentFacade.linkBankAccountForRefund(). Endpoint nay bi thieu khi dung facade method da
+     * co san tu doan code BE cua chuc nang khieu nai (chi co method, chua co controller goi toi),
+     * phat hien va vien khi dung FE man "Gui khieu nai" (man 02). Tach route rieng
+     * "/bank-accounts/refund" (khac "/bank-accounts" cua Tasker) de khong doi dieu kien PreAuthorize
+     * cua endpoint Tasker dang dung.
+     */
+    @PostMapping("/bank-accounts/refund")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BankAccountSummary> linkBankAccountForRefund(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @Valid @RequestBody LinkBankAccountRequest request) {
+        BankAccountSummary summary = paymentFacade.linkBankAccountForRefund(principal.accountId(), request.bankBin(),
+                request.bankAccountNumber(), request.accountHolderName());
+        return ApiResponse.ok(summary, "Liên kết tài khoản ngân hàng thành công.");
+    }
+
+    /** Danh sach tai khoan ngan hang da lien ket cua chinh Poster dang goi (nhan hoan tien khieu nai). */
+    @GetMapping("/bank-accounts/refund")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<List<BankAccountSummary>> listBankAccountsForRefund(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal) {
+        return ApiResponse.ok(paymentFacade.listBankAccounts(principal.accountId()));
+    }
+
     /** Kich hoat lai DUNG 1 yeu cau chi tra da FAILED han - xem Javadoc class va PaymentFacade.retryFailedPayout(). */
     @PostMapping("/withdrawals/{withdrawRequestId}/retry")
     @PreAuthorize("hasRole('TASKER')")

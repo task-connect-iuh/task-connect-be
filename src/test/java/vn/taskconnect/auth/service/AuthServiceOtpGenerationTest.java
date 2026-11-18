@@ -16,7 +16,6 @@ import vn.taskconnect.auth.repository.AuthEmailVerificationTokenRepository;
 import vn.taskconnect.auth.repository.AuthLoginChallengeRepository;
 import vn.taskconnect.auth.repository.AuthPasswordResetTokenRepository;
 import vn.taskconnect.auth.repository.AuthRefreshTokenRepository;
-import vn.taskconnect.security.AdminProperties;
 import vn.taskconnect.security.firebase.FirebaseTokenVerifierService;
 import vn.taskconnect.security.google.GoogleTokenVerifierService;
 import vn.taskconnect.security.jwt.JwtProperties;
@@ -44,7 +43,6 @@ class AuthServiceOtpGenerationTest {
                 mock(GoogleTokenVerifierService.class),
                 mock(FirebaseTokenVerifierService.class),
                 new JwtProperties("test-secret", 15, 15, false),
-                new AdminProperties("admin@taskconnect.vn"),
                 mock(UserFacade.class),
                 mock(ApplicationEventPublisher.class),
                 Clock.systemUTC());

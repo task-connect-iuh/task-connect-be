@@ -1,12 +1,12 @@
 package vn.taskconnect.task.repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import vn.taskconnect.task.api.TaskAiFlagReason;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import vn.taskconnect.task.api.TaskStatus;
 import vn.taskconnect.task.entity.Task;
 
@@ -32,19 +32,27 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
     /** Doc 1 cong viec dung trang thai - dung cho GET /tasks/{taskId}/browse (Tasker xem chi tiet 1 viec dang mo). */
     Optional<Task> findByIdAndStatus(UUID id, TaskStatus status);
 
+    /** Dem so cong viec theo tung trang thai - dung cho AdminDashboardService (donut "Phan bo trang thai Task"). */
+    @Query("select t.status as status, count(t) as cnt from Task t group by t.status")
+    List<TaskStatusCount> countByStatusGrouped();
+
+    /** Thoi diem tao cua moi cong viec trong [from, to) - dung cho AdminDashboardService gom nhom "Task moi". */
+    @Query("select t.createdAt from Task t where t.createdAt >= :from and t.createdAt < :to")
+    List<Instant> findCreatedAtByCreatedAtBetween(@Param("from") Instant from, @Param("to") Instant to);
+
     /** Viec dung trang thai va co gio hen truoc moc cho truoc - dung boi TaskExpiryService de quet viec OPEN qua gio hen. */
     List<Task> findByStatusAndScheduledAtBefore(TaskStatus status, java.time.Instant before);
-
-    /** Chi Admin: hang doi hau kiem AI (needs_admin_review = true), moi nhat truoc - xem TaskService.listFlaggedTasks(). */
-    Page<Task> findByNeedsAdminReviewTrueOrderByCreatedAtDesc(Pageable pageable);
-
-    /** Nhu tren, loc them theo ly do gan co cu the. */
-    Page<Task> findByNeedsAdminReviewTrueAndAiFlagReasonOrderByCreatedAtDesc(TaskAiFlagReason aiFlagReason,
-            Pageable pageable);
 
     /** So viec cua 1 Poster khong nam trong cac trang thai cho truoc - dung dem "viec da dang len" (bo PENDING_REVIEW/REJECTED). */
     long countByPosterIdAndStatusNotIn(UUID posterId, java.util.Collection<TaskStatus> statuses);
 
     /** So viec cua 1 Poster o cac trang thai cho truoc - dung lam mau so "ung tuyen trung binh moi viec" (chi viec da het giai doan nhan ung vien). */
     long countByPosterIdAndStatusIn(UUID posterId, java.util.Collection<TaskStatus> statuses);
+
+    /** Projection cho countByStatusGrouped() - interface-based projection cua Spring Data JPA. */
+    interface TaskStatusCount {
+        TaskStatus getStatus();
+
+        long getCnt();
+    }
 }

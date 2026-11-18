@@ -90,6 +90,13 @@ class ReviewFacadeImpl implements ReviewFacade {
     public ReviewView submit(UUID applicationId, UUID reviewerAccountId, int score, String comment,
             List<String> tags) {
         BookingSummary booking = requireCompletedBookingForParty(applicationId, reviewerAccountId);
+        // Khoa danh gia cho toi khi thanh toan THAT da xong (bao cao nguoi dung 2026-11-10) -
+        // tranh buoc "Thanh toan" va "Danh gia" tick cung luc o FE (truoc day Booking COMPLETED
+        // la du dieu kien, trong khi payout cho Tasker/nop phi nen tang co the con dang xu ly bat
+        // dong bo qua PayOS). Xem Javadoc BookingFacade.isSettlementComplete().
+        if (!bookingFacade.isSettlementComplete(applicationId)) {
+            throw new BusinessException(ErrorCode.SETTLEMENT_NOT_COMPLETE);
+        }
         UUID revieweeId = booking.posterId().equals(reviewerAccountId) ? booking.taskerId() : booking.posterId();
 
         Instant now = clock.instant();
