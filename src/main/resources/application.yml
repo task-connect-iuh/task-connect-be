@@ -11,7 +11,11 @@ spring:
     driver-class-name: org.mariadb.jdbc.Driver
     hikari:
       pool-name: taskconnect-pool
-      maximum-pool-size: 10
+      # Clever Cloud plan DEV (free) gioi han max_user_connections=5 cho 1 user - de 10 nhu
+      # truoc se bi tu choi tu connection thu 6 (loi 1226 "exceeded max_user_connections").
+      # Default 4 de con du cho Flyway/health-check, doi qua bien moi truong neu nang cap
+      # plan DB co gioi han cao hon.
+      maximum-pool-size: ${DB_HIKARI_MAX_POOL_SIZE:4}
 
   jpa:
     open-in-view: false
