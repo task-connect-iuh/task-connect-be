@@ -39,6 +39,14 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # Render Key Value (va hau het Redis managed khac) bat buoc AUTH password, khac
+      # Redis container local khong dat password. De trong = khong gui AUTH, giu nguyen
+      # hanh vi cu cho dev.
+      password: ${REDIS_PASSWORD:}
+      ssl:
+        # Bat len khi Redis managed yeu cau TLS (vd ket noi tu ben ngoai private network
+        # cua Render). Container redis:7-alpine local khong ho tro TLS nen de false.
+        enabled: ${REDIS_SSL_ENABLED:false}
       timeout: 2s
 
   mail:
@@ -242,7 +250,10 @@ aws:
     secret-access-key: ${AWS_S3_SECRET_ACCESS_KEY}
 
 server:
-  port: ${SERVER_PORT:8080}
+  # Render tu cap cong qua bien moi truong PORT (gia tri doi moi lan deploy), KHONG
+  # the hardcode hay ep bang SERVER_PORT co dinh. Doc truc tiep PORT, fallback 8080 khi
+  # chay local (SERVER_PORT van dung duoc o may dev neu da quen set).
+  port: ${PORT:${SERVER_PORT:8080}}
   error:
     include-stacktrace: never
     include-message: never

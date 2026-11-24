@@ -15,5 +15,7 @@ target/
 *.log
 logs/
 
+docs/
+
 .DS_Store
 Thumbs.db
