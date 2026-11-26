@@ -16,6 +16,8 @@ public record EscrowHoldSummary(
         EscrowHoldStatus status,
         Instant updatedAt,
         String checkoutUrl,
-        Instant expiresAt
+        Instant expiresAt,
+        /** Khac null khi status=REFUNDED va EscrowRefundPayoutJob da doi chieu PayOS xac nhan chi tien xong. */
+        Instant refundCompletedAt
 ) {
 }

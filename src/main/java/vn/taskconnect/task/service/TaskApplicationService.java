@@ -1416,7 +1416,8 @@ public class TaskApplicationService {
                 booking.map(BookingSummary::reworkDueAt).orElse(null),
                 booking.map(BookingSummary::reworkSubmittedAt).orElse(null),
                 booking.map(BookingSummary::reworkReviewDueAt).orElse(null),
-                booking.map(BookingSummary::reworkCount).orElse(0));
+                booking.map(BookingSummary::reworkCount).orElse(0),
+                booking.map(BookingSummary::refundCompletedAt).orElse(null));
     }
 
     /**

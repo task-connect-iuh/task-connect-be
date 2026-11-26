@@ -1,0 +1,41 @@
+task_no,category_no,title,description,accepted_amount
+1,1,Sửa ổ cắm điện bị chập,"Ổ cắm điện trong phòng khách bị chập cháy, cần thay mới và kiểm tra đường dây.",200000
+2,1,Lắp đặt thêm ổ cắm điện,"Cần lắp thêm 3 ổ cắm điện trong phòng ngủ, đã có sẵn dây nguồn từ tủ điện.",350000
+3,1,Sửa công tắc đèn không lên,"Công tắc đèn phòng bếp bấm không lên, nghi do hỏng công tắc hoặc đứt dây.",150000
+4,1,Thay aptomat tổng bị nhảy liên tục,"Aptomat tổng nhà hay nhảy khi bật nhiều thiết bị cùng lúc, cần kiểm tra và thay mới.",400000
+5,1,Lắp đèn chiếu sáng sân vườn,"Cần lắp 4 bóng đèn LED chiếu sáng khu vực sân vườn, đã có sẵn đường dây điện.",450000
+6,1,Sửa quạt trần kêu to khi chạy,"Quạt trần phòng khách kêu to bất thường khi bật, nghi do bạc đạn mòn.",180000
+7,1,Kiểm tra và sửa đường dây điện cũ,"Nhà cũ có đường dây điện âm tường nghi bị chuột cắn, cần kiểm tra toàn bộ và sửa chữa.",500000
+8,1,Lắp đặt đèn cảm ứng hành lang,"Muốn lắp đèn cảm ứng chuyển động cho hành lang tầng 2, chưa có sẵn ổ cắm gần đó.",300000
+9,2,Vệ sinh máy lạnh treo tường,"Máy lạnh treo tường phòng ngủ đã 1 năm chưa vệ sinh, chạy yếu và có mùi hôi.",250000
+10,2,Sửa máy lạnh không lạnh,"Máy lạnh bật lên có gió nhưng không lạnh, nghi hết gas hoặc block yếu.",500000
+11,2,Lắp đặt máy lạnh mới,"Cần lắp đặt 1 máy lạnh inverter 1.5HP mới mua cho phòng khách, đã có sẵn ống đồng.",600000
+12,2,Sửa tủ lạnh không đông đá,"Tủ lạnh ngăn đá không đông, ngăn mát vẫn mát bình thường, nghi hỏng quạt dàn lạnh.",400000
+13,2,Bảo trì định kỳ điều hòa văn phòng,Văn phòng nhỏ có 3 máy điều hòa cần bảo trì vệ sinh định kỳ hàng quý.,700000
+14,2,Sửa tủ đông không lạnh sâu,"Tủ đông cửa hàng không đạt độ lạnh sâu như trước, nghi hỏng gas hoặc block.",800000
+15,2,Di dời máy lạnh sang phòng khác,Cần tháo và lắp lại máy lạnh cũ sang phòng ngủ khác trong cùng nhà.,450000
+16,2,Sửa máy lạnh chảy nước,"Máy lạnh treo tường bị chảy nước xuống sàn khi chạy, nghi tắc ống thoát nước.",220000
+17,3,Sửa tủ điện xưởng nhỏ,Tủ điện xưởng may nhỏ bị nhảy aptomat liên tục khi chạy máy may đồng loạt.,600000
+18,3,Lắp đặt motor bơm nước công nghiệp,Cần lắp đặt 1 motor bơm nước 3 pha cho hệ thống tưới của xưởng.,900000
+19,3,Kiểm tra hệ thống điện 3 pha cửa hàng,Cửa hàng tạp hóa mở rộng cần kiểm tra lại toàn bộ hệ thống điện 3 pha mới lắp.,700000
+20,3,Sửa động cơ điện xưởng cơ khí,"Động cơ điện máy tiện trong xưởng cơ khí chạy yếu, nghi cháy cuộn dây.",1200000
+21,3,Lắp đặt hệ thống chiếu sáng nhà xưởng,Cần lắp hệ thống đèn LED công nghiệp cho nhà xưởng diện tích khoảng 200m2.,1500000
+22,3,Bảo trì tủ điện tổng công ty nhỏ,"Công ty nhỏ cần bảo trì định kỳ tủ điện tổng, kiểm tra các mối nối và aptomat.",500000
+23,3,Sửa máy bơm công nghiệp không chạy,"Máy bơm nước công nghiệp trong xưởng không khởi động được, nghi hỏng rơ le.",550000
+24,3,Lắp đặt điện 3 pha cho xưởng mới,Xưởng gỗ mới mở cần lắp đặt hệ thống điện 3 pha cho các máy cưa và máy bào.,1400000
+25,4,Sửa vòi nước bị rò rỉ trong bếp,"Vòi nước bồn rửa chén trong bếp bị rò rỉ ở chân vòi, cần thay gioăng hoặc vòi mới.",200000
+26,4,Thông tắc bồn cầu nhà vệ sinh,"Bồn cầu bị nghẹt, xả nước không trôi, đã thử dùng thông bồn cầu thường nhưng không hết.",250000
+27,4,Sửa ống nước bị vỡ dưới sàn,"Phát hiện nước rò rỉ từ sàn nhà tắm, nghi ống nước âm sàn bị vỡ.",700000
+28,4,Lắp đặt bồn rửa mặt mới,"Cần lắp đặt 1 bồn rửa mặt mới trong nhà tắm, đã tháo bồn cũ sẵn.",350000
+29,4,Thông tắc cống thoát nước sân,"Cống thoát nước sân sau bị tắc, nước đọng lại mỗi khi mưa.",300000
+30,4,Sửa máy bơm nước gia đình yếu,"Máy bơm nước gia đình chạy yếu, áp lực nước lên tầng 3 rất yếu.",400000
+31,4,Chống thấm tường nhà vệ sinh,"Tường nhà vệ sinh bị thấm nước loang lổ, cần xử lý chống thấm lại.",600000
+32,4,Lắp đặt đường ống cấp nước mới,Cần lắp thêm đường ống cấp nước cho khu vực sân thượng mới xây.,450000
+33,5,Sửa bình nóng lạnh không nóng,"Bình nóng lạnh bật lên nhưng nước vẫn lạnh, nghi hỏng thanh nhiệt.",350000
+34,5,Lắp đặt máy lọc nước RO mới,"Cần lắp đặt 1 máy lọc nước RO mới mua cho gian bếp, đã có sẵn nguồn nước.",400000
+35,5,Sửa vòi sen bị yếu nước,"Vòi sen phòng tắm phun nước rất yếu so với trước, nghi tắc lưới lọc.",150000
+36,5,Bảo trì máy lọc nước định kỳ,"Máy lọc nước gia đình dùng đã 6 tháng, cần thay lõi lọc và bảo trì định kỳ.",300000
+37,5,Lắp đặt bình nóng lạnh mới,Cần lắp đặt 1 bình nóng lạnh 20 lít mới cho phòng tắm chính.,500000
+38,5,Sửa thiết bị vệ sinh bị lỏng,"Bồn cầu bị lỏng chân đế, lung lay khi ngồi, cần siết chặt lại hoặc thay ron.",200000
+39,5,Lắp đặt vòi sen tăng áp,Muốn lắp thêm vòi sen tăng áp cho phòng tắm vì áp lực nước hiện tại yếu.,450000
+40,5,Bảo trì bình nóng lạnh cũ,"Bình nóng lạnh dùng 3 năm chưa bảo trì, muốn kiểm tra và vệ sinh thanh nhiệt.",250000

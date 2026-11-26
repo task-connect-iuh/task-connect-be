@@ -1,0 +1,26 @@
+image_id,file_name,true_category,true_fault,visible_in_photo
+CAP_THOAT_NUOC_01,CAP_THOAT_NUOC_1.jpg,CAP_THOAT_NUOC,Ống nhựa đi âm đất bị thủng lỗ lớn và chưa đấu nối hoàn chỉnh,Thân ống PVC màu xám có lỗ thủng lớn và các đầu ống rời nhau dưới rãnh đất
+CAP_THOAT_NUOC_02,CAP_THOAT_NUOC_2.jpg,CAP_THOAT_NUOC,Khớp nối ống xi phông chậu rửa bị hở/lỏng ren,Nước chảy thành dòng và nhỏ giọt tại các khớp nối chữ U màu trắng
+CAP_THOAT_NUOC_03,CAP_THOAT_NUOC_3.jpg,CAP_THOAT_NUOC,Khớp nối ống thoát nước chính bị tuột/hở gioăng,Đầu ống nhựa PVC lớn bị lệch khớp và nước rò rỉ chảy dọc theo rãnh đất
+CAP_THOAT_NUOC_04,CAP_THOAT_NUOC_4.jpg,CAP_THOAT_NUOC,Ống cấp nước âm tường bị khoan thủng,Tường bị đục lộ đường ống nhựa PVC màu xám có một lỗ thủng tròn nhỏ trên thân ống
+CAP_THOAT_NUOC_05,CAP_THOAT_NUOC_5.jpg,CAP_THOAT_NUOC,Đầu nối ren âm tường bị nứt vỡ gây rò rỉ nước,Tường gạch men bị đục lộ đường ống và nước phun thành tia từ đầu nối
+CAP_THOAT_NUOC_06,CAP_THOAT_NUOC_6.jpg,CAP_THOAT_NUOC,Đường ống âm tường bị rò rỉ ngấm ẩm kết cấu và hỏng đầu ren,Tường đục lộ đường ống bám đầy vữa ẩm ướt và đầu ren nối bị rỉ sét/mục nát
+CAP_THOAT_NUOC_07,CAP_THOAT_NUOC_7.jpg,CAP_THOAT_NUOC,Đồng hồ nước bị kẹt kim hoặc quay bất thường do rò rỉ/áp lực,Mặt đồng hồ đo lưu lượng nước hiển thị chỉ số và kim chỉ thị
+DIEN_DAN_DUNG_01,DIEN_DAN_DUNG_1.jpg,DIEN_DAN_DUNG,Chập cháy ổ cắm và phích cắm điện âm tường,Ổ cắm điện có phích đang cắm kèm vệt ám khói đen lan rộng trên tường bê tông
+DIEN_DAN_DUNG_02,DIEN_DAN_DUNG_2.jpg,DIEN_DAN_DUNG,Chập cháy tiếp điểm công tắc và chảy vỏ dây dẫn âm tường,Đế công tắc nhựa màu đen bị cháy sém và lớp vỏ cách điện dây dẫn bị nóng chảy
+DIEN_DAN_DUNG_03,DIEN_DAN_DUNG_3.jpg,DIEN_DAN_DUNG,Công tắc đèn tiếp xúc kém hoặc bóng đèn sáng yếu chập chờn,Tay người đang nhấn công tắc tường và bóng đèn tròn trên trần phát sáng mờ
+DIEN_DAN_DUNG_04,DIEN_DAN_DUNG_4.jpg,DIEN_DAN_DUNG,Quạt điện bị kẹt trục hoặc hỏng túp năng chuyển hướng,Tay người đang giữ lồng quạt công nghiệp và kiểm tra cụm động cơ phía sau
+DIEN_DAN_DUNG_05,DIEN_DAN_DUNG_5.jpg,DIEN_DAN_DUNG,Quạt trần bám bụi bẩn dày đặc và rỉ sét trục treo,Quạt trần 3 cánh phủ lớp bụi đen dày đặc ở cánh quạt và bầu động cơ
+DIEN_DAN_DUNG_06,DIEN_DAN_DUNG_6.jpg,DIEN_DAN_DUNG,Quạt trần bị cong gãy cánh và bung lỏng khỏi trục động cơ,Một cánh quạt trần màu trắng bị gãy gập rũ thẳng xuống dưới và có vết cháy đen
+DIEN_LANH_01,DIEN_LANH_1.jpg,DIEN_LANH,Lưới lọc bụi dàn lạnh điều hòa bị tắc nghẽn do bụi bẩn lâu ngày,Nắp mặt nạ dàn lạnh mở ra để lộ tấm lưới lọc phủ kín lớp bụi dày đặc
+DIEN_LANH_02,DIEN_LANH_2.jpg,DIEN_LANH,Dàn tản nhiệt và máng nước dàn lạnh điều hòa bị bám bẩn nặng,Dàn lạnh tháo rời có các lá tản nhiệt và khay chứa bám đầy cặn bẩn đen
+DIEN_LANH_03,DIEN_LANH_3.jpg,DIEN_LANH,Lưới lọc và lá tản nhiệt dàn lạnh bị đóng bụi làm giảm hiệu suất làm lạnh,Tay người đang nhấc tấm lưới lọc bám đầy bụi mịn cùng bề mặt dàn nhôm phủ bụi
+DIEN_LANH_04,DIEN_LANH_4.jpg,DIEN_LANH,Máy lạnh không làm mát hoặc kém lạnh dù đang bật nguồn,Dàn lạnh máy lạnh Casper treo tường đóng kín cửa gió hoặc hoạt động bất thường
+DIEN_LANH_05,DIEN_LANH_5.jpg,DIEN_LANH,"Tủ lạnh cũ xuống cấp, hở gioăng cửa hoặc mất lạnh","Vỏ ngoài tủ lạnh Sanyo hai cánh trầy xước, bám bẩn và khe cửa bị hở"
+DIEN_LANH_06,DIEN_LANH_6.jpg,DIEN_LANH,Tủ lạnh bị đóng tuyết dày ở dàn lạnh hoặc hỏng hệ thống xả đá,Ngăn đá tủ lạnh được tháo ốp nhựa để lộ dàn lạnh bám đầy tuyết trắng và dây điện
+DIEN_LANH_07,DIEN_LANH_7.jpg,DIEN_LANH,Cục nóng điều hòa không chạy hoặc phát tiếng ồn khi hoạt động,Dàn nóng máy lạnh Panasonic gắn trên giá đỡ ngoài tường cùng đường ống bảo ôn
+DIEN_LANH_08,DIEN_LANH_8.webp,DIEN_LANH,"Cục nóng điều hòa bám rêu mốc, bụi bẩn và rỉ sét giá đỡ gây quá nhiệt","Vỏ dàn nóng Hitachi bám đầy rêu đen, bụi bẩn và giá đỡ kim loại bị rỉ sét nặng"
+DIEN_CONG_NGHIEP_01,DIEN_CONG_NGHIEP_1.jpg,DIEN_CONG_NGHIEP_NHO,Lỗi khởi động từ (contactor) hoặc mất pha mạch điều khiển tủ điện 3 pha,"Tủ điện công nghiệp mở nắp lộ aptomat tổng 300A, biến dòng và 3 khởi động từ cỡ lớn"
+DIEN_CONG_NGHIEP_02,DIEN_CONG_NGHIEP_2.jpg,DIEN_CONG_NGHIEP_NHO,"Tủ điện điều khiển xuống cấp, bung máng cáp và lỏng tiếp điểm rơ le","Tủ điện cũ bám bụi, thanh máng nhựa đi dây bị bung rớt và dây dẫn đấu nối lộn xộn"
+DIEN_CONG_NGHIEP_03,DIEN_CONG_NGHIEP_3.jpg,DIEN_CONG_NGHIEP_NHO,Chập cháy nổ cầu dao và thanh cái bên trong tủ điện phân phối ngoài trời,Mặt trong cánh cửa tủ điện ám khói đen đậm và các thiết bị đóng cắt bên trong bị cháy sém
+DIEN_CONG_NGHIEP_04,DIEN_CONG_NGHIEP_4.jpg,DIEN_CONG_NGHIEP_NHO,Lỗi cài đặt bộ hẹn giờ (timer) hoặc nhảy aptomat nhánh trong tủ phân phối,"Tủ điện 3 pha chứa công tơ điện tử, dàn aptomat tép và 2 đồng hồ hẹn giờ cơ"

@@ -82,7 +82,7 @@ class BookingFacadeImplTest {
         when(paymentFacade.hasVerifiedBankAccount(TASKER_ID)).thenReturn(true);
         when(paymentFacade.holdInitial(any(), eq(POSTER_ID), eq(TASKER_ID), anyLong()))
                 .thenAnswer(invocation -> new EscrowHoldSummary(UUID.randomUUID(), invocation.getArgument(0),
-                        invocation.getArgument(3), EscrowHoldStatus.PENDING, FIXED_NOW, null, null));
+                        invocation.getArgument(3), EscrowHoldStatus.PENDING, FIXED_NOW, null, null, null));
     }
 
     /**
@@ -430,7 +430,7 @@ class BookingFacadeImplTest {
         booking.reportCompleted(FIXED_NOW);
         when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
-                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null)));
+                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null, null)));
 
         BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L);
 
@@ -444,7 +444,7 @@ class BookingFacadeImplTest {
         booking.reportCompleted(FIXED_NOW);
         when(bookingRepository.findByApplicationIdOrderByCreatedAtDesc(APPLICATION_ID)).thenReturn(List.of(booking));
         when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(
-                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null)));
+                new EscrowHoldSummary(UUID.randomUUID(), booking.getId(), 500_000L, EscrowHoldStatus.HELD, FIXED_NOW, null, null, null)));
 
         BookingSummary summary = facade.confirmCompletion(APPLICATION_ID, POSTER_ID, 0L);
 

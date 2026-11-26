@@ -918,6 +918,7 @@ class BookingFacadeImpl implements BookingFacade {
                 ? hold.map(EscrowHoldSummary::expiresAt).orElse(null)
                 : null;
         EscrowHoldStatus escrowStatus = hold.map(EscrowHoldSummary::status).orElse(null);
+        Instant refundCompletedAt = hold.map(EscrowHoldSummary::refundCompletedAt).orElse(null);
         // Han chot danh gia chi co nghia khi booking da COMPLETED (completedAt khac null) - doc tham so moi lan, re.
         Instant reviewWindowEndsAt = booking.getCompletedAt() != null
                 ? booking.getCompletedAt().plus(Duration.ofDays(adminFacade.getReviewWindowDays()))
@@ -928,6 +929,6 @@ class BookingFacadeImpl implements BookingFacade {
                 taskerNetAmount, booking.getCreatedAt(), booking.getCompletedAt(), checkoutUrl, escrowExpiresAt,
                 escrowStatus, booking.getCompletedAt(), booking.getComplaintDeadlineAt(), booking.getReworkDueAt(),
                 booking.getReworkSubmittedAt(), booking.getReworkReviewDueAt(), booking.getReworkCount(),
-                reviewWindowEndsAt);
+                reviewWindowEndsAt, refundCompletedAt);
     }
 }

@@ -223,7 +223,7 @@ class BookingMoneyAllocationMeasurementTest {
     /** Stub ban ghi tam giu da giu du {@code heldAmount} - dieu kien de confirmCompletion() giai ngan duoc. */
     private void stubEscrow(Booking booking, long heldAmount) {
         when(paymentFacade.findEscrowSummary(booking.getId())).thenReturn(Optional.of(new EscrowHoldSummary(
-                UUID.randomUUID(), booking.getId(), heldAmount, EscrowHoldStatus.HELD, FIXED_NOW, null, null)));
+                UUID.randomUUID(), booking.getId(), heldAmount, EscrowHoldStatus.HELD, FIXED_NOW, null, null, null)));
     }
 
     /** Booking da duoc xac nhan giu tien (hoac da CONFIRMED thang voi luong tien mat). */
