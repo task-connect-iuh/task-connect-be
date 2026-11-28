@@ -605,7 +605,7 @@ class BookingFacadeImplTest {
     private Booking completedBooking() {
         Booking booking = workingBooking();
         booking.reportCompleted(FIXED_NOW);
-        booking.confirmCompletion(FIXED_NOW, FIXED_NOW.plusSeconds(72L * 3600));
+        booking.confirmCompletion(FIXED_NOW, FIXED_NOW.plusSeconds(72L * 3600), false);
         return booking;
     }
 

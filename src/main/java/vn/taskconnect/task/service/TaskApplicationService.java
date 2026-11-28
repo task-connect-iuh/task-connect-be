@@ -1234,6 +1234,34 @@ public class TaskApplicationService {
     }
 
     /**
+     * He thong tu dong xac nhan hoan tat thay Poster (V150, quyet dinh nguoi dung 2026-11-28,
+     * dao nguoc "khong timeout" 2026-10-05) - goi tu BookingAutoConfirmJob, KHONG co actingPosterId
+     * (khong ai dang nhap). Giong confirmBookingCompletion() o cac buoc giai ngan/nghia vu phi,
+     * CHI khac o cho goi bookingFacade.autoConfirmCompletion() (danh dau autoConfirmed=true) va
+     * gui them 1 SYSTEM message trung tinh (BOOKING_AUTO_CONFIRMED) cho CA HAI ben truoc tin
+     * rieng Tasker, de Poster cung biet viec vua tu dong chuyen.
+     */
+    @Transactional
+    public BookingSummary autoConfirmBookingCompletion(UUID applicationId) {
+        long confirmedExtraTotal = extraCostService.getConfirmedExtraTotal(applicationId);
+        BookingSummary summary = bookingFacade.autoConfirmCompletion(applicationId, confirmedExtraTotal);
+        chatFacade.postSystemMessageIfOpen(applicationId, ChatSystemMessages.BOOKING_AUTO_CONFIRMED);
+        if (summary.paymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
+            PlatformFeeObligationSummary obligation = bookingFacade.findByApplicationId(applicationId)
+                    .flatMap(booking -> paymentFacade.findFeeObligation(booking.id()))
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Application " + applicationId + " vua autoConfirmCompletion() xong nhung khong tao duoc nghia vu phi nen tang."));
+            chatFacade.postSystemMessageIfOpen(applicationId,
+                    ChatSystemMessages.platformFeeObligationCreated(obligation.amount(), obligation.dueAt()),
+                    ChatAudience.TASKER);
+        } else {
+            chatFacade.postSystemMessageIfOpen(applicationId,
+                    ChatSystemMessages.paymentReleased(summary.taskerNetAmount()), ChatAudience.TASKER);
+        }
+        return summary;
+    }
+
+    /**
      * Tasker nop ket qua lam lai (2026-11-09) - tach 2 buoc: BookingFacade.submitRework() (doi
      * trang thai Booking, mo cua so 48h), roi ComplaintFacade.recordReworkSubmission() (luu
      * checkedItems/note/anh vao thread khieu nai) - tranh circular bean dependency giua Booking

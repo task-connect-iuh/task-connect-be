@@ -81,6 +81,41 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
     /** So booking cua 1 Poster o dung 1 trang thai - dung dem viec Poster da xac nhan hoan tat (COMPLETED). */
     long countByPosterIdAndStatus(UUID posterId, BookingStatus status);
 
+    /**
+     * So booking cua 1 Poster KHAC 1 trang thai cho truoc - dung tinh "Viec da dat" cua
+     * PosterPerformance.bookedCount (2026-11-28): cong thuc don gian nhat la dem tat ca booking
+     * TRU CANCELLED (cach de trien khai nhat, quyet dinh nguoi dung - xem Javadoc
+     * PosterPerformance.bookedCount).
+     */
+    long countByPosterIdAndStatusNot(UUID posterId, BookingStatus status);
+
+    /**
+     * Tu so "thanh toan dung han" cua PosterPerformance.onTimePayoutRatePercent: so booking
+     * COMPLETED cua Poster ma Poster TU bam xac nhan (autoConfirmed = false), KHONG tinh booking
+     * he thong tu dong xac nhan thay (V150, 2026-11-28, quyet dinh nguoi dung).
+     */
+    long countByPosterIdAndStatusAndAutoConfirmed(UUID posterId, BookingStatus status, boolean autoConfirmed);
+
+    /**
+     * Cap (awaitingConfirmationAt, completedAt) cua moi booking COMPLETED cua 1 Poster co du ca
+     * hai moc thoi gian - dung tinh "Thoi gian giai ngan trung binh" (avgPayoutHours) o Java
+     * (BookingFacadeImpl, cung quy uoc voi findCreatedAtByCreatedAtBetween). Booking COMPLETED tu
+     * truoc V150 khong co awaitingConfirmationAt nen bi loai khoi trung binh nay (khong biet luc
+     * bao xong).
+     */
+    @Query("select b.awaitingConfirmationAt as awaitingConfirmationAt, b.completedAt as completedAt from Booking b "
+            + "where b.posterId = :posterId and b.status = vn.taskconnect.booking.api.BookingStatus.COMPLETED "
+            + "and b.awaitingConfirmationAt is not null and b.completedAt is not null")
+    List<PayoutDurationRow> findPayoutDurationRows(@Param("posterId") UUID posterId);
+
+    /**
+     * Cac booking dang AWAITING_CONFIRMATION qua han tu dong xac nhan (awaitingConfirmationAt <
+     * cutoff), cu nhat truoc - BookingAutoConfirmJob dung tim viec can xu ly (V150, 2026-11-28).
+     * CHI xet booking co awaitingConfirmationAt khac null.
+     */
+    List<Booking> findByStatusAndAwaitingConfirmationAtIsNotNullAndAwaitingConfirmationAtLessThanOrderByAwaitingConfirmationAtAsc(
+            BookingStatus status, Instant cutoff, Pageable pageable);
+
     /** Mau so "% dung gio": booking cua Tasker co du ca arrivedAt va scheduledAt (booking cu truoc V111 khong co arrivedAt). */
     @Query("select count(b) from Booking b where b.taskerId = :taskerId "
             + "and b.arrivedAt is not null and b.scheduledAt is not null")
@@ -131,5 +166,12 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
         long getFeeBaseAmount();
 
         java.math.BigDecimal getPlatformFeeRate();
+    }
+
+    /** Projection cho findPayoutDurationRows(). */
+    interface PayoutDurationRow {
+        Instant getAwaitingConfirmationAt();
+
+        Instant getCompletedAt();
     }
 }

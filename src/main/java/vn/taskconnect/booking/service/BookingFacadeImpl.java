@@ -142,9 +142,10 @@ class BookingFacadeImpl implements BookingFacade {
             BookingStatus.AWAITING_CONFIRMATION);
 
     /**
-     * Tinh so viec hoan tat, % hoan tat va % dung gio cua Tasker - dinh nghia xem Javadoc TaskerPerformance.
-     * % hoan tat chi tinh viec da xong (2026-11-15, yeu cau nguoi dung): viec dang lam do khong vao mau so de khong
-     * lam Tasker mat % oan; chua co trang thai that bai nao cua Tasker nen mau so = tu so (100% khi co viec xong).
+     * Tinh so viec hoan tat va % dung gio cua Tasker - dinh nghia xem Javadoc TaskerPerformance.
+     * completionRatePercent tra ve day CHUA tru khieu nai (gia tri tam = 100 khi completed > 0) -
+     * ReputationController ghi de lai gia tri that qua ComplaintFacade.countComplaintsAgainstTasker()
+     * (tranh circular bean dependency Booking<->Complaint).
      */
     @Override
     @Transactional(readOnly = true)
@@ -155,11 +156,32 @@ class BookingFacadeImpl implements BookingFacade {
         return new TaskerPerformance(completed, percent(completed, completed), percent(onTime, arrivals));
     }
 
-    /** Dem so viec Poster da xac nhan hoan tat (booking COMPLETED cua Poster) cho ho so cong khai. */
+    /**
+     * Chi so "UY TIN CHI TRA" cua Poster - dinh nghia xem Javadoc PosterPerformance (2026-11-28).
+     * openComplaintsCount luon tra 0 o day - ReputationController tu ghep gia tri that qua
+     * ComplaintFacade (tranh circular bean dependency giua Booking va Complaint).
+     */
     @Override
     @Transactional(readOnly = true)
     public PosterPerformance getPosterPerformance(UUID posterId) {
-        return new PosterPerformance(bookingRepository.countByPosterIdAndStatus(posterId, BookingStatus.COMPLETED));
+        long completed = bookingRepository.countByPosterIdAndStatus(posterId, BookingStatus.COMPLETED);
+        long booked = bookingRepository.countByPosterIdAndStatusNot(posterId, BookingStatus.CANCELLED);
+        long onTime = bookingRepository.countByPosterIdAndStatusAndAutoConfirmed(posterId, BookingStatus.COMPLETED,
+                false);
+        return new PosterPerformance(completed, booked, percent(onTime, completed),
+                computeAvgPayoutHours(posterId), 0L);
+    }
+
+    /** Trung binh so gio tu luc Tasker bao xong den luc COMPLETED cua 1 Poster - xem Javadoc PosterPerformance.avgPayoutHours. */
+    private Integer computeAvgPayoutHours(UUID posterId) {
+        List<BookingRepository.PayoutDurationRow> rows = bookingRepository.findPayoutDurationRows(posterId);
+        if (rows.isEmpty()) {
+            return null;
+        }
+        double avgHours = rows.stream()
+                .mapToLong(row -> Duration.between(row.getAwaitingConfirmationAt(), row.getCompletedAt()).toHours())
+                .average().orElse(0);
+        return (int) Math.round(avgHours);
     }
 
     /** Phan tram lam tron so nguyen cua part/total; null khi total = 0 (chua co du lieu, UI hien "—" thay vi 0%). */
@@ -606,9 +628,31 @@ class BookingFacadeImpl implements BookingFacade {
         if (!booking.getPosterId().equals(actingPosterId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
+        return doConfirmCompletion(booking, approvedExtraTotal, false);
+    }
+
+    /**
+     * He thong tu dong xac nhan thay Poster - xem Javadoc BookingFacade.autoConfirmCompletion().
+     * KHONG kiem tra actingPosterId (khong co nguoi dang nhap, goi tu BookingAutoConfirmJob).
+     */
+    @Override
+    @Transactional
+    public BookingSummary autoConfirmCompletion(UUID applicationId, long approvedExtraTotal) {
+        Booking booking = requireBooking(applicationId);
+        return doConfirmCompletion(booking, approvedExtraTotal, true);
+    }
+
+    /**
+     * Logic chung cho Poster tu bam "Xac nhan hoan tat" va he thong tu dong xac nhan thay (V150) -
+     * tach ra tu confirmCompletion() khi them autoConfirmCompletion() (quyet dinh nguoi dung
+     * 2026-11-28) de khong lap lai doi chieu EXTRA_COST_NOT_FULLY_PAID/giai ngan. applicationId lay
+     * tu chinh booking (khong truyen rieng) vi 2 nhanh goi vao day deu da co booking trong tay.
+     */
+    private BookingSummary doConfirmCompletion(Booking booking, long approvedExtraTotal, boolean autoConfirmed) {
         if (booking.getStatus() != BookingStatus.AWAITING_CONFIRMATION) {
             throw new BusinessException(ErrorCode.BOOKING_NOT_AWAITING_CONFIRMATION);
         }
+        UUID applicationId = booking.getApplicationId();
 
         Long heldAmount = null;
         if (booking.getPaymentMethod() != PaymentMethod.FEE_ONLY_ESCROW) {
@@ -623,7 +667,7 @@ class BookingFacadeImpl implements BookingFacade {
 
         Instant now = clock.instant();
         Instant complaintDeadlineAt = now.plus(java.time.Duration.ofHours(adminFacade.getComplaintWindowHours()));
-        booking.confirmCompletion(now, complaintDeadlineAt);
+        booking.confirmCompletion(now, complaintDeadlineAt, autoConfirmed);
         taskFacade.completeTask(booking.getTaskId());
 
         if (booking.getPaymentMethod() == PaymentMethod.FEE_ONLY_ESCROW) {
@@ -650,6 +694,20 @@ class BookingFacadeImpl implements BookingFacade {
                 booking.getPosterId(), booking.getTaskerId(), taskerNetAmount, false, null, null));
 
         return toSummary(booking, platformFee, taskerNetAmount);
+    }
+
+    /**
+     * Cac booking dang AWAITING_CONFIRMATION qua han tu dong xac nhan - xem Javadoc
+     * BookingFacade.findAwaitingConfirmationDue().
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<BookingSummary> findAwaitingConfirmationDue(int limit) {
+        Instant cutoff = clock.instant().minus(Duration.ofHours(adminFacade.getBookingAutoConfirmWindowHours()));
+        return bookingRepository
+                .findByStatusAndAwaitingConfirmationAtIsNotNullAndAwaitingConfirmationAtLessThanOrderByAwaitingConfirmationAtAsc(
+                        BookingStatus.AWAITING_CONFIRMATION, cutoff, PageRequest.of(0, limit))
+                .stream().map(this::toSummary).toList();
     }
 
     /**

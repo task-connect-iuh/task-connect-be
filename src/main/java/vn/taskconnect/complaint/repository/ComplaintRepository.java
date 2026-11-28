@@ -31,6 +31,13 @@ public interface ComplaintRepository extends JpaRepository<Complaint, UUID> {
 
     long countByStatusIn(List<ComplaintStatus> statuses);
 
+    // Dung cho "Khieu nai mo" cua PosterPerformance.openComplaintsCount (2026-11-28, UY TIN CHI TRA).
+    long countByPosterIdAndStatusIn(UUID posterId, List<ComplaintStatus> statuses);
+
+    // Dung cho TaskerPerformance.completionRatePercent (2026-11-28): dem khieu nai TUNG MO (bat ke trang thai/ket
+    // luan) cho cac booking Tasker nay da lam - UNIQUE(booking_id) nen moi complaint ung dung 1 booking.
+    long countByTaskerId(UUID taskerId);
+
     // Dung cho man chi tiet khieu nai cua Admin - dem lich su khieu nai truoc do cua 1 tai khoan,
     // bat ke tai khoan nay dong vai Poster hay Tasker trong tung khieu nai.
     long countByPosterIdOrTaskerId(UUID posterId, UUID taskerId);
