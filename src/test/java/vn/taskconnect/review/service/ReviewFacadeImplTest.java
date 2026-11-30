@@ -80,7 +80,7 @@ class ReviewFacadeImplTest {
                 null, null,
                 // escrowStatus (them 2026-11-14): null o day la dung - chi tra cuu cho booking
                 // PENDING_ESCROW/CANCELLED, booking COMPLETED khong can.
-                null, FIXED_NOW, null, null, null, null, 0, reviewWindowEndsAt);
+                null, FIXED_NOW, null, null, null, null, 0, reviewWindowEndsAt, null);
     }
 
     @Test
@@ -108,7 +108,7 @@ class ReviewFacadeImplTest {
     void should_throwTaskNotCompleted_when_bookingNotCompletedYet() {
         BookingSummary confirmedBooking = new BookingSummary(BOOKING_ID, APPLICATION_ID, TASK_ID, POSTER_ID,
                 TASKER_ID, 500_000L, PaymentMethod.FULL_ESCROW, BookingStatus.CONFIRMED, FIXED_NOW, null, null,
-                FIXED_NOW, null, null, null, null, null, null, null, null, null, 0, null);
+                FIXED_NOW, null, null, null, null, null, null, null, null, null, 0, null, null);
         when(bookingFacade.findByApplicationId(APPLICATION_ID)).thenReturn(Optional.of(confirmedBooking));
 
         assertThatThrownBy(() -> facade.submit(APPLICATION_ID, POSTER_ID, 5, null, null))

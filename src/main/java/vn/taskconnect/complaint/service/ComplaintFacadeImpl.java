@@ -191,6 +191,19 @@ class ComplaintFacadeImpl implements ComplaintFacade {
 
     @Override
     @Transactional(readOnly = true)
+    public long countOpenComplaintsForPoster(UUID posterId) {
+        return complaintRepository.countByPosterIdAndStatusIn(posterId,
+                List.of(ComplaintStatus.NEGOTIATING, ComplaintStatus.ARBITRATION));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countComplaintsAgainstTasker(UUID taskerId) {
+        return complaintRepository.countByTaskerId(taskerId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public boolean isParticipantOrAdmin(UUID complaintId, UUID accountId) {
         return complaintRepository.findById(complaintId)
                 .map(complaint -> isParticipant(complaint, accountId) || isAdmin(accountId))

@@ -31,4 +31,11 @@ public interface PaymentEscrowHoldRepository extends JpaRepository<PaymentEscrow
 
     /** Ban ghi REFUNDED nhung chua payout xong ve payer_* - dung boi EscrowRefundPayoutJob de quet retry. */
     List<PaymentEscrowHold> findByStatusAndRefundPayosPayoutIdIsNull(EscrowHoldStatus status);
+
+    /**
+     * Ban ghi da goi PayOS payout hoan tien (refundPayosPayoutId khac null) nhung CHUA doi chieu
+     * xong ket qua that (chua COMPLETED, chua FAILED) - dung boi EscrowRefundPayoutJob.reconcile()
+     * de kiem tra PayOS dinh ky, mirror PaymentWithdrawReconciliationJob doi voi PENDING/PROCESSING.
+     */
+    List<PaymentEscrowHold> findByRefundPayosPayoutIdIsNotNullAndRefundCompletedAtIsNullAndRefundFailureReasonIsNull();
 }

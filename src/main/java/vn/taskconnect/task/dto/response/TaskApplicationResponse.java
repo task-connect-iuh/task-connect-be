@@ -52,6 +52,8 @@ import vn.taskconnect.task.api.TaskApplicationStatus;
  * hoan ve" (escrowStatus = REFUNDED) - FE truoc day hien "Ban chua bi tru tien" cho ca 2, noi sai
  * ve tien that. Chi khac null khi bookingStatus la PENDING_ESCROW hoac CANCELLED (xem Javadoc
  * BookingSummary.escrowStatus), va luon null voi FEE_ONLY_ESCROW (luong tien mat khong co hold).
+ * refundCompletedAt them (bao cao nguoi dung 2026-11-26) - lay thang tu BookingSummary.refundCompletedAt,
+ * khac null khi escrowStatus=REFUNDED VA PayOS da chi tien hoan xong (doi chieu boi EscrowRefundPayoutJob).
  */
 public record TaskApplicationResponse(
         UUID id,
@@ -82,6 +84,7 @@ public record TaskApplicationResponse(
         Instant reworkDueAt,
         Instant reworkSubmittedAt,
         Instant reworkReviewDueAt,
-        int reworkCount
+        int reworkCount,
+        Instant refundCompletedAt
 ) {
 }

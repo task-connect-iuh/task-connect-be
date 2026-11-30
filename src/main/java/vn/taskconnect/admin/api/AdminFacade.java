@@ -67,6 +67,13 @@ public interface AdminFacade {
     /** So gio toi da cho Poster/Tasker thuong luong truoc khi tu dong leo thang phan xu Admin, doc tu tham so "complaint_negotiation_hours". */
     long getComplaintNegotiationHours();
 
+    /**
+     * So gio toi da cho Poster xac nhan hoan tat sau khi Tasker bao xong truoc khi he thong tu
+     * dong xac nhan thay, doc tu tham so "booking_auto_confirm_window_hours" (V150, 2026-11-28,
+     * quyet dinh nguoi dung - mac dinh 6).
+     */
+    long getBookingAutoConfirmWindowHours();
+
     /** SLA (gio) Admin phai ket luan 1 khieu nai dang phan xu, doc tu tham so "complaint_arbitration_sla_hours". */
     long getComplaintArbitrationSlaHours();
 

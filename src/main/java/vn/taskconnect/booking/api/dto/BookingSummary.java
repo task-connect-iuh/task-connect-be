@@ -36,6 +36,12 @@ import vn.taskconnect.payment.api.EscrowHoldStatus;
  * <p>reviewWindowEndsAt them 2026-11-09 (cua so danh gia, quyet dinh nguoi dung) - han chot gui danh gia =
  * completedAt + admin review_window_days, null khi booking chua COMPLETED. Booking tinh san de module Review
  * khong phai phu thuoc them module Admin.
+ *
+ * <p>refundCompletedAt them 2026-11-26 (vang loi hoan tien khi Poster huy booking) - khac null khi
+ * escrowStatus=REFUNDED VA EscrowRefundPayoutJob da doi chieu PayOS xac nhan chi tien hoan xong (xem
+ * Javadoc EscrowRefundPayoutJob/PaymentFacadeImpl.payoutEscrowRefund()). Truoc day FE chi biet
+ * "dang hoan tien" vo thoi han vi job chi goi PayOS 1 lan roi khong bao gio kiem tra lai ket qua.
+ * Null trong moi truong hop khac (bao gom REFUNDED nhung chua doi chieu xong).
  */
 public record BookingSummary(
         UUID id,
@@ -61,6 +67,7 @@ public record BookingSummary(
         Instant reworkSubmittedAt,
         Instant reworkReviewDueAt,
         int reworkCount,
-        Instant reviewWindowEndsAt
+        Instant reviewWindowEndsAt,
+        Instant refundCompletedAt
 ) {
 }

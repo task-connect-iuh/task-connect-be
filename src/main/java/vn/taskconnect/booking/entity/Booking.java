@@ -82,9 +82,19 @@ public class Booking {
     @Column(name = "arrived_at")
     private Instant arrivedAt;
 
+    // Thoi diem Tasker bam "Bao da xong" (V150) - moc tinh han tu dong xac nhan (BookingAutoConfirmJob) va
+    // "thoi gian giai ngan trung binh" cua Poster; null voi booking cu truoc V150 hoac chua AWAITING_CONFIRMATION.
+    @Column(name = "awaiting_confirmation_at")
+    private Instant awaitingConfirmationAt;
+
     // Thoi diem Poster xac nhan hoan tat = thoi diem giai ngan that (cung transaction, xem V74); null khi chua COMPLETED.
     @Column(name = "completed_at")
     private Instant completedAt;
+
+    // He thong tu dong xac nhan thay Poster sau khi qua booking_auto_confirm_window_hours (V150), thay vi Poster tu
+    // bam - dung tinh "thanh toan dung han" cua PosterPerformance.onTimePayoutRatePercent (quyet dinh nguoi dung 2026-11-28).
+    @Column(name = "auto_confirmed", nullable = false)
+    private boolean autoConfirmed;
 
     // Thoi diem da gui nhac lich 20:00 hom truoc cho gio hen HIEN TAI (V101, BookingReminderJob); null = chua nhac.
     // updateScheduledAt() xoa ve null khi gio hen doi de gio moi duoc nhac lai.
@@ -303,6 +313,7 @@ public class Booking {
             throw new IllegalStateException("Booking " + id + " khong o trang thai WORKING.");
         }
         this.status = BookingStatus.AWAITING_CONFIRMATION;
+        this.awaitingConfirmationAt = now;
         this.updatedAt = now;
     }
 
@@ -323,18 +334,21 @@ public class Booking {
     }
 
     /**
-     * Poster bam "Xac nhan hoan tat" (2026-10-05) - AWAITING_CONFIRMATION -> COMPLETED. Nem
-     * IllegalStateException neu khong dang AWAITING_CONFIRMATION. Dong bo Task sang COMPLETED la
+     * Poster bam "Xac nhan hoan tat" (2026-10-05), HOAC he thong tu dong xac nhan thay sau khi qua
+     * booking_auto_confirm_window_hours ke tu luc Tasker bao xong (autoConfirmed=true, V150, quyet
+     * dinh nguoi dung 2026-11-28 - xem Javadoc BookingStatus) - AWAITING_CONFIRMATION -> COMPLETED.
+     * Nem IllegalStateException neu khong dang AWAITING_CONFIRMATION. Dong bo Task sang COMPLETED la
      * trach nhiem cua BookingFacadeImpl (goi TaskFacade.completeTask() ngay sau method nay trong
      * cung transaction), khong lam o day - Booking khong duoc biet gi ve module Task.
      */
-    public void confirmCompletion(Instant now, Instant complaintDeadlineAt) {
+    public void confirmCompletion(Instant now, Instant complaintDeadlineAt, boolean autoConfirmed) {
         if (status != BookingStatus.AWAITING_CONFIRMATION) {
             throw new IllegalStateException("Booking " + id + " khong o trang thai AWAITING_CONFIRMATION.");
         }
         this.status = BookingStatus.COMPLETED;
         this.completedAt = now;
         this.complaintDeadlineAt = complaintDeadlineAt;
+        this.autoConfirmed = autoConfirmed;
         this.updatedAt = now;
     }
 
@@ -416,9 +430,19 @@ public class Booking {
         this.updatedAt = now;
     }
 
+    /** Thoi diem Tasker bam "Bao da xong" (V150), null neu booking chua tung AWAITING_CONFIRMATION hoac tao truoc V150. */
+    public Instant getAwaitingConfirmationAt() {
+        return awaitingConfirmationAt;
+    }
+
     /** Thoi diem xac nhan hoan tat/giai ngan, null neu booking chua COMPLETED. */
     public Instant getCompletedAt() {
         return completedAt;
+    }
+
+    /** He thong tu dong xac nhan thay Poster (V150) - xem Javadoc confirmCompletion(). */
+    public boolean isAutoConfirmed() {
+        return autoConfirmed;
     }
 
     /**

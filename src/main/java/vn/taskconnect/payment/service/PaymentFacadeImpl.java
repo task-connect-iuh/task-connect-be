@@ -584,7 +584,7 @@ class PaymentFacadeImpl implements PaymentFacade {
         PayOsClient.Payout payout;
         try {
             payout = payOsClient.createPayout(hold.getBookingId().toString(), hold.getHeldAmount(),
-                    "TaskConnect hoan tien", hold.getPayerBankBin(), accountNumber, UUID.randomUUID().toString());
+                    "TaskConnect hoan tien", hold.getPayerBankBin(), accountNumber, hold.getRefundIdempotencyKey());
         } catch (PayOsApiException e) {
             log.warn("PayOS payoutEscrowRefund that bai cho bookingId={}: {}", bookingId, e.getMessage());
             throw new BusinessException(ErrorCode.PAYOS_UNAVAILABLE);
@@ -848,7 +848,7 @@ class PaymentFacadeImpl implements PaymentFacade {
     /** Anh xa entity PaymentEscrowHold sang DTO cong khai EscrowHoldSummary. */
     private EscrowHoldSummary toSummary(PaymentEscrowHold hold) {
         return new EscrowHoldSummary(hold.getId(), hold.getBookingId(), hold.getHeldAmount(), hold.getStatus(),
-                hold.getUpdatedAt(), hold.getCheckoutUrl(), hold.getExpiresAt());
+                hold.getUpdatedAt(), hold.getCheckoutUrl(), hold.getExpiresAt(), hold.getRefundCompletedAt());
     }
 
     /** Anh xa entity PaymentEscrowTopup sang DTO cong khai EscrowTopupSummary. */

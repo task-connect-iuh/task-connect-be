@@ -75,6 +75,23 @@ public interface ComplaintFacade {
     long countComplaintsByStatuses(List<ComplaintStatus> statuses);
 
     /**
+     * So khieu nai cua 1 Poster dang mo (NEGOTIATING hoac ARBITRATION, chua co ket luan cuoi) -
+     * dung cho "Khieu nai mo" cua PosterPerformance.openComplaintsCount (2026-11-28, the UY TIN
+     * CHI TRA). Goi tu ReputationController (khong goi tu module Booking, tranh circular bean
+     * dependency - xem Javadoc PosterPerformance.openComplaintsCount).
+     */
+    long countOpenComplaintsForPoster(UUID posterId);
+
+    /**
+     * Tong so khieu nai TUNG MO (bat ke trang thai/ket luan) cho cac booking Tasker nay da lam -
+     * dung cho TaskerPerformance.completionRatePercent (2026-11-28, doi dinh nghia tu "% hoan tat"
+     * sang "% hoan thanh thanh cong" vi Tasker khong con duong nao tu huy booking nen mau so cu
+     * luon = tu so, vo nghia). Goi tu ReputationController (khong goi tu module Booking, tranh
+     * circular bean dependency - xem Javadoc TaskerPerformance.completionRatePercent).
+     */
+    long countComplaintsAgainstTasker(UUID taskerId);
+
+    /**
      * Tong con lai Tasker phai tra cho toan bo nghia vu hoan tien dang PENDING_PAYMENT/OVERDUE
      * (chua tru phan da tra) - dung cho stat tile "khoan hoan cho Tasker tra" tren hang doi
      * khieu nai cua Admin.

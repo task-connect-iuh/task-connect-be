@@ -139,16 +139,14 @@ class PaymentPayoutIdempotencyMeasurementTest {
     }
 
     @Test
-    void should_generateNewIdempotencyKeyOnEveryAttempt_when_payingOutEscrowRefund() {
-        // Nhanh hoan tien do huy booking: khoa duoc sinh moi o MOI lan goi
-        // (PaymentFacadeImpl.payoutEscrowRefund() truyen UUID.randomUUID()), nen sau n lan thu co n
-        // khoa khac nhau. referenceId van on dinh (bookingId) - do la bao dam duy nhat con lai o
-        // nhanh nay. Day la mot khoang trong da biet cua ban cai hien tai, ghi lai bang so de co
-        // the so sanh voi hai nhanh tren.
+    void should_reuseOneIdempotencyKeyAcrossWholeCycle_when_payingOutEscrowRefund() {
+        // Nhanh hoan tien do huy booking (vang loi da vang - sua 2026-11-26): khoa duoc sinh MOT LAN
+        // luc markRefunded() (refundIdempotencyKey = id cua hold, xem V145) va doc lai tu entity o
+        // moi lan goi, cung co che voi 2 nhanh tren - khong con UUID.randomUUID() moi lan nua.
         List<Call> calls = escrowRefundPayoutCalls(MAX_ATTEMPTS);
 
         assertThat(calls).hasSize(MAX_ATTEMPTS);
-        assertThat(distinct(calls, Call::idempotencyKey)).isEqualTo(MAX_ATTEMPTS);
+        assertThat(distinct(calls, Call::idempotencyKey)).isEqualTo(1);
         assertThat(distinct(calls, Call::referenceId)).isEqualTo(1);
     }
 
@@ -168,10 +166,10 @@ class PaymentPayoutIdempotencyMeasurementTest {
         PaperDataCsv.write("payout-idempotency-keys.csv",
                 "attempts,release_keys,late_refund_keys,escrow_refund_keys,total_distinct_reference_ids", rows);
 
-        // Hai nhanh dau giu dung 1 khoa bat ke so lan thu; nhanh thu ba tang theo so lan thu.
-        // Cot cuoi luon bang 3 (moi nhanh dung 1 referenceId) - khong nhanh nao mat bao dam nay.
+        // Ca 3 nhanh deu giu dung 1 khoa bat ke so lan thu (sua 2026-11-26, truoc do nhanh escrow
+        // refund tang theo so lan thu). Cot cuoi luon bang 3 (moi nhanh dung 1 referenceId).
         assertThat(rows).contains("1,1,1,1,3");
-        assertThat(rows).contains("6,1,1,6,3");
+        assertThat(rows).contains("6,1,1,1,3");
     }
 
     @Test

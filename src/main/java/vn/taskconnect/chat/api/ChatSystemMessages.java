@@ -343,6 +343,15 @@ public final class ChatSystemMessages {
         return posterName + " đã huỷ lịch hẹn này.";
     }
 
+    /**
+     * SYSTEM message khi he thong tu dong xac nhan hoan tat thay Poster sau khi qua
+     * booking_auto_confirm_window_hours gio ke tu luc Tasker bao xong (V150, quyet dinh nguoi
+     * dung 2026-11-28, dao nguoc "khong timeout" 2026-10-05) - hien cho CA HAI ben, khong gioi
+     * han audience (khac paymentReleased()/platformFeeObligationCreated() chi rieng Tasker).
+     */
+    public static final String BOOKING_AUTO_CONFIRMED =
+            "Hệ thống đã tự động xác nhận hoàn tất công việc do người đăng không phản hồi trong thời hạn quy định.";
+
     /** Dinh dang tien theo .claude/rules/22-vietnamese-copy.md: dau cham ngan nghin, ky hieu ₫ sau co khoang trang. */
     private static String formatVnd(long amount) {
         return String.format("%,d", amount).replace(',', '.') + " ₫";

@@ -52,6 +52,7 @@ class AdminFacadeImpl implements AdminFacade {
     private static final String KEY_CALL_RING_TIMEOUT_SECONDS = "call_ring_timeout_seconds";
     private static final String KEY_CALL_RING_ACK_TIMEOUT_SECONDS = "call_ring_ack_timeout_seconds";
     private static final String KEY_TASK_URGENT_WINDOW_HOURS = "task_urgent_window_hours";
+    private static final String KEY_BOOKING_AUTO_CONFIRM_WINDOW_HOURS = "booking_auto_confirm_window_hours";
     private static final String KEY_TASK_URGENT_MAX_RECIPIENTS = "task_urgent_max_recipients";
 
     private final AdminSystemParameterRepository repository;
@@ -161,6 +162,19 @@ class AdminFacadeImpl implements AdminFacade {
     @Override
     public long getComplaintWindowHours() {
         return requireSystemParameter(SystemParameterKey.COMPLAINT_WINDOW_HOURS.key()).getValue().longValueExact();
+    }
+
+    /**
+     * Doc "booking_auto_confirm_window_hours" (V150, 2026-11-28) - so gio toi da cho Poster xac
+     * nhan hoan tat truoc khi BookingAutoConfirmJob tu dong xac nhan thay.
+     */
+    @Override
+    public long getBookingAutoConfirmWindowHours() {
+        long hours = Long.parseLong(requireParam(KEY_BOOKING_AUTO_CONFIRM_WINDOW_HOURS));
+        if (hours <= 0) {
+            throw new IllegalStateException("Tham so " + KEY_BOOKING_AUTO_CONFIRM_WINDOW_HOURS + " phai > 0: " + hours);
+        }
+        return hours;
     }
 
     /** Doc "complaint_negotiation_hours" tu system_parameters. */

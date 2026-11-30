@@ -76,6 +76,15 @@ public class PaymentEscrowHold {
     @Column(name = "refund_payos_payout_id", length = 100)
     private String refundPayosPayoutId;
 
+    @Column(name = "refund_idempotency_key", length = 36)
+    private String refundIdempotencyKey;
+
+    @Column(name = "refund_completed_at")
+    private Instant refundCompletedAt;
+
+    @Column(name = "refund_failure_reason", length = 255)
+    private String refundFailureReason;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -200,6 +209,9 @@ public class PaymentEscrowHold {
             throw new IllegalStateException("Escrow hold " + id + " khong o trang thai HELD.");
         }
         this.status = EscrowHoldStatus.REFUNDED;
+        // Khoa co dinh suot doi ban ghi (xem V145) - gan tai day, KHONG gan luc goi PayOS, de
+        // EscrowRefundPayoutJob thu lai bao nhieu lan cung mang dung mot khoa.
+        this.refundIdempotencyKey = this.id.toString();
         this.updatedAt = now;
     }
 
@@ -210,6 +222,26 @@ public class PaymentEscrowHold {
      */
     public void attachRefundPayoutId(String payosPayoutId, Instant now) {
         this.refundPayosPayoutId = payosPayoutId;
+        this.updatedAt = now;
+    }
+
+    /**
+     * EscrowRefundPayoutJob doi chieu (reconcile) qua PayOsClient.getPayout() thay bao PayOS da
+     * chi tien xong (approvalState=COMPLETED) - mirror PaymentWithdrawRequest.markCompleted().
+     */
+    public void markRefundCompleted(Instant now) {
+        this.refundCompletedAt = now;
+        this.updatedAt = now;
+    }
+
+    /**
+     * EscrowRefundPayoutJob doi chieu thay PayOS tu choi/huy payout (REJECTED/CANCELLED/FAILED/
+     * PARTIAL_COMPLETED) - khong tu dong retry (khong co wallet balance de dao nguoc nhu
+     * payment_withdraw_requests), chi ghi nhan de ops/admin biet ma can tay. Mirror
+     * PaymentWithdrawRequest.markFailed() ve hinh dang, khac ve hau qua.
+     */
+    public void markRefundFailed(String reason, Instant now) {
+        this.refundFailureReason = reason;
         this.updatedAt = now;
     }
 
@@ -276,6 +308,21 @@ public class PaymentEscrowHold {
     /** Ma payout PayOS da chi ho tien hoan ve payer_* thanh cong, null neu REFUNDED nhung chua payout xong (cho EscrowRefundPayoutJob retry). */
     public String getRefundPayosPayoutId() {
         return refundPayosPayoutId;
+    }
+
+    /** Khoa x-idempotency-key co dinh gui PayOS khi chi ho hoan tien, null neu chua tung REFUNDED. */
+    public String getRefundIdempotencyKey() {
+        return refundIdempotencyKey;
+    }
+
+    /** Thoi diem EscrowRefundPayoutJob xac nhan PayOS da chi tien hoan xong, null neu chua doi chieu xong. */
+    public Instant getRefundCompletedAt() {
+        return refundCompletedAt;
+    }
+
+    /** Ly do PayOS tu choi/huy payout hoan tien (neu co) - khong tu dong retry, chi de ops/admin biet. */
+    public String getRefundFailureReason() {
+        return refundFailureReason;
     }
 
     /** Thoi diem tao, khong doi sau do. */

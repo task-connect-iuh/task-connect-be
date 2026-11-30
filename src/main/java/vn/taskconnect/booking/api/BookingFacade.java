@@ -218,6 +218,31 @@ public interface BookingFacade {
     BookingSummary confirmCompletion(UUID applicationId, UUID actingPosterId, long approvedExtraTotal);
 
     /**
+     * He thong tu dong xac nhan hoan tat (quyet dinh nguoi dung 2026-11-28, dao nguoc "khong timeout"
+     * 2026-10-05, xem Javadoc BookingStatus) khi Poster khong phan hoi trong
+     * AdminFacade.getBookingAutoConfirmWindowHours() gio ke tu luc Tasker bao xong
+     * (awaitingConfirmationAt) - CHI goi tu BookingAutoConfirmJob. Logic giong confirmCompletion()
+     * (cung doi chieu EXTRA_COST_NOT_FULLY_PAID, cung giai ngan/tao nghia vu phi tuy
+     * PaymentMethod) NHUNG khong kiem tra actingPosterId, va danh dau autoConfirmed=true tren
+     * Booking - dung de PosterPerformance.onTimePayoutRatePercent KHONG tinh booking nay la "dung
+     * han". Ap dung cho CA HAI phuong thuc thanh toan (FULL_ESCROW va FEE_ONLY_ESCROW, quyet dinh
+     * nguoi dung). Nem BOOKING_NOT_FOUND, BOOKING_NOT_AWAITING_CONFIRMATION neu Poster da tu xac
+     * nhan truoc do (race voi job - caller la job tu bat RuntimeException va bo qua, xem
+     * BookingAutoConfirmJob).
+     */
+    BookingSummary autoConfirmCompletion(UUID applicationId, long approvedExtraTotal);
+
+    /**
+     * Toi da {@code limit} booking dang AWAITING_CONFIRMATION qua
+     * AdminFacade.getBookingAutoConfirmWindowHours() gio ke tu luc Tasker bao xong
+     * (awaitingConfirmationAt), cu nhat truoc - BookingAutoConfirmJob dung de tim viec can tu dong
+     * xac nhan (V150, 2026-11-28). CHI xet booking co awaitingConfirmationAt khac null (booking
+     * tao truoc migration nay se khong co gia tri nay, KHONG bi tu dong xac nhan - an toan, khong
+     * biet moc thoi gian that de tinh han).
+     */
+    List<BookingSummary> findAwaitingConfirmationDue(int limit);
+
+    /**
      * Buoc 2 (Checkpoint 8, quyet dinh nguoi dung) cua "Xac nhan hoan tat" - goi PayOS payout
      * THAT NGAY cho Tasker, uy quyen PaymentFacade.payoutReleasedEarnings(). Goi SAU khi
      * confirmCompletion() da commit (controller goi 2 buoc lien tiep, KHONG cung 1 transaction -
