@@ -1,6 +1,5 @@
-spring:
-  main:
-    # SyncMailTestConfig dinh nghia lai bean "notificationExecutor" (cung ten voi bean
-    # that trong NotificationAsyncConfig) de @Async chay dong bo trong test, khong can
-    # Awaitility hay Thread.sleep (rule 40 cam Thread.sleep).
-    allow-bean-definition-overriding: true
+# Bo spring.main.allow-bean-definition-overriding (2026-11-22): co nay tung de SyncMailTestConfig
+# dinh nghia lai bean "notificationExecutor" trung ten, nhung chinh no lam bean test bi bean THAT
+# ghi de nguoc lai mot cach im lang (xem Javadoc SyncMailTestConfig). Nay SyncMailTestConfig thay
+# bean bang BeanFactoryPostProcessor, khong can ghi de theo ten nua - de mac dinh (false) cua Spring
+# Boot de moi dinh nghia trung ten bao loi ngay thay vi am tham.

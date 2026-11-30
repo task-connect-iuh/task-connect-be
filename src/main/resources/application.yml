@@ -179,6 +179,10 @@ ai:
     # Free tier gemini-3.5-flash-lite that: 500 RPD (xem comment o model). Dat quota noi bo
     # thap hon mot chut (400) de con margin an toan, tranh cham dung RPD that cua Google.
     daily-quota: ${AI_VISION_DAILY_QUOTA:400}
+    # generationConfig.maxOutputTokens gui cho Gemini (2026-11-22). Token suy nghi (thinking) cua
+    # model cung tinh vao gioi han nay, nen dat rong hon nhieu so voi do dai JSON ban nhap
+    # (~1 000 token). Neu log [vision-call] con finishReason=MAX_TOKENS thi tang tiep.
+    max-output-tokens: ${GEMINI_VISION_MAX_OUTPUT_TOKENS:16384}
 
 task:
   price-suggestion:
