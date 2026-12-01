@@ -759,7 +759,9 @@ public class TaskService {
             List<TaskExtraCostBatch> pendingBatches = extraCostBatchRepository
                     .findByApplicationIdAndStatus(b.applicationId(), ExtraCostBatchStatus.PENDING);
             Long pendingExtraCostTotal = pendingBatches.isEmpty() ? null
-                    : pendingBatches.stream().mapToLong(TaskExtraCostBatch::getTotalAmount).sum();
+                    : pendingBatches.stream()
+                            .mapToLong(batch -> batch.getTotalAmount() == null ? 0L : batch.getTotalAmount())
+                            .sum();
             PendingRescheduleProposal reschedule = pendingRescheduleByApplicationId.get(b.applicationId());
             Instant rescheduleFromTasker = reschedule != null && !task.getPosterId().equals(reschedule.proposerAccountId())
                     ? reschedule.proposedTime() : null;
