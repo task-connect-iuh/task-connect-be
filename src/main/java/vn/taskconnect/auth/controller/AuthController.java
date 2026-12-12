@@ -333,20 +333,27 @@ public class AuthController {
      * jakarta.servlet.http.Cookie khong ho tro thuoc tinh nay.
      */
     private ResponseCookie refreshCookie(String app, String rawToken) {
+        boolean secure = jwtProperties.refreshCookieSecure();
         return ResponseCookie.from(cookieName(app), rawToken)
                 .httpOnly(true)
-                .secure(jwtProperties.refreshCookieSecure())
-                .sameSite("Lax")
+                .secure(secure)
+                // SameSite=None bat buoc di kem Secure=true (trinh duyet tu choi None+Secure=false).
+                // FE (Render) va BE (Railway) la 2 site khac nhau (khac eTLD+1) nen Lax se chan
+                // cookie khi FE fetch() sang BE - chi Production (secure=true, luon HTTPS) moi
+                // doi sang None. Dev local (secure=false, http://localhost) giu Lax vi khong du
+                // dieu kien bat None, nhung Lax van du vi dev goi cung origin/localhost.
+                .sameSite(secure ? "None" : "Lax")
                 .path(REFRESH_COOKIE_PATH)
                 .maxAge(Duration.ofDays(jwtProperties.refreshTokenTtlDays()))
                 .build();
     }
 
     private ResponseCookie clearRefreshCookie(String app) {
+        boolean secure = jwtProperties.refreshCookieSecure();
         return ResponseCookie.from(cookieName(app), "")
                 .httpOnly(true)
-                .secure(jwtProperties.refreshCookieSecure())
-                .sameSite("Lax")
+                .secure(secure)
+                .sameSite(secure ? "None" : "Lax")
                 .path(REFRESH_COOKIE_PATH)
                 .maxAge(0)
                 .build();
