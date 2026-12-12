@@ -35,7 +35,7 @@ class GeminiEmbeddingDimensionalityTest {
         GeminiEmbeddingClient client = new GeminiEmbeddingClient(new AiProperties(
                 new AiProperties.EmbeddingConfig("gemini", System.getenv("GEMINI_API_KEY"), MODEL, 1000),
                 new AiProperties.LlmConfig("groq", "unused", "unused", 0),
-                new AiProperties.VisionConfig("gemini", "unused", "unused", "unused", 0)));
+                new AiProperties.VisionConfig("gemini", "unused", "unused", "unused", 0, null)));
 
         float[] vector = client.embed(PROBE_TEXT);
 
