@@ -46,6 +46,9 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
     /** So viec cua 1 Poster khong nam trong cac trang thai cho truoc - dung dem "viec da dang len" (bo PENDING_REVIEW/REJECTED). */
     long countByPosterIdAndStatusNotIn(UUID posterId, java.util.Collection<TaskStatus> statuses);
 
+    /** So viec cua 1 Poster o cac trang thai cho truoc - dung lam mau so "ung tuyen trung binh moi viec" (chi viec da het giai doan nhan ung vien). */
+    long countByPosterIdAndStatusIn(UUID posterId, java.util.Collection<TaskStatus> statuses);
+
     /** Projection cho countByStatusGrouped() - interface-based projection cua Spring Data JPA. */
     interface TaskStatusCount {
         TaskStatus getStatus();
