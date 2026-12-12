@@ -89,6 +89,13 @@ app:
     # Phai la dia chi da xac minh trong Brevo (Senders & IP), neu khong relay tra 550.
     from-address: ${MAIL_FROM_ADDRESS:no-reply@taskconnect.vn}
     from-name: ${MAIL_FROM_NAME:TaskConnect}
+    # Kenh gui khi enabled=true: "smtp" (mac dinh, SmtpEmailSender qua spring.mail.*) hoac
+    # "brevo-api" (BrevoApiEmailSender, HTTPS cong 443). Railway (duoi goi Pro) va Render free chan moi cong SMTP
+    # (25/465/587, thu ca 2525 cung timeout 2026-12-12) nen ban deploy phai dung brevo-api.
+    provider: ${MAIL_PROVIDER:smtp}
+    # API key Brevo (dang xkeysib-..., SMTP & API > API Keys) - KHAC SMTP key (xsmtpsib-...).
+    # Chi bat buoc khi provider=brevo-api; default rong de may dev dung smtp van khoi dong duoc.
+    brevo-api-key: ${BREVO_API_KEY:}
 
   jwt:
     # Bat buoc set qua bien moi truong, toi thieu 32 ky tu (xem .env.example).
