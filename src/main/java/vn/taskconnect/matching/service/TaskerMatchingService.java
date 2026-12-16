@@ -288,7 +288,11 @@ public class TaskerMatchingService {
         }
         double semanticScore = cosineSimilarity(taskVector, taskerVector);
         double semanticWeight = properties.weights().semantic();
-        double finalScore = (1 - semanticWeight) * candidate.structuredScore() + semanticWeight * semanticScore;
+        // finalScore tron theo [0,1]: cosine goc nam trong [-1,1] nen phai chuan hoa ve [0,1]
+        // truoc khi tron voi structuredScore (cung thang [0,1]), neu khong trong so semanticWeight
+        // khong con phan anh dung ty trong tuong doi giua hai thanh phan (xem plan sua cong thuc).
+        double normalizedSemanticScore = (semanticScore + 1.0) / 2.0;
+        double finalScore = (1 - semanticWeight) * candidate.structuredScore() + semanticWeight * normalizedSemanticScore;
         return new RankedCandidate(candidate.accountId(), candidate.distanceKm(), candidate.yearsExperience(),
                 candidate.availabilityMatches(), candidate.structuredScore(), semanticScore, finalScore);
     }

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -171,6 +172,12 @@ public class AiSuggestionService {
                     confidence, reasons, concerns, lowConfidence,
                     candidate.distanceKm(), 0));
         }
+        // Sap lai theo confidence giam dan (2026-12-15): "ranked" xep theo finalScore noi bo
+        // (khoang cach/kinh nghiem/lich ranh), nhung confidence hien thi tren UI uu tien lay tu
+        // aiResult.confidence() - mot con so Groq tu sinh rieng, KHONG ti le thuan voi finalScore.
+        // Neu khong sap lai o day, FE (co tinh giu nguyen thu tu backend tra ve, xem
+        // SuggestedTaskersPanel.tsx) se hien thi mot nguoi % cao hon nam duoi mot nguoi % thap hon.
+        responses.sort(Comparator.comparingInt(SuggestedTaskerResponse::confidence).reversed());
         return responses;
     }
 
