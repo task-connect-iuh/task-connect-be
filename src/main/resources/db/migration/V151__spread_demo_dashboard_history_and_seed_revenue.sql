@@ -25,17 +25,18 @@ SELECT
     a.created_at,
     TIMESTAMPADD(
       SECOND,
-      -- Dung MD5(id) thay vi doc truc tiep tung byte cua id: nhieu tai khoan demo dung UUID
+      -- Dung SHA2(id,256) thay vi doc truc tiep tung byte cua id: nhieu tai khoan demo dung UUID
       -- co tien to CO DINH (vd .....b001000000000001, 02, 03...) nen cac byte dau/giua giong
-      -- het nhau ca loat - doc truc tiep se bi dong cung 1 ngay. MD5 tron deu toan bo id nen
-      -- luon ra gia tri phan tan du la id ngau nhien that hay id tuan tu cua demo.
-      -- Lane 2 (hex 9-16 cua MD5) = jitter gio +-12h.
-      MOD(CONV(SUBSTRING(MD5(a.id), 9, 8), 16, 10), 86400) - 43200,
+      -- het nhau ca loat - doc truc tiep se bi dong cung 1 ngay. SHA2 tron deu toan bo id nen
+      -- luon ra gia tri phan tan du la id ngau nhien that hay id tuan tu cua demo. (Dung SHA2
+      -- thay vi MD5 vi mot so server MySQL build FIPS-mode khong co MD5().)
+      -- Lane 2 (hex 9-16 cua SHA2) = jitter gio +-12h.
+      MOD(CONV(SUBSTRING(SHA2(a.id, 256), 9, 8), 16, 10), 86400) - 43200,
       DATE_SUB(
         UTC_TIMESTAMP(3),
-        -- Lane 1 (hex 1-8 cua MD5) = ngay (0-364), ngau nhien that nen co ngay nhieu/it/khong
+        -- Lane 1 (hex 1-8 cua SHA2) = ngay (0-364), ngau nhien that nen co ngay nhieu/it/khong
         -- co tai khoan nao ca.
-        INTERVAL MOD(CONV(SUBSTRING(MD5(a.id), 1, 8), 16, 10), 365) DAY
+        INTERVAL MOD(CONV(SUBSTRING(SHA2(a.id, 256), 1, 8), 16, 10), 365) DAY
       )
     )
   ) AS delta_seconds
