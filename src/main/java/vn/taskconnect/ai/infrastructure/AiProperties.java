@@ -53,7 +53,11 @@ public record AiProperties(EmbeddingConfig embedding, LlmConfig llm, VisionConfi
      *                    bot va AiFacadeImpl fallback ve rong - tach rieng voi dailyQuota cua
      *                    embedding vi generateContent va embedContent la hai endpoint/quota
      *                    doc lap nhau o Gemini
+     * @param maxOutputTokens gia tri generationConfig.maxOutputTokens gui cho Gemini (token suy
+     *                        nghi cua model cung tinh vao day); null thi khong gui, Gemini dung
+     *                        mac dinh cua model
      */
-    public record VisionConfig(String provider, String apiKey, String model, String fallbackModel, int dailyQuota) {
+    public record VisionConfig(String provider, String apiKey, String model, String fallbackModel, int dailyQuota,
+            Integer maxOutputTokens) {
     }
 }

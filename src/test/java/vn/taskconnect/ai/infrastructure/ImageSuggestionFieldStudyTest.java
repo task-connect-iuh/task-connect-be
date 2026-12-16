@@ -183,7 +183,7 @@ class ImageSuggestionFieldStudyTest {
         return new AiProperties(new AiProperties.EmbeddingConfig("gemini", "unused", "unused", 0),
                 new AiProperties.LlmConfig("groq", "unused", "unused", 0),
                 new AiProperties.VisionConfig("gemini", System.getenv("GEMINI_API_KEY"), VISION_MODEL,
-                        VISION_FALLBACK_MODEL, 0));
+                        VISION_FALLBACK_MODEL, 0, null));
     }
 
     /**

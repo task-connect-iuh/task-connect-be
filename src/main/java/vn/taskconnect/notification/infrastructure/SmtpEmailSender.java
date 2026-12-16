@@ -4,7 +4,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import java.io.UnsupportedEncodingException;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.mail.MailProperties;
 import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
  * su duoc tao.
  */
 @Component
-@ConditionalOnProperty(prefix = "app.mail", name = "enabled", havingValue = "true")
+@ConditionalOnExpression("${app.mail.enabled:false} and '${app.mail.provider:smtp}' == 'smtp'")
 class SmtpEmailSender implements EmailSender {
 
     private final JavaMailSender mailSender;

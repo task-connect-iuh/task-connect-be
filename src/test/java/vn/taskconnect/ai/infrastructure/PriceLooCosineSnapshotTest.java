@@ -36,7 +36,7 @@ class PriceLooCosineSnapshotTest {
         GeminiEmbeddingClient client = new GeminiEmbeddingClient(new AiProperties(
                 new AiProperties.EmbeddingConfig("gemini", System.getenv("GEMINI_API_KEY"), MODEL, 1000),
                 new AiProperties.LlmConfig("groq", "unused", "unused", 0),
-                new AiProperties.VisionConfig("gemini", "unused", "unused", "unused", 0)));
+                new AiProperties.VisionConfig("gemini", "unused", "unused", "unused", 0, null)));
 
         float[][] vectors = new float[entries.size()][];
         for (int i = 0; i < entries.size(); i++) {
