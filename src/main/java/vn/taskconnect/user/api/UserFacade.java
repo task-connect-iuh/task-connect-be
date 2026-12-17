@@ -11,6 +11,7 @@ import vn.taskconnect.user.api.dto.TaskerMatchCandidateSummary;
 import vn.taskconnect.user.api.dto.UrgentTaskerCandidate;
 import vn.taskconnect.user.api.dto.UserProfileSummary;
 import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
+import vn.taskconnect.user.api.dto.ViolationOutcome;
 
 /**
  * Be mat cong khai duy nhat cua module User. Module khac chi duoc goi qua day, cam import
@@ -104,4 +105,17 @@ public interface UserFacade {
      * tu luc dang ky).
      */
     void sanctionUntil(UUID accountId, Instant until);
+
+    /**
+     * Ghi nhan 1 vi pham cua Tasker (khong den gio hen hoac tu huy giua chung booking - cung tinh
+     * 1 loai, quyet dinh nguoi dung) va tu dong khoa 3 ngay neu day la vi pham thu 2 tro di trong
+     * vong 1 thang ke tu vi pham gan nhat (qua 1 thang khong vi pham moi thi bo dem ve nhu lan
+     * dau, chi canh bao - khong escalation theo so lan, V152, 2026-12-17). Goi DONG BO tu
+     * BookingFacadeImpl trong CUNG transaction huy booking (Booking -> User, dong bo - bo sung
+     * 2026-12-17, xem 10-module-boundary.md). sanctionedUntil ap dung lay MOC XA HON so voi gia
+     * tri hien co, KHONG BAO GIO rut ngan 1 che tai dang dai hon (vd tu Complaint arbitration qua
+     * sanctionUntil()). Khong lam gi (tra ve sanctioned=false, sanctionedUntil=null) neu accountId
+     * chua tung co ho so (bat bien he thong, khong nen xay ra).
+     */
+    ViolationOutcome recordViolation(UUID accountId, Instant now);
 }

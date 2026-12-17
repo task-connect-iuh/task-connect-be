@@ -25,7 +25,10 @@ import vn.taskconnect.booking.api.dto.BookingRevenuePoint;
 import vn.taskconnect.booking.api.dto.BookingSummary;
 import vn.taskconnect.booking.api.dto.PosterPerformance;
 import vn.taskconnect.booking.api.dto.TaskerPerformance;
+import vn.taskconnect.booking.api.CancellationReason;
 import vn.taskconnect.booking.api.event.BookingCancelledByPosterEvent;
+import vn.taskconnect.booking.api.event.BookingCancelledMidJobEvent;
+import vn.taskconnect.booking.api.event.BookingCancelledNoShowEvent;
 import vn.taskconnect.booking.api.event.BookingCompletedEvent;
 import vn.taskconnect.booking.api.event.BookingReportedCompletedEvent;
 import vn.taskconnect.booking.api.event.BookingTaskerArrivedEvent;
@@ -45,6 +48,8 @@ import vn.taskconnect.payment.api.dto.EscrowTopupSummary;
 import vn.taskconnect.payment.api.dto.PlatformFeeObligationSummary;
 import vn.taskconnect.task.api.TaskFacade;
 import vn.taskconnect.task.api.TaskStatus;
+import vn.taskconnect.user.api.UserFacade;
+import vn.taskconnect.user.api.dto.ViolationOutcome;
 
 /**
  * Trien khai duy nhat cua BookingFacade - khong module nao khac trong booking duoc implements
@@ -71,17 +76,19 @@ class BookingFacadeImpl implements BookingFacade {
     private final TaskFacade taskFacade;
     private final PaymentFacade paymentFacade;
     private final AdminFacade adminFacade;
+    private final UserFacade userFacade;
     private final BookingRealtimePublisher realtimePublisher;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     BookingFacadeImpl(BookingRepository bookingRepository, TaskFacade taskFacade, PaymentFacade paymentFacade,
-            AdminFacade adminFacade, BookingRealtimePublisher realtimePublisher,
+            AdminFacade adminFacade, UserFacade userFacade, BookingRealtimePublisher realtimePublisher,
             ApplicationEventPublisher eventPublisher, Clock clock) {
         this.bookingRepository = bookingRepository;
         this.taskFacade = taskFacade;
         this.paymentFacade = paymentFacade;
         this.adminFacade = adminFacade;
+        this.userFacade = userFacade;
         this.realtimePublisher = realtimePublisher;
         this.eventPublisher = eventPublisher;
         this.clock = clock;
@@ -140,6 +147,10 @@ class BookingFacadeImpl implements BookingFacade {
     private static final List<BookingStatus> SCHEDULE_OCCUPYING_STATUSES = List.of(BookingStatus.PENDING_ESCROW,
             BookingStatus.CONFIRMED, BookingStatus.MOVING, BookingStatus.ARRIVED, BookingStatus.WORKING,
             BookingStatus.AWAITING_CONFIRMATION);
+
+    /** Trang thai con duoc tinh la "chua den gio hen" - xem Javadoc Booking.cancelForNoShow() (V152, 2026-12-17). */
+    private static final List<BookingStatus> NO_SHOW_OCCUPYING_STATUSES = List.of(BookingStatus.CONFIRMED,
+            BookingStatus.MOVING);
 
     /**
      * Tinh so viec hoan tat va % dung gio cua Tasker - dinh nghia xem Javadoc TaskerPerformance.
@@ -907,6 +918,95 @@ class BookingFacadeImpl implements BookingFacade {
         paymentFacade.payoutEscrowRefund(booking.getId());
     }
 
+    /**
+     * Ung vien tu dong huy "khong den gio hen" - xem Javadoc BookingFacade.findNoShowCancelDue().
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<BookingSummary> findNoShowCancelDue(int limit) {
+        Instant cutoff = clock.instant().minus(Duration.ofHours(adminFacade.getBookingNoShowCancelHours()));
+        return bookingRepository
+                .findByStatusInAndScheduledAtLessThanOrderByScheduledAtAsc(NO_SHOW_OCCUPYING_STATUSES, cutoff,
+                        PageRequest.of(0, limit))
+                .stream().map(this::toSummary).toList();
+    }
+
+    /** He thong tu dong huy vi khong den gio hen - xem Javadoc BookingFacade.cancelNoShowAutomatically(). */
+    @Override
+    @Transactional
+    public BookingSummary cancelNoShowAutomatically(UUID bookingId) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BOOKING_NOT_FOUND));
+        doCancelForNoShow(booking);
+        return toSummary(booking);
+    }
+
+    /** Poster chu dong bam huy vi khong den gio hen - xem Javadoc BookingFacade.cancelForNoShowByPoster(). */
+    @Override
+    @Transactional
+    public BookingSummary cancelForNoShowByPoster(UUID applicationId, UUID actingPosterId) {
+        Booking booking = requireBooking(applicationId);
+        if (!booking.getPosterId().equals(actingPosterId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        // Quyet dinh nguoi dung (2026-12-17): cho bam NGAY sau khi qua scheduledAt, KHONG cho den
+        // het booking_no_show_cancel_hours - cua so do chi danh cho tu dong huy cua he thong.
+        if (!clock.instant().isAfter(booking.getScheduledAt())) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_YET_DUE_FOR_NO_SHOW);
+        }
+        doCancelForNoShow(booking);
+        return toSummary(booking);
+    }
+
+    /**
+     * Logic chung cho tu dong huy va Poster tu bam huy vi khong den gio hen (V152, 2026-12-17) -
+     * doi trang thai, hoan tien (khong phai FEE_ONLY_ESCROW), huy han Task, ghi nhan vi pham cho
+     * Tasker (Booking -> User, dong bo) va bao CA HAI ben (1 su kien, Notification tu quat ra 2
+     * thong bao - xem BookingCancelledNoShowListener). Nem BOOKING_NOT_IN_NO_SHOW_STAGE neu booking
+     * khong con dang CONFIRMED/MOVING (race giua job va Poster tu bam, hoac Poster bam 2 lan).
+     */
+    private void doCancelForNoShow(Booking booking) {
+        if (!NO_SHOW_OCCUPYING_STATUSES.contains(booking.getStatus())) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_IN_NO_SHOW_STAGE);
+        }
+        Instant now = clock.instant();
+        booking.cancelForNoShow(now);
+        if (booking.getPaymentMethod() != PaymentMethod.FEE_ONLY_ESCROW) {
+            paymentFacade.refund(booking.getId());
+        }
+        taskFacade.cancelAfterBookingCancelled(booking.getTaskId());
+        ViolationOutcome violation = userFacade.recordViolation(booking.getTaskerId(), now);
+        realtimePublisher.publishStatusChange(booking.getApplicationId(), booking.getStatus(), now);
+        eventPublisher.publishEvent(new BookingCancelledNoShowEvent(booking.getApplicationId(), booking.getTaskId(),
+                booking.getPosterId(), booking.getTaskerId(), violation.sanctioned(), violation.sanctionedUntil()));
+    }
+
+    /** Tasker tu huy giua chung - xem Javadoc BookingFacade.cancelMidJobByTasker(). */
+    @Override
+    @Transactional
+    public BookingSummary cancelMidJobByTasker(UUID applicationId, UUID actingTaskerId) {
+        Booking booking = requireBooking(applicationId);
+        if (!booking.getTaskerId().equals(actingTaskerId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (booking.getStatus() != BookingStatus.MOVING && booking.getStatus() != BookingStatus.ARRIVED
+                && booking.getStatus() != BookingStatus.WORKING) {
+            throw new BusinessException(ErrorCode.BOOKING_NOT_IN_MID_JOB_STAGE);
+        }
+        Instant now = clock.instant();
+        booking.cancelMidJobByTasker(now);
+        if (booking.getPaymentMethod() != PaymentMethod.FEE_ONLY_ESCROW) {
+            paymentFacade.refund(booking.getId());
+        }
+        taskFacade.cancelAfterBookingCancelled(booking.getTaskId());
+        ViolationOutcome violation = userFacade.recordViolation(booking.getTaskerId(), now);
+        realtimePublisher.publishStatusChange(applicationId, booking.getStatus(), now);
+        // Bao CA HAI ben (1 su kien, Notification tu quat ra 2 thong bao - xem BookingCancelledMidJobListener).
+        eventPublisher.publishEvent(new BookingCancelledMidJobEvent(applicationId, booking.getTaskId(),
+                booking.getPosterId(), booking.getTaskerId(), violation.sanctioned(), violation.sanctionedUntil()));
+        return toSummary(booking);
+    }
+
     /** Dem so booking theo tung trang thai, tra du moi gia tri enum ke ca 0 - xem Javadoc BookingFacade.countBookingsByStatus(). */
     @Override
     public Map<BookingStatus, Long> countBookingsByStatus() {
@@ -987,6 +1087,6 @@ class BookingFacadeImpl implements BookingFacade {
                 taskerNetAmount, booking.getCreatedAt(), booking.getCompletedAt(), checkoutUrl, escrowExpiresAt,
                 escrowStatus, booking.getCompletedAt(), booking.getComplaintDeadlineAt(), booking.getReworkDueAt(),
                 booking.getReworkSubmittedAt(), booking.getReworkReviewDueAt(), booking.getReworkCount(),
-                reviewWindowEndsAt, refundCompletedAt);
+                reviewWindowEndsAt, refundCompletedAt, booking.getCancellationReason());
     }
 }

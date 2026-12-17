@@ -38,6 +38,11 @@ public record SystemParametersResponse(
         long rescheduleProposalExpiryLeadMinutes,
         // Them 2026-11-16 (V119) - Tasker chi bam duoc "Bat dau di chuyen" khi con toi da so phut nay toi gio hen (mac dinh 180);
         // FE dung de vo hieu hoa nut va hien gio mo khoa, khong hardcode.
-        long bookingStartMovingLeadMinutes
+        long bookingStartMovingLeadMinutes,
+        // Them 2026-12-17 (V152) - Tasker con CONFIRMED qua gio hen bao nhieu phut (mac dinh 30) thi bi canh bao
+        // (BOOKING_NO_SHOW_WARNING), va qua gio hen bao nhieu gio (mac dinh 2) thi Poster huy duoc vi khong den
+        // (cancel-no-show); FE dung de hien canh bao/tinh moc nut, khong hardcode.
+        long bookingNoShowWarningMinutes,
+        long bookingNoShowCancelHours
 ) {
 }

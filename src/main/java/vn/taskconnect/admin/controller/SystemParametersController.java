@@ -38,6 +38,7 @@ public class SystemParametersController {
                 adminFacade.getChatVoiceMaxSizeMb(), adminFacade.getEscrowPaymentTimeoutMinutes(),
                 adminFacade.getBookingConflictWindowMinutes(), adminFacade.getTaskMinLeadMinutes(),
                 adminFacade.getTaskExpiryGraceHours(), adminFacade.getTaskUrgentWindowHours(),
-                adminFacade.getRescheduleProposalExpiryLeadMinutes(), adminFacade.getBookingStartMovingLeadMinutes()));
+                adminFacade.getRescheduleProposalExpiryLeadMinutes(), adminFacade.getBookingStartMovingLeadMinutes(),
+                adminFacade.getBookingNoShowWarningMinutes(), adminFacade.getBookingNoShowCancelHours()));
     }
 }

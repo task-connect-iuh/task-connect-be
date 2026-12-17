@@ -384,4 +384,45 @@ public interface BookingFacade {
      * (2026-11-09). Rong neu khong co booking nao het han.
      */
     List<BookingSummary> findReviewWindowExpired(int limit);
+
+    /**
+     * Toi da {@code limit} booking dang CONFIRMED/MOVING va da qua
+     * AdminFacade.getBookingNoShowCancelHours() gio ke tu scheduledAt ma Tasker van chua bam "Toi
+     * da den noi" - BookingNoShowAutoCancelJob dung de tim viec can tu dong huy (V152, 2026-12-17).
+     * Cu nhat truoc. Rong neu khong co booking nao qua han.
+     */
+    List<BookingSummary> findNoShowCancelDue(int limit);
+
+    /**
+     * He thong tu dong huy vi Tasker khong den gio hen - CONFIRMED/MOVING -> CANCELLED
+     * (cancellationReason = TASKER_NO_SHOW), hoan tien (khong phai FEE_ONLY_ESCROW) VA ghi nhan 1
+     * vi pham cho Tasker qua UserFacade.recordViolation() (Booking -> User, dong bo, V152,
+     * 2026-12-17). CHI goi tu BookingNoShowAutoCancelJob. Nem BOOKING_NOT_FOUND neu bookingId
+     * khong ton tai, BOOKING_NOT_IN_NO_SHOW_STAGE neu booking khong con dang CONFIRMED/MOVING
+     * (race voi job - caller tu bat va bo qua, cung quy uoc voi autoConfirmCompletion()).
+     */
+    BookingSummary cancelNoShowAutomatically(UUID bookingId);
+
+    /**
+     * Poster chu dong bam "Huỷ booking" vi Tasker khong den gio hen - CHO PHEP ngay sau khi qua
+     * scheduledAt (KHONG cho den het AdminFacade.getBookingNoShowCancelHours(), quyet dinh nguoi
+     * dung 2026-12-17 - do la cua so cho rieng auto-cancel cua he thong). Cung logic voi
+     * cancelNoShowAutomatically() (hoan tien, ghi vi pham) nhung co actingPosterId. Nem
+     * BOOKING_NOT_FOUND neu application chua tung duoc chon o UC11, FORBIDDEN neu actingPosterId
+     * khong phai poster cua booking nay, BOOKING_NOT_YET_DUE_FOR_NO_SHOW neu chua qua scheduledAt,
+     * BOOKING_NOT_IN_NO_SHOW_STAGE neu booking khong con dang CONFIRMED/MOVING.
+     */
+    BookingSummary cancelForNoShowByPoster(UUID applicationId, UUID actingPosterId);
+
+    /**
+     * Tasker tu huy giua chung khi dang MOVING/ARRIVED/WORKING (V152, 2026-12-17, quyet dinh nguoi
+     * dung) - CANCELLED TRUC TIEP (khong mo lai Task ve OPEN, cung tinh than voi cancelByPoster()).
+     * Hoan tien: FEE_ONLY_ESCROW khong hoan (2 ben chua chi tra cho nhau qua he thong); cac
+     * phuong thuc con lai he thong tra lai cho Poster (paymentFacade.refund(), cung co che voi
+     * cancelByPoster()). Ghi nhan 1 vi pham cho chinh Tasker nay qua UserFacade.recordViolation()
+     * - CUNG trong so vi pham voi khong den gio hen (quyet dinh nguoi dung). Nem BOOKING_NOT_FOUND
+     * neu application chua tung duoc chon o UC11, FORBIDDEN neu actingTaskerId khong phai tasker
+     * cua booking nay, BOOKING_NOT_IN_MID_JOB_STAGE neu booking khong dang MOVING/ARRIVED/WORKING.
+     */
+    BookingSummary cancelMidJobByTasker(UUID applicationId, UUID actingTaskerId);
 }

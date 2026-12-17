@@ -134,6 +134,22 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
     List<Booking> findByTaskerIdAndStatusInAndScheduledAtGreaterThanAndScheduledAtLessThanAndTaskIdNot(
             UUID taskerId, Collection<BookingStatus> statuses, Instant from, Instant to, UUID excludedTaskId);
 
+    /**
+     * Ung vien canh bao "khong den gio hen" cua BookingNoShowWarningJob (V152, 2026-12-17): dang
+     * CONFIRMED/MOVING, chua tung canh bao, gio hen da qua cutoff
+     * (now - booking_no_show_warning_minutes).
+     */
+    List<Booking> findByStatusInAndNoShowWarnedAtIsNullAndScheduledAtLessThan(Collection<BookingStatus> statuses,
+            Instant cutoff);
+
+    /**
+     * Ung vien tu dong huy "khong den gio hen" cua BookingNoShowAutoCancelJob (V152, 2026-12-17):
+     * dang CONFIRMED/MOVING, gio hen da qua cutoff (now - booking_no_show_cancel_hours), cu nhat
+     * truoc.
+     */
+    List<Booking> findByStatusInAndScheduledAtLessThanOrderByScheduledAtAsc(Collection<BookingStatus> statuses,
+            Instant cutoff, Pageable pageable);
+
     /** Dem so booking theo tung trang thai - dung cho AdminDashboardService (donut "Phan bo trang thai Booking"). */
     @Query("select b.status as status, count(b) as cnt from Booking b group by b.status")
     List<BookingStatusCount> countByStatusGrouped();

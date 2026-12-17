@@ -153,5 +153,17 @@ public enum NotificationType {
     COMPLAINT_PROPOSAL_REJECTED,
 
     /** Admin vua ra ket luan cho 1 khieu nai dang ARBITRATION (ComplaintFacadeImpl.giveVerdict(), 2026-11-17) - bao CA Poster lan Tasker (2 dong rieng, cung type). */
-    COMPLAINT_VERDICT_GIVEN
+    COMPLAINT_VERDICT_GIVEN,
+
+    /** Da qua booking_no_show_warning_minutes sau scheduledAt ma Tasker chua bam "Toi da den noi" (BookingNoShowWarningJob, V152, 2026-12-17) - chi bao Tasker. */
+    BOOKING_NO_SHOW_WARNING,
+
+    /** Booking vua bi huy vi Tasker khong den gio hen - he thong tu dong huy (BookingNoShowAutoCancelJob) HOAC Poster tu bam "Huy booking" sau gio hen (BookingFacadeImpl.cancelForNoShowByPoster(), V152, 2026-12-17) - chi bao Poster. */
+    BOOKING_CANCELLED_NO_SHOW,
+
+    /** Tasker vua bi ghi nhan 1 vi pham (khong den gio hen hoac tu huy giua chung) - noi dung khac nhau tuy canh bao lan dau hay khoa 3 ngay (UserFacade.recordViolation(), V152, 2026-12-17) - chi bao Tasker. */
+    TASKER_VIOLATION_RECORDED,
+
+    /** Booking vua bi Tasker tu huy giua chung (MOVING/ARRIVED/WORKING) vi ly do ca nhan (BookingFacadeImpl.cancelMidJobByTasker(), V152, 2026-12-17) - chi bao Poster. */
+    BOOKING_CANCELLED_MID_JOB
 }

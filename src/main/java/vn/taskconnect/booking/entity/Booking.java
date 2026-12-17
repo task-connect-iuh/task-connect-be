@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import vn.taskconnect.booking.api.BookingStatus;
+import vn.taskconnect.booking.api.CancellationReason;
 import vn.taskconnect.booking.api.PaymentMethod;
 
 /**
@@ -126,6 +127,17 @@ public class Booking {
     @Column(name = "rework_count", nullable = false)
     private int reworkCount;
 
+    // Ly do huy (V152, 2026-12-17) - null neu status != CANCELLED. Backfill cho cac dong CANCELLED tao truoc V152 o
+    // chinh migration do (xem V152__add_booking_cancellation_reason_and_no_show_columns.sql).
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cancellation_reason", length = 30)
+    private CancellationReason cancellationReason;
+
+    // Thoi diem da gui canh bao "chua den gio hen" (V152, BookingNoShowWarningJob) cho scheduledAt HIEN TAI; null =
+    // chua canh bao. updateScheduledAt() xoa ve null khi gio hen doi, cung quy uoc voi reminderSentAt.
+    @Column(name = "no_show_warned_at")
+    private Instant noShowWarnedAt;
+
     protected Booking() {
         // JPA
     }
@@ -221,6 +233,7 @@ public class Booking {
             throw new IllegalStateException("Booking " + id + " khong o trang thai PENDING_ESCROW.");
         }
         this.status = BookingStatus.CANCELLED;
+        this.cancellationReason = CancellationReason.ESCROW_PAYMENT_EXPIRED;
         this.updatedAt = now;
     }
 
@@ -233,6 +246,7 @@ public class Booking {
     public void updateScheduledAt(Instant scheduledAt, Instant now) {
         if (scheduledAt == null || !scheduledAt.equals(this.scheduledAt)) {
             this.reminderSentAt = null;
+            this.noShowWarnedAt = null;
         }
         this.scheduledAt = scheduledAt;
         this.updatedAt = now;
@@ -330,6 +344,56 @@ public class Booking {
             throw new IllegalStateException("Booking " + id + " khong o trang thai CONFIRMED.");
         }
         this.status = BookingStatus.CANCELLED;
+        this.cancellationReason = CancellationReason.POSTER_CANCELLED;
+        this.updatedAt = now;
+    }
+
+    /**
+     * He thong tu dong huy (BookingNoShowAutoCancelJob) HOAC Poster tu bam "Huy booking" SAU KHI
+     * da qua scheduledAt (tinh nang moi, quyet dinh nguoi dung 2026-12-09, DAO NGUOC huong kiem
+     * tra cua cancelByPoster() - o do Poster chi duoc huy TRUOC gio hen qua con) - CONFIRMED/
+     * MOVING -> CANCELLED vi Tasker khong bam "Toi da den noi" dung han. Guard DAU TIEN cua entity
+     * nay kiem tra NHIEU trang thai cung luc: Tasker co the da bam "Bat dau di chuyen" (MOVING)
+     * nhung van chua den noi khi bi huy; tu ARRIVED tro di (da bam "Toi da den noi") khong con la
+     * no-show nua, KHONG duoc goi method nay. Dieu kien "da qua gio hen bao lau" (canh bao 30
+     * phut/huy 2h mac dinh, hoac Poster bam sau khi qua scheduledAt) do BookingFacadeImpl kiem
+     * tra TRUOC khi goi, khong lap lai o day.
+     */
+    public void cancelForNoShow(Instant now) {
+        if (status != BookingStatus.CONFIRMED && status != BookingStatus.MOVING) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai CONFIRMED/MOVING.");
+        }
+        this.status = BookingStatus.CANCELLED;
+        this.cancellationReason = CancellationReason.TASKER_NO_SHOW;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Tasker tu huy giua chung booking vi ly do ca nhan (khong du chuyen mon, viec dot xuat... -
+     * tinh nang moi, quyet dinh nguoi dung 2026-12-09) - MOVING/ARRIVED/WORKING -> CANCELLED
+     * THANG, KHONG mo lai Task ve OPEN de ghep Tasker khac (giong cancelByPoster()). Guard da
+     * trang thai THU HAI cua entity nay (sau cancelForNoShow()). Hoan tien theo PaymentMethod va
+     * ghi nhan vi pham Tasker la trach nhiem cua BookingFacadeImpl, khong lam o day.
+     */
+    public void cancelMidJobByTasker(Instant now) {
+        if (status != BookingStatus.MOVING && status != BookingStatus.ARRIVED && status != BookingStatus.WORKING) {
+            throw new IllegalStateException("Booking " + id + " khong o trang thai MOVING/ARRIVED/WORKING.");
+        }
+        this.status = BookingStatus.CANCELLED;
+        this.cancellationReason = CancellationReason.TASKER_CANCELLED_MID_JOB;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Danh dau da gui canh bao "chua den gio hen" cho scheduledAt hien tai (BookingNoShowWarningJob,
+     * tinh nang moi) - cung quy uoc voi markReminderSent(). Nem IllegalStateException neu da canh
+     * bao roi.
+     */
+    public void markNoShowWarned(Instant now) {
+        if (noShowWarnedAt != null) {
+            throw new IllegalStateException("Booking " + id + " da duoc canh bao khong den gio hen.");
+        }
+        this.noShowWarnedAt = now;
         this.updatedAt = now;
     }
 
@@ -584,5 +648,15 @@ public class Booking {
     /** So lan da lam lai (toi da 1, quyet dinh nguoi dung). */
     public int getReworkCount() {
         return reworkCount;
+    }
+
+    /** Ly do huy (V152), null neu status != CANCELLED hoac booking tao truoc V152 va chua co du lieu de backfill. */
+    public CancellationReason getCancellationReason() {
+        return cancellationReason;
+    }
+
+    /** Thoi diem da gui canh bao "chua den gio hen" cho scheduledAt hien tai, null neu chua canh bao (xem markNoShowWarned()). */
+    public Instant getNoShowWarnedAt() {
+        return noShowWarnedAt;
     }
 }

@@ -17,6 +17,9 @@ import vn.taskconnect.notification.api.NotificationRecipientRole;
 import vn.taskconnect.notification.api.NotificationType;
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingCancelledByPosterNotice;
+import vn.taskconnect.notification.api.dto.BookingCancelledMidJobNotice;
+import vn.taskconnect.notification.api.dto.BookingCancelledNoShowNotice;
+import vn.taskconnect.notification.api.dto.BookingNoShowWarningNotice;
 import vn.taskconnect.notification.api.dto.EscrowPaymentExpiredNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingScheduleReminderNotice;
@@ -60,6 +63,7 @@ import vn.taskconnect.notification.api.dto.TaskUrgentNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
 import vn.taskconnect.notification.api.dto.TaskInviteNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
+import vn.taskconnect.notification.api.dto.TaskerViolationRecordedNotice;
 import vn.taskconnect.notification.entity.NotificationItem;
 import vn.taskconnect.notification.infrastructure.EmailDeliveryException;
 import vn.taskconnect.notification.infrastructure.EmailOtpTemplate;
@@ -644,6 +648,41 @@ class NotificationFacadeImpl implements NotificationFacade {
         recordComplaint(notice.recipientAccountId(), NotificationType.COMPLAINT_VERDICT_GIVEN,
                 notice.recipientRole(), "Admin đã ra kết luận khiếu nại", body, notice.complaintId(),
                 "REFUND_POSTER".equals(notice.verdictType()));
+    }
+
+    @Override
+    public void notifyBookingNoShowWarning(BookingNoShowWarningNotice notice) {
+        record(notice.taskerId(), NotificationType.BOOKING_NO_SHOW_WARNING,
+                "Bạn chưa báo đã đến nơi cho \"" + notice.taskTitle() + "\"",
+                "Đã quá giờ hẹn. Hãy bấm \"Tôi đã đến nơi\" ngay khi có mặt để tránh bị huỷ lịch hẹn.",
+                notice.taskId(), notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyBookingCancelledNoShow(BookingCancelledNoShowNotice notice) {
+        record(notice.posterId(), NotificationType.BOOKING_CANCELLED_NO_SHOW,
+                "\"" + notice.taskTitle() + "\" đã bị huỷ vì Tasker không đến",
+                "Tasker không đến đúng giờ hẹn. Lịch hẹn đã được huỷ và tiền đã được xử lý hoàn trả theo phương thức thanh toán.",
+                notice.taskId(), notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyTaskerViolationRecorded(TaskerViolationRecordedNotice notice) {
+        String body = notice.sanctioned()
+                ? "Đây là vi phạm thứ 2 trở lên trong vòng 1 tháng gần đây. Tài khoản bị khoá nhận việc mới đến "
+                        + FEE_DUE_FORMAT.format(notice.sanctionedUntil()) + "."
+                : "Đây là lần đầu tiên. Lần vi phạm tiếp theo trong vòng 1 tháng tới sẽ bị khoá nhận việc mới 3 ngày.";
+        record(notice.taskerId(), NotificationType.TASKER_VIOLATION_RECORDED,
+                "Bạn vừa bị ghi nhận 1 vi phạm cho \"" + notice.taskTitle() + "\"",
+                body, notice.taskId(), notice.applicationId(), false);
+    }
+
+    @Override
+    public void notifyBookingCancelledMidJob(BookingCancelledMidJobNotice notice) {
+        record(notice.posterId(), NotificationType.BOOKING_CANCELLED_MID_JOB,
+                "\"" + notice.taskTitle() + "\" đã bị Tasker huỷ giữa chừng",
+                "Tasker đã tự huỷ lịch hẹn khi đang thực hiện công việc. Tiền đã được xử lý hoàn trả theo phương thức thanh toán.",
+                notice.taskId(), notice.applicationId(), false);
     }
 
     @Override

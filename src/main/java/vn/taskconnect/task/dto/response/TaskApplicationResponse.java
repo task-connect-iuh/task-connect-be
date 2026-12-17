@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import vn.taskconnect.booking.api.BookingStatus;
+import vn.taskconnect.booking.api.CancellationReason;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
@@ -54,6 +55,10 @@ import vn.taskconnect.task.api.TaskApplicationStatus;
  * BookingSummary.escrowStatus), va luon null voi FEE_ONLY_ESCROW (luong tien mat khong co hold).
  * refundCompletedAt them (bao cao nguoi dung 2026-11-26) - lay thang tu BookingSummary.refundCompletedAt,
  * khac null khi escrowStatus=REFUNDED VA PayOS da chi tien hoan xong (doi chieu boi EscrowRefundPayoutJob).
+ * cancellationReason them (V152, 2026-12-17, quyet dinh nguoi dung) - lay thang tu
+ * BookingSummary.cancellationReason, chi khac null khi bookingStatus = CANCELLED. Phan biet ro 4 ly do
+ * huy (ESCROW_PAYMENT_EXPIRED/POSTER_CANCELLED/TASKER_NO_SHOW/TASKER_CANCELLED_MID_JOB) de FE hien dung
+ * noi dung the "Booking da huy" thay vi gop chung mot cau chung chung.
  */
 public record TaskApplicationResponse(
         UUID id,
@@ -85,6 +90,7 @@ public record TaskApplicationResponse(
         Instant reworkSubmittedAt,
         Instant reworkReviewDueAt,
         int reworkCount,
-        Instant refundCompletedAt
+        Instant refundCompletedAt,
+        CancellationReason cancellationReason
 ) {
 }
