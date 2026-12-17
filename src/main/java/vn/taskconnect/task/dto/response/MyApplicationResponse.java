@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import vn.taskconnect.booking.api.BookingStatus;
+import vn.taskconnect.booking.api.CancellationReason;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.task.api.SuppliesStatus;
 import vn.taskconnect.task.api.TaskApplicationInitiator;
@@ -73,6 +74,10 @@ import vn.taskconnect.user.api.LocationType;
  * ChatFacade.findPendingRescheduleProposals(). null khi khong co de xuat nao, HOAC de xuat do chinh
  * Tasker tao (luc do la Poster phai tra loi, khong phai viec cua Tasker). Dung de the "Viec cua
  * toi" ghi ro "Nguoi dang de xuat doi gio sang ..." va dua viec vao tab "Can ban xu ly".
+ * cancellationReason them (V152, 2026-12-17, quyet dinh nguoi dung) - cung nguon du lieu voi
+ * TaskApplicationResponse.cancellationReason ben phia Poster (BookingSummary.cancellationReason), chi
+ * khac null khi bookingStatus = CANCELLED. Dung de Tasker biet booking bi huy vi ly do gi
+ * (vd TASKER_NO_SHOW/TASKER_CANCELLED_MID_JOB la do chinh Tasker, ghi nhan vi pham).
  */
 public record MyApplicationResponse(
         UUID applicationId,
@@ -131,6 +136,7 @@ public record MyApplicationResponse(
         Instant reworkDueAt,
         Instant reworkSubmittedAt,
         Instant reworkReviewDueAt,
-        int reworkCount
+        int reworkCount,
+        CancellationReason cancellationReason
 ) {
 }

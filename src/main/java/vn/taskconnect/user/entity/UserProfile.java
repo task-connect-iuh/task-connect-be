@@ -7,6 +7,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -92,9 +93,21 @@ public class UserProfile {
     private KycStatus kycStatus;
 
     // Khoa nhan viec moi den thoi diem nay - Admin set qua ComplaintFacade.giveVerdict() khi
-    // co sanctionDays, null neu khong dang bi che tai. Xem V102__add_sanctioned_until_to_user_profiles.sql.
+    // co sanctionDays, HOAC he thong tu dong set qua recordViolation() (V152), null neu khong
+    // dang bi che tai. Xem V102__add_sanctioned_until_to_user_profiles.sql.
     @Column(name = "sanctioned_until")
     private Instant sanctionedUntil;
+
+    // So lan Tasker vi pham (khong den gio hen / tu huy giua chung booking, cung tinh 1 loai -
+    // quyet dinh nguoi dung) ke tu lan reset gan nhat - V152, 2026-12-17. Reset ve 0 (coi nhu
+    // chua tung vi pham) khi lastViolationAt da qua 1 thang, xem recordViolation().
+    @Column(name = "violation_count", nullable = false)
+    private int violationCount;
+
+    // Thoi diem vi pham gan nhat (V152), null neu chua tung vi pham - dung tinh "da qua 1 thang
+    // chua" o recordViolation().
+    @Column(name = "last_violation_at")
+    private Instant lastViolationAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -249,6 +262,44 @@ public class UserProfile {
     /** Thoi diem het che tai nhan viec, null neu khong dang bi khoa. */
     public Instant getSanctionedUntil() {
         return sanctionedUntil;
+    }
+
+    /**
+     * Ghi nhan 1 vi pham (khong den gio hen / tu huy giua chung booking - cung tinh 1 loai, quyet
+     * dinh nguoi dung, V152, 2026-12-17) va tra ve co bi khoa lan nay khong. Bo dem ve 1 (coi nhu
+     * lan dau) neu lastViolationAt null HOAC da qua resetWindow ke tu lan do; nguoc lai (vi pham
+     * thu 2 tro di TRONG resetWindow) tang dem va khoa sanctionDuration ke tu bay gio -
+     * sanctionedUntil lay MOC XA HON giua gia tri hien tai va (now + sanctionDuration), KHONG BAO
+     * GIO rut ngan 1 che tai dang dai hon da ap (vd Admin phan xu khieu nai qua sanctionUntil()).
+     * Vi pham dau tien (count == 1) CHI canh bao, khong khoa - khong escalation theo so lan tiep
+     * theo trong cung resetWindow (luon dung sanctionDuration, khong tang them).
+     */
+    public boolean recordViolation(Instant now, Duration resetWindow, Duration sanctionDuration) {
+        if (lastViolationAt == null || lastViolationAt.isBefore(now.minus(resetWindow))) {
+            this.violationCount = 1;
+        } else {
+            this.violationCount++;
+        }
+        this.lastViolationAt = now;
+        this.updatedAt = now;
+        boolean sanctioned = violationCount >= 2;
+        if (sanctioned) {
+            Instant candidate = now.plus(sanctionDuration);
+            if (sanctionedUntil == null || candidate.isAfter(sanctionedUntil)) {
+                this.sanctionedUntil = candidate;
+            }
+        }
+        return sanctioned;
+    }
+
+    /** So lan vi pham ke tu lan reset gan nhat (xem recordViolation()). */
+    public int getViolationCount() {
+        return violationCount;
+    }
+
+    /** Thoi diem vi pham gan nhat, null neu chua tung vi pham. */
+    public Instant getLastViolationAt() {
+        return lastViolationAt;
     }
 
     /** Thoi diem tao ho so lan dau, khong doi sau do. */

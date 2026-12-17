@@ -39,6 +39,7 @@ import vn.taskconnect.payment.api.dto.EscrowHoldSummary;
 import vn.taskconnect.task.api.TaskFacade;
 import vn.taskconnect.task.api.TaskStatus;
 import vn.taskconnect.task.api.dto.TaskSummary;
+import vn.taskconnect.user.api.UserFacade;
 
 /**
  * Unit test thuan tuy cho BookingFacadeImpl.createFromApplication() - trong tam vao
@@ -60,11 +61,12 @@ class BookingFacadeImplTest {
     private final TaskFacade taskFacade = mock(TaskFacade.class);
     private final PaymentFacade paymentFacade = mock(PaymentFacade.class);
     private final AdminFacade adminFacade = mock(AdminFacade.class);
+    private final UserFacade userFacade = mock(UserFacade.class);
     private final BookingRealtimePublisher realtimePublisher = mock(BookingRealtimePublisher.class);
     private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
     private final BookingFacadeImpl facade = new BookingFacadeImpl(
-            bookingRepository, taskFacade, paymentFacade, adminFacade, realtimePublisher, eventPublisher, clock);
+            bookingRepository, taskFacade, paymentFacade, adminFacade, userFacade, realtimePublisher, eventPublisher, clock);
 
     {
         // createFromApplication() doc 2 tham so nay 1 LAN de chot (snapshot) vao booking moi

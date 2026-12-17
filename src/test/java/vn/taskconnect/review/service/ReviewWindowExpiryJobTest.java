@@ -53,7 +53,7 @@ class ReviewWindowExpiryJobTest {
     private BookingSummary expiredBooking(UUID applicationId) {
         return new BookingSummary(UUID.randomUUID(), applicationId, UUID.randomUUID(), POSTER_ID, TASKER_ID, 500_000L,
                 PaymentMethod.FULL_ESCROW, BookingStatus.COMPLETED, NOW, 40_000L, 460_000L, NOW, NOW, null, null,
-                null, NOW, null, null, null, null, 0, NOW, null);
+                null, NOW, null, null, null, null, 0, NOW, null, null);
     }
 
     /** TransactionTemplate can getTransaction() tra ve status khac null de chay callback. */

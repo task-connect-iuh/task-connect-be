@@ -140,4 +140,18 @@ public interface AdminFacade {
 
     /** So ngay ke tu luc cong viec hoan tat de hai ben gui danh gia, doc tu tham so "review_window_days"; het han thi dong chat/Task va khoa gui danh gia. */
     long getReviewWindowDays();
+
+    /**
+     * So phut sau scheduledAt de canh bao Tasker chua bam "Toi da den noi", doc tu tham so
+     * "booking_no_show_warning_minutes" (V152, 2026-12-17, quyet dinh nguoi dung - mac dinh 30).
+     */
+    long getBookingNoShowWarningMinutes();
+
+    /**
+     * So gio sau scheduledAt de he thong TU DONG huy booking neu Tasker van chua bam "Toi da den
+     * noi", doc tu tham so "booking_no_show_cancel_hours" (V152, 2026-12-17, quyet dinh nguoi
+     * dung - mac dinh 2). KHONG dung cho nut huy thu cong cua Poster (xem Javadoc
+     * BookingFacade.cancelForNoShowByPoster()).
+     */
+    long getBookingNoShowCancelHours();
 }

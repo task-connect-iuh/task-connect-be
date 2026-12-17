@@ -54,6 +54,8 @@ class AdminFacadeImpl implements AdminFacade {
     private static final String KEY_TASK_URGENT_WINDOW_HOURS = "task_urgent_window_hours";
     private static final String KEY_BOOKING_AUTO_CONFIRM_WINDOW_HOURS = "booking_auto_confirm_window_hours";
     private static final String KEY_TASK_URGENT_MAX_RECIPIENTS = "task_urgent_max_recipients";
+    private static final String KEY_BOOKING_NO_SHOW_WARNING_MINUTES = "booking_no_show_warning_minutes";
+    private static final String KEY_BOOKING_NO_SHOW_CANCEL_HOURS = "booking_no_show_cancel_hours";
 
     private final AdminSystemParameterRepository repository;
     private final SystemParameterRepository systemParameterRepository;
@@ -398,6 +400,37 @@ class AdminFacadeImpl implements AdminFacade {
             throw new IllegalStateException("Tham so " + KEY_REVIEW_WINDOW_DAYS + " phai > 0: " + days);
         }
         return days;
+    }
+
+    /**
+     * Doc va parse "booking_no_show_warning_minutes" (V152, 2026-12-17) thanh so phut - nem
+     * IllegalStateException neu khong duong. BookingNoShowWarningJob dung canh bao Tasker chua
+     * bam "Toi da den noi" sau scheduledAt + so phut nay (mac dinh 30).
+     */
+    @Override
+    public long getBookingNoShowWarningMinutes() {
+        long minutes = Long.parseLong(requireParam(KEY_BOOKING_NO_SHOW_WARNING_MINUTES));
+        if (minutes <= 0) {
+            throw new IllegalStateException("Tham so " + KEY_BOOKING_NO_SHOW_WARNING_MINUTES + " phai > 0: " + minutes);
+        }
+        return minutes;
+    }
+
+    /**
+     * Doc va parse "booking_no_show_cancel_hours" (V152, 2026-12-17) thanh so gio - nem
+     * IllegalStateException neu khong duong. CHI dung cho BookingNoShowAutoCancelJob (he thong tu
+     * dong huy booking khi Tasker chua bam "Toi da den noi" sau scheduledAt + so gio nay, mac dinh
+     * 2) - KHONG dung cho nut "Huy booking" thu cong cua Poster: Poster duoc bam ngay sau khi qua
+     * scheduledAt (quyet dinh nguoi dung), khong phai cho het cua so nay (xem
+     * BookingFacadeImpl.cancelForNoShowByPoster()).
+     */
+    @Override
+    public long getBookingNoShowCancelHours() {
+        long hours = Long.parseLong(requireParam(KEY_BOOKING_NO_SHOW_CANCEL_HOURS));
+        if (hours <= 0) {
+            throw new IllegalStateException("Tham so " + KEY_BOOKING_NO_SHOW_CANCEL_HOURS + " phai > 0: " + hours);
+        }
+        return hours;
     }
 
     /** Doc gia tri chuoi tho cua 1 tham so - nem IllegalStateException neu chua seed (loi cau hinh, khong phai loi nguoi dung). */

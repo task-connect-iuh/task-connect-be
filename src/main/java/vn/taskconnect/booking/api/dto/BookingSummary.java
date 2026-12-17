@@ -3,6 +3,7 @@ package vn.taskconnect.booking.api.dto;
 import java.time.Instant;
 import java.util.UUID;
 import vn.taskconnect.booking.api.BookingStatus;
+import vn.taskconnect.booking.api.CancellationReason;
 import vn.taskconnect.booking.api.PaymentMethod;
 import vn.taskconnect.payment.api.EscrowHoldStatus;
 
@@ -42,6 +43,10 @@ import vn.taskconnect.payment.api.EscrowHoldStatus;
  * Javadoc EscrowRefundPayoutJob/PaymentFacadeImpl.payoutEscrowRefund()). Truoc day FE chi biet
  * "dang hoan tien" vo thoi han vi job chi goi PayOS 1 lan roi khong bao gio kiem tra lai ket qua.
  * Null trong moi truong hop khac (bao gom REFUNDED nhung chua doi chieu xong).
+ *
+ * <p>cancellationReason them V152 (2026-12-17) - ly do huy, chi khac null khi status = CANCELLED
+ * (xem Javadoc CancellationReason). Dung de FE phan biet 4 ly do huy khac nhau, bao gom ca luong
+ * FEE_ONLY_ESCROW (khong co escrowStatus de suy ra nhu FULL_ESCROW).
  */
 public record BookingSummary(
         UUID id,
@@ -68,6 +73,7 @@ public record BookingSummary(
         Instant reworkReviewDueAt,
         int reworkCount,
         Instant reviewWindowEndsAt,
-        Instant refundCompletedAt
+        Instant refundCompletedAt,
+        CancellationReason cancellationReason
 ) {
 }

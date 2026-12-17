@@ -300,6 +300,13 @@ public enum ErrorCode {
             "Booking này không ở trạng thái đang làm lại."),
     BOOKING_CANCELLATION_WINDOW_EXPIRED("BKG-409-BOOKING_CANCELLATION_WINDOW_EXPIRED", HttpStatus.CONFLICT,
             "Đã quá gần giờ hẹn, không thể huỷ lịch hẹn nữa."),
+    // V152 (2026-12-17): nut huy "khong den gio hen" cua Poster chi mo sau khi qua scheduledAt.
+    BOOKING_NOT_YET_DUE_FOR_NO_SHOW("BKG-409-BOOKING_NOT_YET_DUE_FOR_NO_SHOW", HttpStatus.CONFLICT,
+            "Chưa đến giờ hẹn, chưa thể huỷ vì lý do Tasker không đến."),
+    BOOKING_NOT_IN_NO_SHOW_STAGE("BKG-409-BOOKING_NOT_IN_NO_SHOW_STAGE", HttpStatus.CONFLICT,
+            "Booking này không còn ở trạng thái có thể huỷ vì không đến giờ hẹn."),
+    BOOKING_NOT_IN_MID_JOB_STAGE("BKG-409-BOOKING_NOT_IN_MID_JOB_STAGE", HttpStatus.CONFLICT,
+            "Booking này không ở trạng thái đang thực hiện giữa chừng."),
 
     // --- RVW ---
     TASK_NOT_COMPLETED("RVW-409-TASK_NOT_COMPLETED", HttpStatus.CONFLICT,

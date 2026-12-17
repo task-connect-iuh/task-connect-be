@@ -352,6 +352,31 @@ public final class ChatSystemMessages {
     public static final String BOOKING_AUTO_CONFIRMED =
             "Hệ thống đã tự động xác nhận hoàn tất công việc do người đăng không phản hồi trong thời hạn quy định.";
 
+    /**
+     * SYSTEM message khi Poster tu bam "Huy booking" SAU khi da qua gio hen vi Tasker chua bam "Toi
+     * da den noi" (V152, 2026-12-17, quyet dinh nguoi dung) - xem Javadoc
+     * BookingFacade.cancelForNoShowByPoster().
+     */
+    public static String bookingCancelledForNoShowByPoster(String posterName) {
+        return posterName + " đã huỷ lịch hẹn vì Tasker không đến đúng giờ hẹn.";
+    }
+
+    /**
+     * SYSTEM message khi he thong tu dong huy booking vi qua han ma Tasker chua bam "Toi da den
+     * noi" (V152, 2026-12-17, quyet dinh nguoi dung) - hien cho CA HAI ben, cung mau
+     * BOOKING_AUTO_CONFIRMED.
+     */
+    public static final String BOOKING_CANCELLED_NO_SHOW_AUTOMATICALLY =
+            "Hệ thống đã tự động huỷ lịch hẹn này do Tasker không đến trong thời hạn quy định.";
+
+    /**
+     * SYSTEM message khi Tasker tu huy giua chung (MOVING/ARRIVED/WORKING) vi ly do ca nhan (V152,
+     * 2026-12-17, quyet dinh nguoi dung) - xem Javadoc BookingFacade.cancelMidJobByTasker().
+     */
+    public static String bookingCancelledMidJobByTasker(String taskerName) {
+        return taskerName + " đã huỷ lịch hẹn này giữa chừng.";
+    }
+
     /** Dinh dang tien theo .claude/rules/22-vietnamese-copy.md: dau cham ngan nghin, ky hieu ₫ sau co khoang trang. */
     private static String formatVnd(long amount) {
         return String.format("%,d", amount).replace(',', '.') + " ₫";

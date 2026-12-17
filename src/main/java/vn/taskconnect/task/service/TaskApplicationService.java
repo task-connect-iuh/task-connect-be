@@ -795,7 +795,8 @@ public class TaskApplicationService {
                             booking.map(BookingSummary::reworkDueAt).orElse(null),
                             booking.map(BookingSummary::reworkSubmittedAt).orElse(null),
                             booking.map(BookingSummary::reworkReviewDueAt).orElse(null),
-                            booking.map(BookingSummary::reworkCount).orElse(0));
+                            booking.map(BookingSummary::reworkCount).orElse(0),
+                            booking.map(BookingSummary::cancellationReason).orElse(null));
                 })
                 .toList();
     }
@@ -1295,6 +1296,53 @@ public class TaskApplicationService {
         return summary;
     }
 
+    /**
+     * Poster tu bam "Huy booking" SAU khi da qua gio hen vi Tasker chua bam "Toi da den noi" (V152,
+     * 2026-12-17, quyet dinh nguoi dung) - uy quyen thang cho BookingFacade.cancelForNoShowByPoster()
+     * (da tu kiem tra quyen/trang thai/gio hen, ghi vi pham Tasker trong CUNG transaction nay). Khong
+     * goi BookingFacade.payoutCancellationRefund() o day, cung pattern voi cancelBooking().
+     */
+    @Transactional
+    public BookingSummary cancelBookingForNoShow(UUID applicationId, UUID actingPosterId) {
+        BookingSummary summary = bookingFacade.cancelForNoShowByPoster(applicationId, actingPosterId);
+        chatFacade.postSystemMessageIfOpen(applicationId,
+                ChatSystemMessages.bookingCancelledForNoShowByPoster(resolveDisplayName(actingPosterId)));
+        return summary;
+    }
+
+    /**
+     * He thong tu dong huy booking vi qua han ma Tasker chua bam "Toi da den noi" (V152, 2026-12-17,
+     * quyet dinh nguoi dung) - goi tu BookingNoShowAutoCancelJob, KHONG co actingPosterId (khong ai
+     * dang nhap). Nhan bookingId (khong phai applicationId) vi job doc truc tiep
+     * BookingFacade.findNoShowCancelDue() chi co BookingSummary.id(); applicationId lay lai tu
+     * summary tra ve de gui SYSTEM message. Cung mau autoConfirmBookingCompletion(): SYSTEM message
+     * trung tinh cho CA HAI ben.
+     */
+    @Transactional
+    public BookingSummary autoCancelBookingForNoShow(UUID bookingId) {
+        BookingSummary summary = bookingFacade.cancelNoShowAutomatically(bookingId);
+        chatFacade.postSystemMessageIfOpen(summary.applicationId(),
+                ChatSystemMessages.BOOKING_CANCELLED_NO_SHOW_AUTOMATICALLY);
+        return summary;
+    }
+
+    /**
+     * Tasker tu huy giua chung (MOVING/ARRIVED/WORKING) vi ly do ca nhan (V152, 2026-12-17, quyet
+     * dinh nguoi dung) - uy quyen thang cho BookingFacade.cancelMidJobByTasker() (da tu kiem tra
+     * quyen/trang thai, doi escrow hold sang REFUNDED (tru FEE_ONLY_ESCROW)/ghi vi pham Tasker
+     * trong CUNG transaction nay - PaymentFacade.refund() CHI doi trang thai, KHONG goi PayOS).
+     * Controller goi tiep BookingFacade.payoutCancellationRefund() SAU khi method nay tra ve, cung
+     * pattern voi cancelBooking()/cancelBookingForNoShow() (buoc goi PayOS khong duoc nam trong
+     * transaction).
+     */
+    @Transactional
+    public BookingSummary cancelBookingMidJob(UUID applicationId, UUID actingTaskerId) {
+        BookingSummary summary = bookingFacade.cancelMidJobByTasker(applicationId, actingTaskerId);
+        chatFacade.postSystemMessageIfOpen(applicationId,
+                ChatSystemMessages.bookingCancelledMidJobByTasker(resolveDisplayName(actingTaskerId)));
+        return summary;
+    }
+
     /** Poster xac nhan ket qua lam lai dat yeu cau (2026-11-09) - uy quyen thang cho BookingFacade. */
     @Transactional
     public BookingSummary confirmRework(UUID applicationId, UUID actingPosterId) {
@@ -1445,7 +1493,8 @@ public class TaskApplicationService {
                 booking.map(BookingSummary::reworkSubmittedAt).orElse(null),
                 booking.map(BookingSummary::reworkReviewDueAt).orElse(null),
                 booking.map(BookingSummary::reworkCount).orElse(0),
-                booking.map(BookingSummary::refundCompletedAt).orElse(null));
+                booking.map(BookingSummary::refundCompletedAt).orElse(null),
+                booking.map(BookingSummary::cancellationReason).orElse(null));
     }
 
     /**

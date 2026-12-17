@@ -475,6 +475,25 @@ public class TaskApplicationController {
     }
 
     /**
+     * Tasker tu huy giua chung khi dang MOVING/ARRIVED/WORKING vi ly do ca nhan (V152, 2026-12-17,
+     * quyet dinh nguoi dung) - CANCELLED truc tiep, ghi vi pham cho chinh Tasker nay (xem Javadoc
+     * BookingFacade.cancelMidJobByTasker()). Cung pattern 2 buoc voi cancelBooking().
+     */
+    @PostMapping("/applications/{applicationId}/booking/cancel-mid-job")
+    @PreAuthorize("hasRole('TASKER')")
+    public ApiResponse<BookingSummary> cancelBookingMidJob(@AuthenticationPrincipal AuthenticatedPrincipal principal,
+            @PathVariable UUID applicationId) {
+        BookingSummary summary = applicationService.cancelBookingMidJob(applicationId, principal.accountId());
+        try {
+            bookingFacade.payoutCancellationRefund(applicationId);
+        } catch (BusinessException e) {
+            log.warn("Hoan tien tu dong cho Poster loi sau khi Tasker tu huy giua chung applicationId={}: {}",
+                    applicationId, e.getMessage());
+        }
+        return ApiResponse.ok(summary, "Đã huỷ lịch hẹn.");
+    }
+
+    /**
      * Tasker gui vi tri hien tai (2026-10-07) - goi dinh ky tu luc MOVING, dung de Poster thay
      * marker di chuyen live qua WebSocket (xem BookingLocationPublisher).
      */
@@ -548,6 +567,26 @@ public class TaskApplicationController {
                     e.getMessage());
         }
         return ApiResponse.ok(summary, "Đã huỷ lịch hẹn.");
+    }
+
+    /**
+     * Poster bam "Huy booking" vi Tasker khong den gio hen (V152, 2026-12-17, quyet dinh nguoi
+     * dung) - cho phep ngay sau khi qua scheduledAt (KHONG cho den het cua so tu dong huy cua he
+     * thong, xem Javadoc BookingFacade.cancelForNoShowByPoster()). Cung pattern 2 buoc voi
+     * cancelBooking().
+     */
+    @PostMapping("/applications/{applicationId}/booking/cancel-no-show")
+    @PreAuthorize("hasRole('TASK_POSTER')")
+    public ApiResponse<BookingSummary> cancelBookingForNoShow(
+            @AuthenticationPrincipal AuthenticatedPrincipal principal, @PathVariable UUID applicationId) {
+        BookingSummary summary = applicationService.cancelBookingForNoShow(applicationId, principal.accountId());
+        try {
+            bookingFacade.payoutCancellationRefund(applicationId);
+        } catch (BusinessException e) {
+            log.warn("Hoan tien tu dong cho Poster loi sau khi huy vi Tasker khong den gio hen applicationId={}: {}",
+                    applicationId, e.getMessage());
+        }
+        return ApiResponse.ok(summary, "Đã huỷ lịch hẹn vì Tasker không đến đúng giờ hẹn.");
     }
 
     /**

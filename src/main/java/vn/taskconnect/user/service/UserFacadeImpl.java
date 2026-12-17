@@ -1,6 +1,7 @@
 package vn.taskconnect.user.service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ import vn.taskconnect.user.api.dto.TaskerMatchCandidateSummary;
 import vn.taskconnect.user.api.dto.UrgentTaskerCandidate;
 import vn.taskconnect.user.api.dto.UserProfileSummary;
 import vn.taskconnect.user.api.dto.VerifiedIdentitySummary;
+import vn.taskconnect.user.api.dto.ViolationOutcome;
 import vn.taskconnect.user.entity.TaskerSkillProfile;
 import vn.taskconnect.user.entity.UserProfile;
 import vn.taskconnect.user.repository.KycVerificationRepository;
@@ -28,6 +30,11 @@ import vn.taskconnect.user.repository.UserProfileRepository;
 
 @Service
 class UserFacadeImpl implements UserFacade {
+
+    // Hang so co dinh (quyet dinh nguoi dung 2026-12-09), KHONG phai tham so Admin - cung quy uoc
+    // voi cua so 48h cua BookingFacadeImpl.submitRework().
+    private static final Duration VIOLATION_RESET_WINDOW = Duration.ofDays(30);
+    private static final Duration VIOLATION_SANCTION_DURATION = Duration.ofDays(3);
 
     private final UserProfileRepository profileRepository;
     private final ServiceCategoryRepository categoryRepository;
@@ -200,5 +207,17 @@ class UserFacadeImpl implements UserFacade {
     public void sanctionUntil(UUID accountId, Instant until) {
         profileRepository.findByAccountId(accountId)
                 .ifPresent(profile -> profile.sanctionUntil(until, clock.instant()));
+    }
+
+    /** Ghi nhan vi pham va tra ve ket qua che tai - xem Javadoc UserFacade. Khong lam gi neu chua co ho so (bat bien he thong). */
+    @Override
+    @Transactional
+    public ViolationOutcome recordViolation(UUID accountId, Instant now) {
+        return profileRepository.findByAccountId(accountId)
+                .map(profile -> {
+                    boolean sanctioned = profile.recordViolation(now, VIOLATION_RESET_WINDOW, VIOLATION_SANCTION_DURATION);
+                    return new ViolationOutcome(sanctioned, profile.getSanctionedUntil());
+                })
+                .orElse(new ViolationOutcome(false, null));
     }
 }

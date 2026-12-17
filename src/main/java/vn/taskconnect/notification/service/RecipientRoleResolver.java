@@ -28,7 +28,9 @@ class RecipientRoleResolver {
             NotificationType.TASK_OVERDUE,
             NotificationType.BOOKING_TASKER_MOVING,
             NotificationType.BOOKING_TASKER_ARRIVED,
-            NotificationType.EXTRA_COST_SUBMITTED);
+            NotificationType.EXTRA_COST_SUBMITTED,
+            NotificationType.BOOKING_CANCELLED_NO_SHOW,
+            NotificationType.BOOKING_CANCELLED_MID_JOB);
 
     /** Cac loai luon gui cho Tasker (gom ca KYC/chung chi - chi Tasker moi nop). */
     private static final Set<NotificationType> TASKER_TYPES = EnumSet.of(
@@ -47,7 +49,9 @@ class RecipientRoleResolver {
             NotificationType.KYC_REJECTED,
             NotificationType.CERTIFICATION_APPROVED,
             NotificationType.CERTIFICATION_REJECTED,
-            NotificationType.EXTRA_COST_REJECTED);
+            NotificationType.EXTRA_COST_REJECTED,
+            NotificationType.BOOKING_NO_SHOW_WARNING,
+            NotificationType.TASKER_VIOLATION_RECORDED);
 
     private final TaskFacade taskFacade;
 

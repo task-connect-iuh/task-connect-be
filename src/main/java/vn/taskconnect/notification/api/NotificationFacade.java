@@ -2,6 +2,9 @@ package vn.taskconnect.notification.api;
 
 import vn.taskconnect.notification.api.dto.BookingCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingCancelledByPosterNotice;
+import vn.taskconnect.notification.api.dto.BookingCancelledMidJobNotice;
+import vn.taskconnect.notification.api.dto.BookingCancelledNoShowNotice;
+import vn.taskconnect.notification.api.dto.BookingNoShowWarningNotice;
 import vn.taskconnect.notification.api.dto.BookingReportedCompletedNotice;
 import vn.taskconnect.notification.api.dto.BookingScheduleReminderNotice;
 import vn.taskconnect.notification.api.dto.BookingTaskerArrivedNotice;
@@ -45,6 +48,7 @@ import vn.taskconnect.notification.api.dto.TaskClosedNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeChangedNotice;
 import vn.taskconnect.notification.api.dto.TaskInviteNotice;
 import vn.taskconnect.notification.api.dto.TaskTimeReconfirmedNotice;
+import vn.taskconnect.notification.api.dto.TaskerViolationRecordedNotice;
 
 /**
  * Be mat cong khai duy nhat cua module Notification. Module khac chi duoc goi qua day,
@@ -263,4 +267,19 @@ public interface NotificationFacade {
 
     /** Ghi 1 thong bao "Admin da ra ket luan khieu nai" cho 1 ben (Poster hoac Tasker) - goi 2 lan/ben (ComplaintFacadeImpl.giveVerdict(), 2026-11-17). */
     void notifyComplaintVerdictGiven(ComplaintVerdictGivenNotice notice);
+
+    /** Ghi 1 thong bao canh bao cho Tasker khi da qua gio hen ma chua bam "Toi da den noi" (V152, 2026-12-17). */
+    void notifyBookingNoShowWarning(BookingNoShowWarningNotice notice);
+
+    /** Ghi 1 thong bao "booking bi huy vi khong den gio hen" cho Poster (tu dong hoac Poster tu bam huy, V152, 2026-12-17). */
+    void notifyBookingCancelledNoShow(BookingCancelledNoShowNotice notice);
+
+    /**
+     * Ghi 1 thong bao cho Tasker biet vua bi ghi nhan 1 vi pham (khong den gio hen hoac tu huy
+     * giua chung) - dung chung cho ca 2 luong, noi dung re nhanh theo sanctioned (V152, 2026-12-17).
+     */
+    void notifyTaskerViolationRecorded(TaskerViolationRecordedNotice notice);
+
+    /** Ghi 1 thong bao "booking bi Tasker tu huy giua chung" cho Poster (MOVING/ARRIVED/WORKING, V152, 2026-12-17). */
+    void notifyBookingCancelledMidJob(BookingCancelledMidJobNotice notice);
 }
